@@ -62,8 +62,15 @@ class DoctorsAdapter:
         self._load_doctors_module()
 
     def _load_doctors_module(self) -> None:
-        """Dynamically import local `doctors.py` if present in BASE_DIR or CWD."""
-        candidates = [BASE_DIR / "doctors.py", Path.cwd() / "doctors.py"]
+        """Dynamically import local `doctors.py` if present in BASE_DIR, CWD, or ~/ClinSwarm."""
+        import os
+
+        user_dir = Path(os.environ.get("HELIX_LUMA_USER_DIR", str(Path.home() / "ClinSwarm")))
+        candidates = [
+            user_dir / "doctors.py",
+            BASE_DIR / "doctors.py",
+            Path.cwd() / "doctors.py",
+        ]
         for path in candidates:
             if path.exists():
                 try:

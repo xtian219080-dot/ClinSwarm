@@ -1,0 +1,44 @@
+name: Build macOS DMG
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-dmg:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build Helix-Luma-v0.1-macOS.dmg
+        run: |
+          chmod +x scripts/build_macos_dmg.sh
+          ./scripts/build_macos_dmg.sh
+
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Helix-Luma-v0.1-macOS-dmg
+          path: dist/Helix-Luma-v0.1-macOS.dmg
+
+      - name: Publish GitHub Release v0.1
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view v0.1 >/dev/null 2>&1; then
+            gh release upload v0.1 dist/Helix-Luma-v0.1-macOS.dmg --clobber
+          else
+            gh release create v0.1 dist/Helix-Luma-v0.1-macOS.dmg \
+              --title "Helix • Luma v0.1 (macOS DMG)" \
+              --notes "双击打开 DMG，将 **Helix Luma.app** 拖入 Applications 即可运行。启动时自动复用 \`~/ClinSwarm/.env\` 与 \`~/ClinSwarm/doctors.py\`。"
+          fi

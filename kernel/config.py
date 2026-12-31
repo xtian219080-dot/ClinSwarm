@@ -6,12 +6,13 @@ Never reads, modifies, or exposes `.env` secrets to frontend or logs.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Dict, Literal
 from pydantic import BaseModel, Field
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = BASE_DIR / "data"
+DATA_DIR = Path(os.environ.get("HELIX_LUMA_DATA_DIR", str(BASE_DIR / "data")))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 SETTINGS_PATH = DATA_DIR / "settings.json"
 
