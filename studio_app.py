@@ -236,6 +236,34 @@ async def api_create_project(req: ProjectCreateRequest) -> Dict[str, Any]:
     return proj
 
 
+@app.put("/api/projects/{project_id}")
+async def api_update_project(project_id: str, req: ProjectCreateRequest) -> Dict[str, Any]:
+    if project_id == "global":
+        raise HTTPException(status_code=400, detail="全局稳态空间不可修改")
+    items = _ensure_projects()
+    target = next((p for p in items if p.get("id") == project_id), None)
+    if not target:
+        raise HTTPException(status_code=404, detail="未找到该项目")
+    target["name"] = req.name.strip()
+    target["contract"] = req.contract.strip()
+    target["plugins"] = req.plugins
+    target["updated_at"] = time.time()
+    _save_projects(items)
+    return target
+
+
+@app.delete("/api/projects/{project_id}")
+async def api_delete_project(project_id: str) -> Dict[str, Any]:
+    if project_id == "global":
+        raise HTTPException(status_code=400, detail="全局稳态空间不可删除")
+    items = _ensure_projects()
+    filtered = [p for p in items if p.get("id") != project_id]
+    if len(filtered) == len(items):
+        raise HTTPException(status_code=404, detail="未找到该项目")
+    _save_projects(filtered)
+    return {"deleted": True, "id": project_id}
+
+
 # --- BBB Memory Endpoints ---
 
 @app.get("/api/memory")

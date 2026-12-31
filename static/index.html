@@ -683,6 +683,53 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .nav-item-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    position: relative;
+  }
+  .nav-item-main {
+    flex: 1;
+    min-width: 0;
+  }
+  .nav-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.18s ease;
+  }
+  .nav-item:hover .nav-actions,
+  .nav-item.active .nav-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .nav-act-btn {
+    width: 24px;
+    height: 24px;
+    border-radius: 7px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    font-size: 12px;
+    transition: all 0.15s ease;
+  }
+  .nav-act-btn:hover {
+    background: var(--bg-pill);
+    border-color: var(--border-strong);
+    color: var(--text);
+  }
+  .nav-act-btn.danger:hover {
+    color: var(--coral);
+    border-color: rgba(251, 113, 133, 0.35);
+  }
 
   /* Right Collapsible Synapse & Evolution Floating Canvas */
   .synapse-drawer {
@@ -1234,6 +1281,37 @@
     </div>
   </div>
 
+  <!-- Project Edit Modal -->
+  <div class="modal-backdrop" id="projectEditModal">
+    <div class="modal-panel narrow">
+      <div class="drawer-head">
+        <div>
+          <strong style="font-size:15px;">🧪 编辑项目实验舱</strong>
+          <div style="font-size:12px;color:var(--text-muted);">自定义名称、专属接口契约与默认挂载插件</div>
+        </div>
+        <button class="ghost-btn" id="closeProjectEditBtn">关闭</button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:14px;margin-top:16px;">
+        <div class="field-group">
+          <label>项目名称</label>
+          <input class="text-input" id="editProjName" placeholder="例如：临床文献精炼舱" />
+        </div>
+        <div class="field-group">
+          <label>专属契约描述</label>
+          <textarea class="text-input" id="editProjContract" rows="3" style="resize:vertical;font-family:inherit;" placeholder="定义该实验舱的输入输出边界与验收标准…"></textarea>
+        </div>
+        <div class="field-group">
+          <label>默认挂载插件</label>
+          <div id="editProjPlugins" style="display:flex;gap:12px;flex-wrap:wrap;padding:6px 0;"></div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+          <button class="ghost-btn" id="cancelProjectEditBtn">取消</button>
+          <button class="ghost-btn primary" id="saveProjectEditBtn">保存项目</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
 <script>
@@ -1512,39 +1590,224 @@
     document.getElementById('activePluginLabel').textContent = found ? (found.meta?.badge || found.name) : '微内核默认';
   }
 
+  let editingProjectId = null;
+
+  function openProjectEditModal(proj) {
+    editingProjectId = proj.id;
+    document.getElementById('editProjName').value = proj.name || '';
+    document.getElementById('editProjContract').value = proj.contract || '';
+    const box = document.getElementById('editProjPlugins');
+    box.innerHTML = '';
+    const selected = new Set(proj.plugins || []);
+    state.plugins.forEach(pl => {
+      const label = document.createElement('label');
+      label.style.cssText = 'display:inline-flex;align-items:center;gap:6px;font-size:12.5px;cursor:pointer;padding:6px 10px;border-radius:10px;border:1px solid var(--border);background:var(--bg-card);';
+      label.innerHTML = `<input type="checkbox" value="${escapeHtml(pl.id)}" ${selected.has(pl.id) ? 'checked' : ''} /><span>${escapeHtml(pl.name)}</span>`;
+      box.appendChild(label);
+    });
+    document.getElementById('projectEditModal').classList.add('open');
+  }
+
+  function closeProjectEditModal() {
+    editingProjectId = null;
+    document.getElementById('projectEditModal').classList.remove('open');
+  }
+
+  document.getElementById('closeProjectEditBtn').onclick = closeProjectEditModal;
+  document.getElementById('cancelProjectEditBtn').onclick = closeProjectEditModal;
+  document.getElementById('saveProjectEditBtn').onclick = async () => {
+    if (!editingProjectId) return;
+    const name = document.getElementById('editProjName').value.trim();
+    const contract = document.getElementById('editProjContract').value.trim();
+    if (!name) { showToast('项目名称不能为空'); return; }
+    const plugins = Array.from(document.querySelectorAll('#editProjPlugins input:checked')).map(el => el.value);
+    try {
+      const updated = await api(`/api/projects/${editingProjectId}`, {
+        method: 'PUT',
+        body: JSON.stringify({ name, contract, plugins })
+      });
+      const idx = state.projects.findIndex(p => p.id === editingProjectId);
+      if (idx >= 0) state.projects[idx] = updated;
+      if (state.projectId === editingProjectId) {
+        state.pluginId = plugins[0] || '';
+        renderPlugins();
+      }
+      renderProjectsAndChats();
+      closeProjectEditModal();
+      showToast(`已更新实验舱「${updated.name}」`);
+    } catch (e) {
+      showToast('保存失败: ' + e.message);
+    }
+  };
+
+  function generateShortTitle(prompt) {
+    const clean = (prompt || '').replace(/\s+/g, ' ').replace(/^[，。？！、,.!?\s]+/, '').trim();
+    if (!clean) return '未命名对话';
+    return clean.length > 16 ? clean.slice(0, 16) + '…' : clean;
+  }
+
+  function exportSlideMarkdown(markdown, titleHint) {
+    const md = (markdown || '').trim();
+    if (!md) { showToast('暂无可导出的内容'); return; }
+    const safeName = (titleHint || 'helix-luma-slide').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40) || 'helix-luma-slide';
+    const blob = new Blob([md + '\n'], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${safeName}.md`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast(`已导出 ${safeName}.md`);
+  }
+
+  function restoreChatView(chat) {
+    if (chat && chat.lastRun) {
+      document.body.classList.add('state-active');
+      state.lastRun = chat.lastRun;
+      const container = document.getElementById('slideContainer');
+      container.innerHTML = `
+        <div class="stimulus-chip">${escapeHtml(chat.lastRun.prompt)}</div>
+        <div class="glass-slide" id="activeSlide">
+          <div class="slide-header">
+            <div class="slide-meta">
+              <span class="slide-badge">${chat.lastRun.mode === 'chat' ? '极简对话' : '蜂群契约提纯'}</span>
+              <span id="slideSubMeta">${escapeHtml(chat.lastRun.subMeta || '')}</span>
+            </div>
+            <div class="slide-actions">
+              <button class="ghost-btn" id="copySlideBtn">复制成品</button>
+              <button class="ghost-btn" id="exportSlideBtn">导出 Markdown</button>
+              <button class="ghost-btn primary" id="openSynapseFromSlideBtn">查看突触体检</button>
+            </div>
+          </div>
+          <div class="slide-body" id="slideBody">${renderMarkdown(chat.lastRun.markdown)}</div>
+        </div>
+      `;
+      bindSlideActionButtons(chat.lastRun.markdown, chat.title);
+    } else {
+      document.body.classList.remove('state-active');
+      document.getElementById('slideContainer').innerHTML = '';
+      state.lastRun = null;
+    }
+  }
+
+  function bindSlideActionButtons(markdown, titleHint) {
+    const copyBtn = document.getElementById('copySlideBtn');
+    if (copyBtn) {
+      copyBtn.onclick = () => {
+        navigator.clipboard?.writeText(markdown || '');
+        showToast('已复制载玻片成品');
+      };
+    }
+    const exportBtn = document.getElementById('exportSlideBtn');
+    if (exportBtn) {
+      exportBtn.onclick = () => exportSlideMarkdown(markdown, titleHint);
+    }
+    const synBtn = document.getElementById('openSynapseFromSlideBtn');
+    if (synBtn) {
+      synBtn.onclick = () => document.getElementById('synapseDrawer').classList.add('open');
+    }
+  }
+
   function renderProjectsAndChats() {
     const pList = document.getElementById('projectsList');
     pList.innerHTML = '';
-    const globalBtn = document.createElement('button');
+    const globalBtn = document.createElement('div');
     globalBtn.className = 'nav-item' + (state.projectId === 'global' ? ' active' : '');
-    globalBtn.innerHTML = `<strong>全局稳态空间</strong><small>默认微内核契约</small>`;
+    globalBtn.innerHTML = `<div class="nav-item-row"><div class="nav-item-main"><strong>全局稳态空间</strong><small>默认微内核契约</small></div></div>`;
     globalBtn.onclick = () => { state.projectId = 'global'; renderProjectsAndChats(); showToast('已切换至全局稳态空间'); };
     pList.appendChild(globalBtn);
 
     state.projects.forEach(p => {
-      const btn = document.createElement('button');
-      btn.className = 'nav-item' + (state.projectId === p.id ? ' active' : '');
-      btn.innerHTML = `<strong>${escapeHtml(p.name)}</strong><small>${escapeHtml(p.contract)}</small>`;
-      btn.onclick = () => {
+      const row = document.createElement('div');
+      row.className = 'nav-item' + (state.projectId === p.id ? ' active' : '');
+      row.innerHTML = `
+        <div class="nav-item-row">
+          <div class="nav-item-main">
+            <strong>${escapeHtml(p.name)}</strong>
+            <small>${escapeHtml(p.contract || '未设置专属契约')}</small>
+          </div>
+          <div class="nav-actions">
+            <button class="nav-act-btn" data-proj-edit="${p.id}" title="编辑项目">✎</button>
+            <button class="nav-act-btn danger" data-proj-del="${p.id}" title="删除项目">✕</button>
+          </div>
+        </div>
+      `;
+      row.onclick = () => {
         state.projectId = p.id;
-        if (p.plugins && p.plugins.length) {
-          state.pluginId = p.plugins[0];
-          renderPlugins();
-        }
+        state.pluginId = (p.plugins && p.plugins.length) ? p.plugins[0] : '';
+        renderPlugins();
         renderProjectsAndChats();
         showToast(`已进入实验舱：${p.name}`);
       };
-      pList.appendChild(btn);
+      row.querySelector('[data-proj-edit]').onclick = (e) => {
+        e.stopPropagation();
+        openProjectEditModal(p);
+      };
+      row.querySelector('[data-proj-del]').onclick = async (e) => {
+        e.stopPropagation();
+        if (!window.confirm(`确定删除项目「${p.name}」吗？`)) return;
+        try {
+          await api(`/api/projects/${p.id}`, { method: 'DELETE' });
+          state.projects = state.projects.filter(x => x.id !== p.id);
+          if (state.projectId === p.id) state.projectId = 'global';
+          renderProjectsAndChats();
+          showToast(`已删除项目「${p.name}」`);
+        } catch (err) {
+          showToast('删除失败: ' + err.message);
+        }
+      };
+      pList.appendChild(row);
     });
 
     const cList = document.getElementById('chatsList');
     cList.innerHTML = '';
     state.chats.forEach(c => {
-      const btn = document.createElement('button');
-      btn.className = 'nav-item' + (state.activeChatId === c.id ? ' active' : '');
-      btn.innerHTML = `<strong>${escapeHtml(c.title)}</strong><small>用完即走 · 零上下文滚雪球</small>`;
-      btn.onclick = () => { state.activeChatId = c.id; renderProjectsAndChats(); };
-      cList.appendChild(btn);
+      const row = document.createElement('div');
+      row.className = 'nav-item' + (state.activeChatId === c.id ? ' active' : '');
+      row.innerHTML = `
+        <div class="nav-item-row">
+          <div class="nav-item-main">
+            <strong>${escapeHtml(c.title)}</strong>
+            <small>用完即走 · 零上下文滚雪球</small>
+          </div>
+          <div class="nav-actions">
+            <button class="nav-act-btn" data-chat-rename="${c.id}" title="重命名对话">✎</button>
+            <button class="nav-act-btn danger" data-chat-del="${c.id}" title="删除对话">✕</button>
+          </div>
+        </div>
+      `;
+      row.onclick = () => {
+        state.activeChatId = c.id;
+        renderProjectsAndChats();
+        restoreChatView(c);
+      };
+      row.querySelector('[data-chat-rename]').onclick = (e) => {
+        e.stopPropagation();
+        const nextTitle = window.prompt('重命名对话：', c.title);
+        if (nextTitle && nextTitle.trim()) {
+          c.title = nextTitle.trim();
+          c.customTitle = true;
+          renderProjectsAndChats();
+        }
+      };
+      row.querySelector('[data-chat-del]').onclick = (e) => {
+        e.stopPropagation();
+        state.chats = state.chats.filter(x => x.id !== c.id);
+        if (!state.chats.length) {
+          const fresh = { id: 'chat-' + Date.now(), title: '当前洁净窗口', customTitle: false };
+          state.chats.push(fresh);
+          state.activeChatId = fresh.id;
+          restoreChatView(null);
+        } else if (state.activeChatId === c.id) {
+          state.activeChatId = state.chats[0].id;
+          restoreChatView(state.chats[0]);
+        }
+        renderProjectsAndChats();
+        showToast('已删除对话窗口');
+      };
+      cList.appendChild(row);
     });
   }
 
@@ -1868,6 +2131,14 @@
     if (!prompt) return;
     input.value = '';
 
+    // Auto-generate short title from first prompt for the active chat
+    const activeChat = state.chats.find(c => c.id === state.activeChatId);
+    if (activeChat && !activeChat.customTitle && !activeChat.titledByPrompt) {
+      activeChat.title = generateShortTitle(prompt);
+      activeChat.titledByPrompt = true;
+      renderProjectsAndChats();
+    }
+
     // Morph Hero ECG -> Docked Top Vital Pill!
     document.body.classList.add('state-active');
     state.nodeTelemetry = {};
@@ -1884,6 +2155,7 @@
           </div>
           <div class="slide-actions">
             <button class="ghost-btn" id="copySlideBtn">复制成品</button>
+            <button class="ghost-btn" id="exportSlideBtn">导出 Markdown</button>
             <button class="ghost-btn primary" id="openSynapseFromSlideBtn">查看突触体检</button>
           </div>
         </div>
@@ -1989,21 +2261,19 @@
       document.getElementById('synapseSummaryText').textContent =
         `${data.ok_nodes || 0} 节点咬合 · ¥${Number(data.spent_cny || 0).toFixed(4)}`;
     } else if (ev === 'final_artifact') {
+      const subMeta = `${data.node_count} 节点协同 · ${data.total_ms}ms · ¥${Number(data.spent_cny || 0).toFixed(4)}`;
       state.lastRun = {
         prompt,
+        mode: state.mode,
         markdown: data.markdown,
-        contract: data.contract
+        contract: data.contract,
+        subMeta
       };
+      const activeChat = state.chats.find(c => c.id === state.activeChatId);
+      if (activeChat) activeChat.lastRun = state.lastRun;
       document.getElementById('slideBody').innerHTML = renderMarkdown(data.markdown);
-      document.getElementById('slideSubMeta').textContent =
-        `${data.node_count} 节点协同 · ${data.total_ms}ms · ¥${Number(data.spent_cny || 0).toFixed(4)}`;
-      const copyBtn = document.getElementById('copySlideBtn');
-      if (copyBtn) {
-        copyBtn.onclick = () => {
-          navigator.clipboard?.writeText(data.markdown || '');
-          showToast('已复制载玻片成品');
-        };
-      }
+      document.getElementById('slideSubMeta').textContent = subMeta;
+      bindSlideActionButtons(data.markdown, activeChat?.title || 'helix-luma-slide');
     }
   }
 

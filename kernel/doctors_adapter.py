@@ -168,9 +168,32 @@ class DoctorsAdapter:
         timeout_sec: Optional[float] = None,
     ) -> NodeCallResult:
         t0 = time.perf_counter()
-        url = settings.mlx_base_url.rstrip("/") + "/chat/completions"
+        base = settings.mlx_base_url.rstrip("/")
+        url = base + "/chat/completions"
+
+        # Auto-discover the first live model id from /v1/models (e.g., MedGemma) instead of hardcoding
+        mlx_probe = await self.probe_mlx(base)
+        if not mlx_probe.get("online"):
+            fallback_text = (
+                "【本地 MLX 离线平滑降级】未检测到 127.0.0.1:8080 本地推理服务，"
+                "微内核已自动使用确定性契约模板锁定输入输出边界并交由云端蜂群执行。"
+            )
+            return NodeCallResult(
+                node_id="local_mlx",
+                content=fallback_text,
+                latency_ms=0,
+                cost_cny=0.0,
+                ok=False,
+                degraded=True,
+                error="local_mlx_offline",
+                tokens_est=0,
+            )
+
+        live_models = mlx_probe.get("models") or []
+        active_model = str(live_models[0]) if live_models else settings.mlx_model
+
         payload = {
-            "model": settings.mlx_model,
+            "model": active_model,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": prompt},
@@ -179,16 +202,17 @@ class DoctorsAdapter:
             "max_tokens": 1024,
         }
         try:
-            async with httpx.AsyncClient(timeout=timeout_sec or min(settings.node_timeout_sec, 12.0)) as client:
+            async with httpx.AsyncClient(timeout=timeout_sec or min(settings.node_timeout_sec, 20.0)) as client:
                 resp = await client.post(url, json=payload)
                 resp.raise_for_status()
                 data = resp.json()
                 text = data["choices"][0]["message"]["content"]
                 latency = int((time.perf_counter() - t0) * 1000)
-                tokens = max(1, (len(prompt) + len(text)) // 3)
+                usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+                tokens = int(usage.get("total_tokens") or max(1, (len(prompt) + len(text)) // 3))
                 return NodeCallResult(
                     node_id="local_mlx",
-                    content=text,
+                    content=str(text).strip(),
                     latency_ms=latency,
                     cost_cny=0.0,
                     ok=True,
@@ -365,7 +389,7 @@ class DoctorsAdapter:
             res = await asyncio.to_thread(_sync_call)
 
         # Unpack (ok, text, usage) 3-tuple returned by doctors.py:call_doctor
-        if isinstance(res, tuple):
+        if isinstance(res, (tuple, list)):
             if len(res) >= 3:
                 ok_flag, raw_text, raw_usage = res[0], res[1], res[2]
                 return (

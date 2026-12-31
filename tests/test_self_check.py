@@ -209,3 +209,62 @@ def test_call_doctor_tuple_unpacking():
     assert fail_res.content == ""
     assert fail_res.error == "API quota exceeded"
 
+
+def test_mlx_auto_model_discovery(monkeypatch):
+    import httpx
+
+    adapter = DoctorsAdapter()
+    captured = {}
+
+    async def fake_probe(base_url):
+        return {"online": True, "latency_ms": 8, "models": ["mlx-community/medgemma-4b-it-4bit"], "message": "ok"}
+
+    class FakeResp:
+        status_code = 200
+        def raise_for_status(self): pass
+        def json(self):
+            return {
+                "choices": [{"message": {"content": "【MedGemma 锁定契约】测试通过"}}],
+                "usage": {"total_tokens": 88},
+            }
+
+    class FakeClient:
+        def __init__(self, *a, **kw): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): pass
+        async def post(self, url, json):
+            captured["url"] = url
+            captured["model"] = json["model"]
+            return FakeResp()
+
+    monkeypatch.setattr(adapter, "probe_mlx", fake_probe)
+    monkeypatch.setattr(httpx, "AsyncClient", FakeClient)
+
+    res = asyncio.run(adapter.call_local_mlx("测试契约", "系统", KernelSettings()))
+    assert res.ok is True
+    assert captured["model"] == "mlx-community/medgemma-4b-it-4bit"
+    assert res.content == "【MedGemma 锁定契约】测试通过"
+    assert res.tokens_est == 88
+
+
+def test_project_edit_and_delete():
+    client = TestClient(app)
+    created = client.post("/api/projects", json={"name": "临时舱", "contract": "旧契约", "plugins": ["bbb_memory"]}).json()
+    pid = created["id"]
+
+    updated = client.put(
+        f"/api/projects/{pid}",
+        json={"name": "升级实验舱", "contract": "新契约边界", "plugins": ["contract_coder", "bbb_memory"]},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["name"] == "升级实验舱"
+    assert updated.json()["contract"] == "新契约边界"
+    assert updated.json()["plugins"] == ["contract_coder", "bbb_memory"]
+
+    # Global project cannot be deleted
+    assert client.delete("/api/projects/global").status_code == 400
+
+    # Custom project can be deleted
+    assert client.delete(f"/api/projects/{pid}").status_code == 200
+
+
