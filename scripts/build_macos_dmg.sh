@@ -142,18 +142,22 @@ export HELIX_LUMA_DATA_DIR="$DATA_DIR"
 export HELIX_LUMA_NO_BROWSER="1"
 
 cd "$APP_SRC"
-nohup "$VENV_DIR/bin/python" "$APP_SRC/run_studio.py" >>"$LOG_FILE" 2>&1 &
 
-# Wait up to 12 seconds for FastAPI to come online
-for _ in $(seq 1 48); do
-  if curl -sf "$URL/api/settings" >/dev/null 2>&1; then
-    open_ui
-    exit 0
-  fi
-  sleep 0.25
-done
+# Wait for FastAPI to come online in a subshell, then open the UI window
+(
+  for _ in $(seq 1 60); do
+    if curl -sf "$URL/api/settings" >/dev/null 2>&1; then
+      open_ui
+      exit 0
+    fi
+    sleep 0.25
+  done
+  osascript -e 'display dialog "Helix • Luma 后端启动超时，请查看日志：~/Library/Logs/HelixLuma.log" buttons {"好的"} default button 1 with icon caution'
+) &
 
-osascript -e 'display dialog "Helix • Luma 后端启动超时，请查看日志：~/Library/Logs/HelixLuma.log" buttons {"好的"} default button 1 with icon caution'
+# Keep Uvicorn as the foreground .app process so macOS LaunchServices never SIGTERMs it;
+# quitting Helix Luma.app from the Dock cleanly stops the server.
+exec "$VENV_DIR/bin/python" "$APP_SRC/run_studio.py" >>"$LOG_FILE" 2>&1
 LAUNCHER
 
 chmod +x "$MACOS_DIR/helix-luma-launcher"
