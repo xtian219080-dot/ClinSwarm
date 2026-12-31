@@ -162,3 +162,50 @@ def test_plugins_and_fastapi_smoke():
     harvest_teaching_case("测试问题", "测试提纯回答", physician_note="单元测试")
     after = len(list_teaching_cases(limit=500))
     assert after == before + 1
+
+
+def test_call_doctor_tuple_unpacking():
+    adapter = DoctorsAdapter()
+
+    def fake_call_doctor(model_name, prompt, system=""):
+        return (
+            True,
+            "纯净的临床分析正文内容",
+            {"prompt_tokens": 300, "completion_tokens": 200, "total_tokens": 500},
+        )
+
+    adapter._call_doctor_fn = fake_call_doctor
+    adapter._doctors_loaded = True
+
+    res = asyncio.run(
+        adapter.call_cloud_node(
+            node_id="deepseek",
+            prompt="测试提问",
+            system_prompt="系统提示",
+            settings=KernelSettings(),
+        )
+    )
+    assert res.ok is True
+    assert res.content == "纯净的临床分析正文内容"
+    assert "prompt_tokens" not in res.content
+    assert not res.content.startswith("(")
+    assert res.tokens_est == 500
+    assert res.cost_cny == round((500 / 1000.0) * 0.002, 6)
+
+    # Also verify ok=False tuple marks result failed without leaking tuple into content
+    def fake_fail_doctor(model_name, prompt, system=""):
+        return (False, "API quota exceeded", {"total_tokens": 10})
+
+    adapter._call_doctor_fn = fake_fail_doctor
+    fail_res = asyncio.run(
+        adapter.call_cloud_node(
+            node_id="kimi",
+            prompt="测试失败",
+            system_prompt="系统提示",
+            settings=KernelSettings(),
+        )
+    )
+    assert fail_res.ok is False
+    assert fail_res.content == ""
+    assert fail_res.error == "API quota exceeded"
+

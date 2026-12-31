@@ -195,7 +195,6 @@ class DoctorsAdapter:
                     tokens_est=tokens,
                 )
         except Exception:
-            latency = int((time.perf_counter() - t0) * 1000)
             fallback_text = (
                 "【本地 MLX 离线平滑降级】未检测到 127.0.0.1:8080 本地推理服务，"
                 "微内核已自动使用确定性契约模板锁定输入输出边界并交由云端蜂群执行。"
@@ -203,7 +202,7 @@ class DoctorsAdapter:
             return NodeCallResult(
                 node_id="local_mlx",
                 content=fallback_text,
-                latency_ms=latency,
+                latency_ms=0,
                 cost_cny=0.0,
                 ok=False,
                 degraded=True,
@@ -231,16 +230,31 @@ class DoctorsAdapter:
 
         if self.doctors_available and self._call_doctor_fn is not None:
             try:
-                text = await asyncio.wait_for(
+                ok_flag, text, usage = await asyncio.wait_for(
                     self._invoke_call_doctor(node_id, safe_prompt, safe_sys),
                     timeout=timeout,
                 )
                 latency = int((time.perf_counter() - t0) * 1000)
-                tokens = max(120, (len(safe_prompt) + len(safe_sys) + len(text)) // 2)
-                cost = round((tokens / 1000.0) * MODEL_PRICE_CNY_PER_1K.get(node_id, 0.002), 6)
+                tokens, cost = self._compute_usage_cost(
+                    node_id=node_id,
+                    usage=usage,
+                    prompt_len=len(safe_prompt) + len(safe_sys),
+                    reply_len=len(text),
+                )
+                if not ok_flag:
+                    return NodeCallResult(
+                        node_id=node_id,
+                        content="",
+                        latency_ms=latency,
+                        cost_cny=cost,
+                        ok=False,
+                        degraded=True,
+                        error=text.strip() or "云端模型返回失败",
+                        tokens_est=tokens,
+                    )
                 return NodeCallResult(
                     node_id=node_id,
-                    content=text,
+                    content=text.strip(),
                     latency_ms=latency,
                     cost_cny=cost,
                     ok=True,
@@ -292,7 +306,38 @@ class DoctorsAdapter:
             tokens_est=tokens,
         )
 
-    async def _invoke_call_doctor(self, node_id: str, prompt: str, system_prompt: str) -> str:
+    def _compute_usage_cost(
+        self,
+        node_id: str,
+        usage: Dict[str, Any],
+        prompt_len: int,
+        reply_len: int,
+    ) -> tuple[int, float]:
+        """Compute token count & CNY cost from `call_doctor` usage dict, with safe fallback."""
+        tokens = 0
+        if isinstance(usage, dict):
+            total = usage.get("total_tokens")
+            if isinstance(total, (int, float)) and total > 0:
+                tokens = int(total)
+            else:
+                pt = usage.get("prompt_tokens") or usage.get("input_tokens") or 0
+                ct = usage.get("completion_tokens") or usage.get("output_tokens") or 0
+                if isinstance(pt, (int, float)) and isinstance(ct, (int, float)) and (pt + ct) > 0:
+                    tokens = int(pt + ct)
+            explicit_cost = usage.get("cost_cny") if "cost_cny" in usage else usage.get("cost")
+            if isinstance(explicit_cost, (int, float)) and explicit_cost >= 0:
+                if tokens <= 0:
+                    tokens = max(1, (prompt_len + reply_len) // 2)
+                return tokens, round(float(explicit_cost), 6)
+
+        if tokens <= 0:
+            tokens = max(120, (prompt_len + reply_len) // 2)
+        cost = round((tokens / 1000.0) * MODEL_PRICE_CNY_PER_1K.get(node_id, 0.002), 6)
+        return tokens, cost
+
+    async def _invoke_call_doctor(
+        self, node_id: str, prompt: str, system_prompt: str
+    ) -> tuple[bool, str, Dict[str, Any]]:
         fn = self._call_doctor_fn
         assert fn is not None
         sig = inspect.signature(fn)
@@ -319,9 +364,28 @@ class DoctorsAdapter:
         else:
             res = await asyncio.to_thread(_sync_call)
 
+        # Unpack (ok, text, usage) 3-tuple returned by doctors.py:call_doctor
+        if isinstance(res, tuple):
+            if len(res) >= 3:
+                ok_flag, raw_text, raw_usage = res[0], res[1], res[2]
+                return (
+                    bool(ok_flag),
+                    "" if raw_text is None else str(raw_text),
+                    raw_usage if isinstance(raw_usage, dict) else {},
+                )
+            if len(res) == 2:
+                return (bool(res[0]), "" if res[1] is None else str(res[1]), {})
+            if len(res) == 1:
+                return (True, "" if res[0] is None else str(res[0]), {})
+            return (False, "", {})
+
         if isinstance(res, dict):
-            return str(res.get("content") or res.get("text") or res)
-        return str(res)
+            ok_flag = bool(res.get("ok", True))
+            raw_text = res.get("content") if "content" in res else res.get("text", "")
+            raw_usage = res.get("usage") if isinstance(res.get("usage"), dict) else {}
+            return (ok_flag, "" if raw_text is None else str(raw_text), raw_usage)
+
+        return (True, "" if res is None else str(res), {})
 
     def _build_sandbox_reply(self, node_id: str, prompt: str) -> str:
         role_map = {
