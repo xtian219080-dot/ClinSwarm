@@ -35,6 +35,7 @@ iconutil -c icns "$ICONSET_DIR" -o "$RES_DIR/AppIcon.icns"
 
 echo "==> Bundling ClinSwarm microkernel & frontend..."
 cp "$ROOT_DIR/run_studio.py" "$APP_SRC_DIR/"
+cp "$ROOT_DIR/run_native.py" "$APP_SRC_DIR/"
 cp "$ROOT_DIR/studio_app.py" "$APP_SRC_DIR/"
 cp "$ROOT_DIR/requirements.txt" "$APP_SRC_DIR/"
 cp -R "$ROOT_DIR/kernel" "$APP_SRC_DIR/"
@@ -59,7 +60,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>${APP_NAME}</string>
+  <string>Helix • Luma</string>
   <key>CFBundleDisplayName</key>
   <string>Helix • Luma</string>
   <key>CFBundlePackageType</key>
@@ -89,25 +90,8 @@ USER_HOME_DIR="$HOME/ClinSwarm"
 DATA_DIR="$USER_HOME_DIR/data"
 VENV_DIR="$HOME/.helix-luma-venv"
 LOG_FILE="$HOME/Library/Logs/HelixLuma.log"
-URL="http://127.0.0.1:8765"
 
 mkdir -p "$DATA_DIR" "$(dirname "$LOG_FILE")"
-
-open_ui() {
-  if [ -d "/Applications/Google Chrome.app" ]; then
-    open -na "Google Chrome" --args --app="$URL"
-  elif [ -d "/Applications/Microsoft Edge.app" ]; then
-    open -na "Microsoft Edge" --args --app="$URL"
-  else
-    open "$URL"
-  fi
-}
-
-# If already running on 127.0.0.1:8765, just open the UI immediately
-if curl -sf "$URL/api/settings" >/dev/null 2>&1; then
-  open_ui
-  exit 0
-fi
 
 # Pick best available Python (prefers Python 3.14 per ClinSwarm environment)
 PY_BIN=""
@@ -128,13 +112,19 @@ fi
 
 # Bootstrap isolated venv on first launch
 if [ ! -x "$VENV_DIR/bin/python" ]; then
-  osascript -e 'display notification "首次启动正在初始化微内核环境（约 15 秒）…" with title "Helix • Luma"' >/dev/null 2>&1 || true
+  osascript -e 'display notification "首次启动正在初始化微内核环境（约 20 秒）…" with title "Helix • Luma"' >/dev/null 2>&1 || true
   "$PY_BIN" -m venv "$VENV_DIR" >>"$LOG_FILE" 2>&1
 fi
 
 if ! "$VENV_DIR/bin/python" -c "import fastapi, uvicorn, httpx, dotenv" >/dev/null 2>&1; then
-  osascript -e 'display notification "正在安装运行依赖…" with title "Helix • Luma"' >/dev/null 2>&1 || true
+  osascript -e 'display notification "正在安装微内核运行依赖…" with title "Helix • Luma"' >/dev/null 2>&1 || true
   "$VENV_DIR/bin/pip" install -q -r "$APP_SRC/requirements.txt" >>"$LOG_FILE" 2>&1
+fi
+
+# Install native macOS WKWebView wrapper (pywebview) once for pure native window
+if ! "$VENV_DIR/bin/python" -c "import webview" >/dev/null 2>&1; then
+  osascript -e 'display notification "正在启用 macOS 原生窗口引擎…" with title "Helix • Luma"' >/dev/null 2>&1 || true
+  "$VENV_DIR/bin/pip" install -q pywebview >>"$LOG_FILE" 2>&1 || true
 fi
 
 export HELIX_LUMA_USER_DIR="$USER_HOME_DIR"
@@ -142,22 +132,7 @@ export HELIX_LUMA_DATA_DIR="$DATA_DIR"
 export HELIX_LUMA_NO_BROWSER="1"
 
 cd "$APP_SRC"
-
-# Wait for FastAPI to come online in a subshell, then open the UI window
-(
-  for _ in $(seq 1 60); do
-    if curl -sf "$URL/api/settings" >/dev/null 2>&1; then
-      open_ui
-      exit 0
-    fi
-    sleep 0.25
-  done
-  osascript -e 'display dialog "Helix • Luma 后端启动超时，请查看日志：~/Library/Logs/HelixLuma.log" buttons {"好的"} default button 1 with icon caution'
-) &
-
-# Keep Uvicorn as the foreground .app process so macOS LaunchServices never SIGTERMs it;
-# quitting Helix Luma.app from the Dock cleanly stops the server.
-exec "$VENV_DIR/bin/python" "$APP_SRC/run_studio.py" >>"$LOG_FILE" 2>&1
+exec "$VENV_DIR/bin/python" "$APP_SRC/run_native.py" >>"$LOG_FILE" 2>&1
 LAUNCHER
 
 chmod +x "$MACOS_DIR/helix-luma-launcher"
