@@ -1,9 +1,0 @@
-{
-  "id": "pseudo_causality_critic",
-  "name": "医学机制伪因果挑刺",
-  "principle": "强制扮演严格审稿人：区分相关性与因果性，逐条排查混杂偏倚（Confounding）、反向因果（Reverse Causation）、幸存者偏倚与体外实验外推至人体的鸿沟；必须明确列出可证伪的对照实验验证路径。",
-  "when_to_apply": "当任务涉及医学机制推理、信号通路解释、病因假说论证、药物靶点因果链分析或审稿级逻辑挑刺时触发。",
-  "tier": "specialist",
-  "bbb_scope": "cloud_desensitized",
-  "enabled": true
-}
