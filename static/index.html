@@ -1044,8 +1044,9 @@
   <!-- Bottom Floating Input Dock -->
   <div class="dock-wrap">
     <div class="mode-switch">
+      <button class="mode-btn active" data-mode="auto" id="modeAutoBtn" title="自动识别：日常寒暄走极简对话，复杂任务自动拉起蜂群">智能</button>
       <button class="mode-btn" data-mode="chat" id="modeChatBtn">对话</button>
-      <button class="mode-btn active" data-mode="swarm" id="modeSwarmBtn">蜂群任务</button>
+      <button class="mode-btn" data-mode="swarm" id="modeSwarmBtn">蜂群</button>
     </div>
     <div class="input-pill">
       <select class="plugin-select" id="pluginSelect" title="挂载已注册插件">
@@ -1318,7 +1319,7 @@
 (() => {
   // ---------------- Application State ----------------
   const state = {
-    mode: 'swarm',
+    mode: 'auto',
     projectId: 'global',
     pluginId: '',
     settings: null,
@@ -2261,16 +2262,19 @@
       document.getElementById('synapseSummaryText').textContent =
         `${data.ok_nodes || 0} 节点咬合 · ¥${Number(data.spent_cny || 0).toFixed(4)}`;
     } else if (ev === 'final_artifact') {
+      const effMode = data.mode || state.mode;
       const subMeta = `${data.node_count} 节点协同 · ${data.total_ms}ms · ¥${Number(data.spent_cny || 0).toFixed(4)}`;
       state.lastRun = {
         prompt,
-        mode: state.mode,
+        mode: effMode,
         markdown: data.markdown,
         contract: data.contract,
         subMeta
       };
       const activeChat = state.chats.find(c => c.id === state.activeChatId);
       if (activeChat) activeChat.lastRun = state.lastRun;
+      const badgeEl = document.querySelector('#activeSlide .slide-badge');
+      if (badgeEl) badgeEl.textContent = effMode === 'chat' ? '极简对话' : '蜂群契约提纯';
       document.getElementById('slideBody').innerHTML = renderMarkdown(data.markdown);
       document.getElementById('slideSubMeta').textContent = subMeta;
       bindSlideActionButtons(data.markdown, activeChat?.title || 'helix-luma-slide');
@@ -2283,16 +2287,16 @@
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendTask(); }
   });
 
-  document.getElementById('modeChatBtn').onclick = () => {
-    state.mode = 'chat';
-    document.getElementById('modeChatBtn').classList.add('active');
-    document.getElementById('modeSwarmBtn').classList.remove('active');
-  };
-  document.getElementById('modeSwarmBtn').onclick = () => {
-    state.mode = 'swarm';
-    document.getElementById('modeSwarmBtn').classList.add('active');
-    document.getElementById('modeChatBtn').classList.remove('active');
-  };
+  function setMode(m) {
+    state.mode = m;
+    ['modeAutoBtn', 'modeChatBtn', 'modeSwarmBtn'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.classList.toggle('active', el.getAttribute('data-mode') === m);
+    });
+  }
+  document.getElementById('modeAutoBtn').onclick = () => setMode('auto');
+  document.getElementById('modeChatBtn').onclick = () => setMode('chat');
+  document.getElementById('modeSwarmBtn').onclick = () => setMode('swarm');
 
   document.getElementById('pluginSelect').onchange = e => {
     state.pluginId = e.target.value;

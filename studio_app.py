@@ -95,7 +95,7 @@ def _on_startup() -> None:
 
 class StreamTaskRequest(BaseModel):
     prompt: str = Field(..., min_length=1, max_length=16000)
-    mode: str = Field(default="swarm", pattern="^(chat|swarm)$")
+    mode: str = Field(default="auto", pattern="^(auto|chat|swarm)$")
     project_id: str = Field(default="global")
     plugin_id: Optional[str] = None
 
