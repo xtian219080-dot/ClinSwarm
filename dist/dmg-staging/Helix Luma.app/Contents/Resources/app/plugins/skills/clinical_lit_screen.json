@@ -1,0 +1,9 @@
+{
+  "id": "clinical_lit_screen",
+  "name": "临床文献筛选与量化",
+  "principle": "严格按 PICO（人群/干预/对照/结局）提取临床文献核心字段：样本量 N、研究设计（RCT/队列/病例对照）、主要终点效应量与 95% CI、失访率与偏倚风险；禁止臆造未在原文中出现的数字，原始病历或未发表数据仅允许本地 MLX 离线处理。",
+  "when_to_apply": "当任务涉及临床文献筛选、PubMed 摘要提取、样本量统计、RCT 纳入排除、患者队列量化或未脱敏病历数据时触发。",
+  "tier": "specialist",
+  "bbb_scope": "local_only",
+  "enabled": true
+}

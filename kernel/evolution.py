@@ -391,3 +391,318 @@ def trigger_mlx_lora_training(min_samples: int = 5) -> Dict[str, Any]:
         "command": cmd_str,
         "message": f"已启动本地 MLX LoRA 规培任务（{count} 条病例），新权重输出至观察期目录 {adapter_name}，供双盲对比验收。",
     }
+
+
+# ==============================================================================
+# v0.2 MDTeamGPT Dual-Track Evolution Pools + Active Dual-RAG
+# ==============================================================================
+
+EVOLUTION_DATASET_PATH = DATA_DIR / "evolution_dataset.jsonl"
+ERROR_KB_PATH = DATA_DIR / "error_kb.jsonl"
+ROUTING_WEIGHTS_PATH = DATA_DIR / "routing_weights.json"
+HUMAN_GROWTH_LOG_PATH = DATA_DIR / "human_growth_log.md"
+
+
+def _ensure_v02_files() -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    for p in (EVOLUTION_DATASET_PATH, ERROR_KB_PATH):
+        if not p.exists():
+            p.write_text("", encoding="utf-8")
+    if not ROUTING_WEIGHTS_PATH.exists():
+        _write_json(ROUTING_WEIGHTS_PATH, {"edges": {}, "nodes": {}, "updated_at": time.time()})
+    if not HUMAN_GROWTH_LOG_PATH.exists():
+        HUMAN_GROWTH_LOG_PATH.write_text(
+            "# Helix • Luma 人类-AI 双向认知进化档案\n\n> 记录每次「教学查房」与认知碰撞中的盲点与洞见。\n\n",
+            encoding="utf-8",
+        )
+
+
+def _tokenize_overlap(text: str) -> set[str]:
+    import re
+
+    low = text.lower()
+    toks = set(re.findall(r"[a-z0-9_]{2,}", low))
+    for seg in re.findall(r"[\u4e00-\u9fff]+", low):
+        for i in range(len(seg) - 1):
+            toks.add(seg[i : i + 2])
+    return toks
+
+
+def record_positive_feedback(
+    prompt: str,
+    final_output: str,
+    contract: str = "",
+    note: str = "人类主治医师采纳",
+    project_id: str = "global",
+    edges: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """👍 Accept into `data/evolution_dataset.jsonl` (mlx_lm.lora compatible) & update MetaGen rewards."""
+    _ensure_v02_files()
+    record = {
+        "id": f"evo-{uuid.uuid4().hex[:8]}",
+        "timestamp": time.time(),
+        "project_id": project_id,
+        "messages": [
+            {"role": "system", "content": "你是 Helix • Luma 本地大脑，擅长精准契约拆解、临床科研推理与高提纯交付。"},
+            {"role": "user", "content": prompt},
+            {"role": "assistant", "content": final_output},
+        ],
+        "contract": contract,
+        "note": note,
+    }
+    with EVOLUTION_DATASET_PATH.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+    # Also mirror into distill_samples.jsonl for Stage-3 LoRA compatibility
+    harvest_teaching_case(
+        prompt=prompt,
+        final_output=final_output,
+        contract=contract,
+        physician_note=note,
+        project_id=project_id,
+    )
+
+    lam = load_settings().lambda_cost
+    for e in edges or []:
+        record_edge_telemetry(
+            edge_key=str(e.get("edge", "local_mlx->cloud")),
+            latency_ms=int(e.get("latency_ms", 0)),
+            cost_rmb=float(e.get("cost_cny", 0.0)),
+            pass_score=1.0,
+            lambda_cost=lam,
+        )
+    return record
+
+
+def record_negative_feedback(
+    prompt: str,
+    bad_output: str,
+    root_cause: str = "",
+    project_id: str = "global",
+    nodes_used: Optional[List[str]] = None,
+    edges: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """👎 Mark hallucination/error into `data/error_kb.jsonl` with 1-sentence root cause."""
+    _ensure_v02_files()
+    clean_cause = root_cause.strip() or (
+        f"针对「{prompt[:36]}」的输出存在幻觉、偏倚或未遵守契约约束，后续同类任务需强制交叉验证并避免臆造。"
+    )
+    entry = {
+        "id": f"err-{uuid.uuid4().hex[:8]}",
+        "timestamp": time.time(),
+        "project_id": project_id,
+        "prompt": prompt,
+        "bad_output_snippet": bad_output[:600],
+        "root_cause": clean_cause,
+        "nodes_used": nodes_used or [],
+    }
+    with ERROR_KB_PATH.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+    lam = load_settings().lambda_cost
+    for e in edges or []:
+        record_edge_telemetry(
+            edge_key=str(e.get("edge", "local_mlx->cloud")),
+            latency_ms=int(e.get("latency_ms", 0)),
+            cost_rmb=float(e.get("cost_cny", 0.0)),
+            pass_score=0.0,
+            lambda_cost=lam,
+        )
+    return entry
+
+
+def list_error_kb(limit: int = 50) -> List[Dict[str, Any]]:
+    _ensure_v02_files()
+    out: List[Dict[str, Any]] = []
+    for line in ERROR_KB_PATH.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            out.append(json.loads(line))
+        except Exception:
+            continue
+    return list(reversed(out))[:limit]
+
+
+def list_evolution_dataset(limit: int = 50) -> List[Dict[str, Any]]:
+    _ensure_v02_files()
+    out: List[Dict[str, Any]] = []
+    for line in EVOLUTION_DATASET_PATH.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            out.append(json.loads(line))
+        except Exception:
+            continue
+    return list(reversed(out))[:limit]
+
+
+def retrieve_pitfall_warnings(query: str, k: int = 2) -> List[Dict[str, Any]]:
+    """Active Dual-RAG: retrieve top 1~2 historical error root causes before a swarm run."""
+    errors = list_error_kb(limit=200)
+    if not errors or not query.strip():
+        return []
+    q_toks = _tokenize_overlap(query)
+    if not q_toks:
+        return []
+
+    scored: List[tuple[float, Dict[str, Any]]] = []
+    for err in errors:
+        ref = f"{err.get('prompt', '')} {err.get('root_cause', '')}"
+        r_toks = _tokenize_overlap(ref)
+        if not r_toks:
+            continue
+        inter = len(q_toks & r_toks)
+        score = inter / max(1.0, (len(q_toks) ** 0.5) * (len(r_toks) ** 0.5))
+        if inter >= 2 and score >= 0.08:
+            scored.append((score, err))
+
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    return [item for _, item in scored[:k]]
+
+
+def distill_error_to_skill_draft(error_id: str) -> Dict[str, Any]:
+    """Generate a 5-field Skill Plasmid draft from an error_kb entry (requires human confirmation)."""
+    errors = list_error_kb(limit=500)
+    target = next((e for e in errors if e.get("id") == error_id), None)
+    if not target:
+        raise KeyError(f"未找到错题记录: {error_id}")
+    short_topic = str(target.get("prompt", ""))[:18].strip() or "错题防呆"
+    cause = str(target.get("root_cause", "")).strip()
+    return {
+        "name": f"避坑守则：{short_topic}",
+        "principle": f"历史复盘防线：{cause}。在得出最终结论前必须显式核对关键事实与边界条件，若证据不足必须明确标注不确定性。",
+        "when_to_apply": f"当任务涉及「{short_topic}」或类似主题推理时自动唤醒。",
+        "tier": "specialist",
+        "bbb_scope": "cloud_desensitized",
+        "enabled": True,
+        "source_error_id": error_id,
+    }
+
+
+# ==============================================================================
+# v0.2 MetaGen Edge-Level Topology Reward Ledger (`data/routing_weights.json`)
+# ==============================================================================
+
+def get_routing_weights() -> Dict[str, Any]:
+    _ensure_v02_files()
+    return _read_json(ROUTING_WEIGHTS_PATH, {"edges": {}, "nodes": {}, "updated_at": time.time()})
+
+
+def record_edge_telemetry(
+    edge_key: str,
+    latency_ms: int,
+    cost_rmb: float,
+    pass_score: Optional[float] = None,
+    lambda_cost: float = 10.0,
+) -> Dict[str, Any]:
+    """Update MetaGen scalar reward: R = pass_score - lambda_cost * cost_rmb."""
+    _ensure_v02_files()
+    data = get_routing_weights()
+    edges = data.setdefault("edges", {})
+    st = edges.setdefault(
+        edge_key,
+        {
+            "edge": edge_key,
+            "runs": 0,
+            "accepted": 0,
+            "rejected": 0,
+            "avg_latency_ms": 0.0,
+            "avg_cost_rmb": 0.0,
+            "adoption_rate": 0.5,
+            "reward_r": 0.5,
+        },
+    )
+
+    prev_runs = int(st.get("runs", 0))
+    new_runs = prev_runs + 1
+    st["runs"] = new_runs
+    if latency_ms > 0:
+        st["avg_latency_ms"] = round((float(st.get("avg_latency_ms", 0.0)) * prev_runs + latency_ms) / new_runs, 1)
+    st["avg_cost_rmb"] = round((float(st.get("avg_cost_rmb", 0.0)) * prev_runs + max(0.0, cost_rmb)) / new_runs, 6)
+
+    if pass_score is not None:
+        if pass_score >= 0.5:
+            st["accepted"] = int(st.get("accepted", 0)) + 1
+        else:
+            st["rejected"] = int(st.get("rejected", 0)) + 1
+
+    rated = int(st.get("accepted", 0)) + int(st.get("rejected", 0))
+    effective_pass = (int(st.get("accepted", 0)) / rated) if rated > 0 else (pass_score if pass_score is not None else 0.75)
+    st["adoption_rate"] = round(effective_pass, 3)
+    st["reward_r"] = round(effective_pass - float(lambda_cost) * float(st["avg_cost_rmb"]), 4)
+
+    data["updated_at"] = time.time()
+    _write_json(ROUTING_WEIGHTS_PATH, data)
+    return st
+
+
+def propose_topology_evolution(project_id: str = "global") -> Dict[str, Any]:
+    """Create a human-approval topology proposal from MetaGen edge rewards (NEVER auto-applies)."""
+    weights = get_routing_weights()
+    edges: Dict[str, Dict[str, Any]] = weights.get("edges", {})
+    if not edges:
+        return create_proposal(
+            title="MetaGen 拓扑基线校准",
+            rationale="当前协作连边样本较少，建议保持现行稳态拓扑并继续采集 👍/👎 反馈。",
+            patch={},
+            source="metagen_topology",
+            project_id=project_id,
+        )
+
+    ranked = sorted(edges.values(), key=lambda x: float(x.get("reward_r", 0.0)), reverse=True)
+    best = ranked[0]
+    worst = ranked[-1]
+
+    patch: Dict[str, Any] = {"synapse_weights": {}}
+    for item in ranked:
+        ek = str(item["edge"])
+        # Map reward_r into [0.25, 0.98] synapse visual & routing weight
+        w = max(0.25, min(0.98, round(0.55 + float(item.get("reward_r", 0.0)) * 0.4, 2)))
+        patch["synapse_weights"][ek] = w
+
+    rationale = (
+        f"MetaGen 账本分析：最优连边 `{best['edge']}` (R={best['reward_r']}, 采纳率={best['adoption_rate']}, "
+        f"均费 ¥{best['avg_cost_rmb']:.4f})；最弱连边 `{worst['edge']}` (R={worst['reward_r']})。"
+        f"建议按标量奖励 R 动态更新突触权重（需人类签字批准后生效）。"
+    )
+    return create_proposal(
+        title=f"MetaGen 拓扑进化：强化 {best['edge']}",
+        rationale=rationale,
+        patch=patch,
+        source="metagen_topology",
+        project_id=project_id,
+    )
+
+
+# ==============================================================================
+# v0.2 Human-AI Co-Evolution Log (`data/human_growth_log.md`)
+# ==============================================================================
+
+def append_human_growth_log(
+    prompt: str,
+    human_hypothesis: str,
+    swarm_summary: str,
+    cognitive_delta: str,
+) -> Dict[str, Any]:
+    """Record a Teaching Rounds human-AI cognitive collision into `data/human_growth_log.md`."""
+    _ensure_v02_files()
+    ts = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
+    entry_md = (
+        f"## [{ts}] {prompt[:48]}\n"
+        f"- **主治医师初步判断**：{human_hypothesis.strip() or '（未填写）'}\n"
+        f"- **蜂群核心结论**：{swarm_summary.strip()[:280]}\n"
+        f"- **认知差与成长复盘**：{cognitive_delta.strip()}\n\n"
+    )
+    with HUMAN_GROWTH_LOG_PATH.open("a", encoding="utf-8") as f:
+        f.write(entry_md)
+    return {"saved": True, "timestamp": ts, "path": str(HUMAN_GROWTH_LOG_PATH)}
+
+
+def read_human_growth_log(max_chars: int = 8000) -> str:
+    _ensure_v02_files()
+    text = HUMAN_GROWTH_LOG_PATH.read_text(encoding="utf-8")
+    return text[-max_chars:]
+

@@ -1,15 +1,18 @@
-"""Helix • Luma (ClinSwarm Studio v0.1) — FastAPI + SSE Microkernel Server."""
+"""Helix • Luma (ClinSwarm Studio v0.2) — FastAPI + SSE Microkernel Server."""
 
 from __future__ import annotations
 
 import json
+import logging
+import os
 import time
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -17,18 +20,28 @@ from kernel.config import BASE_DIR, DATA_DIR, KernelSettings, load_settings, sav
 from kernel.doctors_adapter import DoctorsAdapter
 from kernel.evolution import (
     EvolutionFrozenError,
+    append_human_growth_log,
     approve_proposal,
     create_proposal,
+    distill_error_to_skill_draft,
     ensure_evolution_files,
+    get_routing_weights,
     get_rules,
     get_rules_history,
     harvest_teaching_case,
+    list_error_kb,
+    list_evolution_dataset,
     list_proposals,
     list_teaching_cases,
+    propose_topology_evolution,
+    read_human_growth_log,
+    record_negative_feedback,
+    record_positive_feedback,
     reject_proposal,
     rollback_generation,
     trigger_mlx_lora_training,
 )
+from kernel.jobs import BatchJobManager
 from kernel.memory import (
     add_memory,
     clear_shared_memory,
@@ -38,18 +51,37 @@ from kernel.memory import (
     list_shared_memory,
 )
 from kernel.plugin_loader import PluginRegistry
+from kernel.registry import (
+    ComputeNodeSpec,
+    delete_registry_node,
+    ensure_registry_file,
+    list_registry_nodes,
+    upsert_registry_node,
+)
 from kernel.router import SwarmRouter
+from kernel.skill_plasmids import SkillPlasmidWorkshop
+
+# Configure transparent file logging to ~/ClinSwarm/logs/studio.log (or HELIX_LUMA_LOG_FILE)
+_default_log_dir = Path(os.environ.get("HELIX_LUMA_USER_DIR", str(Path.home() / "ClinSwarm"))) / "logs"
+_log_file = Path(os.environ.get("HELIX_LUMA_LOG_FILE", str(_default_log_dir / "studio.log")))
+try:
+    _log_file.parent.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        handlers=[logging.FileHandler(str(_log_file), encoding="utf-8"), logging.StreamHandler()],
+    )
+except Exception:
+    logging.basicConfig(level=logging.INFO)
 
 PROJECTS_PATH = DATA_DIR / "projects.json"
 STATIC_DIR = BASE_DIR / "static"
 
-app = FastAPI(title="Helix • Luma (ClinSwarm Studio v0.1)", version="0.1.0")
-if STATIC_DIR.exists():
-    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
-
 adapter = DoctorsAdapter()
 plugins = PluginRegistry()
-router_engine = SwarmRouter(adapter=adapter, plugins=plugins)
+skills_workshop = SkillPlasmidWorkshop()
+router_engine = SwarmRouter(adapter=adapter, plugins=plugins, skills=skills_workshop)
+job_manager = BatchJobManager(adapter=adapter)
 
 
 def _ensure_projects() -> List[Dict[str, Any]]:
@@ -84,20 +116,42 @@ def _save_projects(items: List[Dict[str, Any]]) -> None:
     PROJECTS_PATH.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-@app.on_event("startup")
-def _on_startup() -> None:
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
     ensure_memory_files()
     ensure_evolution_files()
+    ensure_registry_file()
     _ensure_projects()
+    # Auto-resume unfinished SQLite MinionS batch jobs after restart/sleep
+    if os.environ.get("HELIX_LUMA_SKIP_AUTO_RESUME", "0") != "1":
+        try:
+            job_manager.resume_unfinished_jobs()
+        except Exception:
+            pass
+    yield
+
+
+app = FastAPI(title="Helix • Luma (ClinSwarm Studio v0.2)", version="0.2.0", lifespan=lifespan)
+if STATIC_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
 # --- Request Models ---
+
+class PlanSteeringRequest(BaseModel):
+    prompt: str = Field(..., min_length=1, max_length=16000)
+    skill_ids: List[str] = Field(default_factory=list)
+
 
 class StreamTaskRequest(BaseModel):
     prompt: str = Field(..., min_length=1, max_length=16000)
     mode: str = Field(default="auto", pattern="^(auto|chat|swarm)$")
     project_id: str = Field(default="global")
     plugin_id: Optional[str] = None
+    skill_ids: List[str] = Field(default_factory=list)
+    human_hypothesis: str = Field(default="")
+    approved_contract: str = Field(default="")
+    human_initial_judgment: str = Field(default="")
 
 
 class MemoryCreateRequest(BaseModel):
@@ -129,6 +183,57 @@ class HarvestCaseRequest(BaseModel):
     project_id: str = Field(default="global")
 
 
+class PositiveFeedbackRequest(BaseModel):
+    prompt: str = Field(..., min_length=1)
+    final_output: str = Field(..., min_length=1)
+    contract: str = Field(default="")
+    note: str = Field(default="人类主治医师采纳")
+    project_id: str = Field(default="global")
+    skill_ids: List[str] = Field(default_factory=list)
+    edges: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class NegativeFeedbackRequest(BaseModel):
+    prompt: str = Field(..., min_length=1)
+    bad_output: str = Field(..., min_length=1)
+    root_cause: str = Field(default="")
+    project_id: str = Field(default="global")
+    skill_ids: List[str] = Field(default_factory=list)
+    nodes_used: List[str] = Field(default_factory=list)
+    edges: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class SkillUpsertRequest(BaseModel):
+    id: Optional[str] = None
+    name: str = Field(..., min_length=1, max_length=80)
+    principle: str = Field(..., min_length=1, max_length=4000)
+    when_to_apply: str = Field(..., min_length=1, max_length=1000)
+    tier: Literal["general", "specialist"] = "specialist"
+    bbb_scope: Literal["local_only", "cloud_desensitized"] = "cloud_desensitized"
+    enabled: bool = True
+
+
+class BatchJobCreateRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=120)
+    instruction: str = Field(..., min_length=1, max_length=4000)
+    items: List[str] = Field(..., min_length=1)
+    hypothesis: str = Field(default="")
+    execution_mode: Literal["local_funnel", "cloud_batch"] = "local_funnel"
+    budget_limit_cny: Optional[float] = None
+    auto_start: bool = True
+
+
+class ExternalBatchBindRequest(BaseModel):
+    external_batch_id: str = Field(..., min_length=1, max_length=128)
+
+
+class GrowthLogAppendRequest(BaseModel):
+    prompt: str = Field(..., min_length=1)
+    human_hypothesis: str = Field(default="")
+    swarm_summary: str = Field(default="")
+    cognitive_delta: str = Field(..., min_length=1)
+
+
 # --- Routes ---
 
 @app.get("/", response_class=HTMLResponse)
@@ -145,20 +250,34 @@ async def api_bootstrap() -> Dict[str, Any]:
     nodes = await adapter.get_nodes_status(settings)
     return {
         "app": "Helix • Luma",
-        "version": "ClinSwarm Studio v0.1",
+        "version": "ClinSwarm Studio v0.2",
         "settings": settings.model_dump(),
         "nodes_status": nodes,
+        "registry": [n.model_dump() for n in list_registry_nodes()],
         "plugins": plugins.list_plugins(),
+        "skills": skills_workshop.list_skills(),
         "projects": _ensure_projects(),
         "rules": get_rules(),
         "rules_history": get_rules_history(),
+        "routing_weights": get_routing_weights(),
         "proposals": list_proposals(),
+        "error_kb": list_error_kb(limit=20),
+        "evolution_dataset_count": len(list_evolution_dataset(limit=500)),
         "teaching_cases_count": len(list_teaching_cases(limit=500)),
+        "jobs": job_manager.list_jobs(limit=20),
         "memory_counts": {
             "private": len(list_private_memory()),
             "shared": len(list_shared_memory()),
         },
     }
+
+
+@app.post("/api/plan")
+async def api_plan_steering(req: PlanSteeringRequest) -> Dict[str, Any]:
+    return await router_engine.plan_steering_contract(
+        prompt=req.prompt,
+        skill_ids=req.skill_ids,
+    )
 
 
 @app.post("/api/stream")
@@ -170,6 +289,10 @@ async def api_stream(req: StreamTaskRequest) -> StreamingResponse:
                 mode=req.mode,
                 project_id=req.project_id,
                 plugin_id=req.plugin_id,
+                skill_ids=req.skill_ids,
+                human_hypothesis=req.human_hypothesis,
+                approved_contract=req.approved_contract,
+                human_initial_judgment=req.human_initial_judgment,
             ):
                 event_name = ev.get("event", "message")
                 payload = json.dumps(ev.get("data", {}), ensure_ascii=False)
@@ -206,6 +329,46 @@ async def api_nodes() -> Dict[str, Any]:
     return await adapter.get_nodes_status(load_settings())
 
 
+# --- Universal Compute Registry Endpoints ---
+
+@app.get("/api/registry")
+async def api_list_registry() -> List[Dict[str, Any]]:
+    return [n.model_dump() for n in list_registry_nodes()]
+
+
+@app.post("/api/registry")
+async def api_upsert_registry(spec: ComputeNodeSpec) -> Dict[str, Any]:
+    try:
+        saved = upsert_registry_node(spec)
+        # Sync enabled flag into settings.enabled_nodes as well
+        st = load_settings()
+        st.enabled_nodes[saved.id] = saved.enabled
+        if saved.id == "local_mlx" and saved.model_id:
+            st.mlx_model = saved.model_id
+        save_settings(st)
+        return saved.model_dump()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/registry/{node_id}")
+async def api_delete_registry(node_id: str) -> Dict[str, Any]:
+    try:
+        ok = delete_registry_node(node_id)
+        if not ok:
+            raise HTTPException(status_code=404, detail="未找到该算力节点")
+        return {"deleted": True, "id": node_id}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/registry/{node_id}/test")
+async def api_test_registry_node(node_id: str) -> Dict[str, Any]:
+    return await adapter.test_node_connectivity(node_id, load_settings())
+
+
+# --- Legacy Plugins + SkillRL Plasmid Workshop Endpoints ---
+
 @app.get("/api/plugins")
 async def api_plugins() -> List[Dict[str, Any]]:
     return plugins.list_plugins()
@@ -213,8 +376,34 @@ async def api_plugins() -> List[Dict[str, Any]]:
 
 @app.post("/api/plugins/reload")
 async def api_plugins_reload() -> List[Dict[str, Any]]:
+    skills_workshop.reload()
     return plugins.reload()
 
+
+@app.get("/api/skills")
+async def api_list_skills() -> List[Dict[str, Any]]:
+    return skills_workshop.list_skills()
+
+
+@app.post("/api/skills/reload")
+async def api_reload_skills() -> List[Dict[str, Any]]:
+    return skills_workshop.reload()
+
+
+@app.post("/api/skills")
+async def api_upsert_skill(req: SkillUpsertRequest) -> Dict[str, Any]:
+    return skills_workshop.upsert(req.model_dump())
+
+
+@app.delete("/api/skills/{skill_id}")
+async def api_delete_skill(skill_id: str) -> Dict[str, Any]:
+    ok = skills_workshop.delete(skill_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="未找到该 Skill 质粒")
+    return {"deleted": True, "id": skill_id}
+
+
+# --- Projects Endpoints ---
 
 @app.get("/api/projects")
 async def api_list_projects() -> List[Dict[str, Any]]:
@@ -301,7 +490,7 @@ async def api_clear_shared_memory() -> Dict[str, Any]:
     return {"cleared": removed}
 
 
-# --- Evolution Sovereignty Endpoints ---
+# --- Evolution Sovereignty + MDTeamGPT + MetaGen Endpoints ---
 
 @app.get("/api/evolution/state")
 async def api_evolution_state() -> Dict[str, Any]:
@@ -309,8 +498,12 @@ async def api_evolution_state() -> Dict[str, Any]:
         "evolution_mode": load_settings().evolution_mode,
         "rules": get_rules(),
         "rules_history": get_rules_history(),
+        "routing_weights": get_routing_weights(),
         "proposals": list_proposals(),
+        "error_kb": list_error_kb(limit=30),
+        "evolution_dataset_count": len(list_evolution_dataset(limit=500)),
         "teaching_cases": list_teaching_cases(limit=30),
+        "human_growth_log": read_human_growth_log(),
     }
 
 
@@ -323,6 +516,11 @@ async def api_create_proposal(req: ProposalCreateRequest) -> Dict[str, Any]:
         source=req.source,
         project_id=req.project_id,
     )
+
+
+@app.post("/api/evolution/topology-proposal")
+async def api_create_topology_proposal(project_id: str = "global") -> Dict[str, Any]:
+    return propose_topology_evolution(project_id=project_id)
 
 
 @app.post("/api/evolution/proposals/{proposal_id}/approve")
@@ -354,6 +552,69 @@ async def api_rollback(generation: int) -> Dict[str, Any]:
         raise HTTPException(status_code=404, detail=str(exc))
 
 
+@app.post("/api/evolution/feedback/positive")
+async def api_feedback_positive(req: PositiveFeedbackRequest) -> Dict[str, Any]:
+    rec = record_positive_feedback(
+        prompt=req.prompt,
+        final_output=req.final_output,
+        contract=req.contract,
+        note=req.note,
+        project_id=req.project_id,
+        edges=req.edges,
+    )
+    if req.skill_ids:
+        skills_workshop.record_outcome(req.skill_ids, "accepted")
+    return {"saved": True, "record": rec, "total": len(list_evolution_dataset(limit=500))}
+
+
+@app.post("/api/evolution/feedback/negative")
+async def api_feedback_negative(req: NegativeFeedbackRequest) -> Dict[str, Any]:
+    entry = record_negative_feedback(
+        prompt=req.prompt,
+        bad_output=req.bad_output,
+        root_cause=req.root_cause,
+        project_id=req.project_id,
+        nodes_used=req.nodes_used,
+        edges=req.edges,
+    )
+    if req.skill_ids:
+        skills_workshop.record_outcome(req.skill_ids, "rejected")
+    return {"saved": True, "error_entry": entry, "total_errors": len(list_error_kb(limit=500))}
+
+
+@app.get("/api/evolution/errors")
+async def api_list_errors() -> List[Dict[str, Any]]:
+    return list_error_kb(limit=50)
+
+
+@app.post("/api/evolution/errors/{error_id}/distill-skill")
+async def api_distill_error_skill(error_id: str) -> Dict[str, Any]:
+    try:
+        return distill_error_to_skill_draft(error_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.get("/api/evolution/weights")
+async def api_get_weights() -> Dict[str, Any]:
+    return get_routing_weights()
+
+
+@app.get("/api/evolution/growth-log")
+async def api_get_growth_log() -> Dict[str, Any]:
+    return {"markdown": read_human_growth_log()}
+
+
+@app.post("/api/evolution/growth-log")
+async def api_append_growth_log(req: GrowthLogAppendRequest) -> Dict[str, Any]:
+    return append_human_growth_log(
+        prompt=req.prompt,
+        human_hypothesis=req.human_hypothesis,
+        swarm_summary=req.swarm_summary,
+        cognitive_delta=req.cognitive_delta,
+    )
+
+
 @app.post("/api/evolution/cases")
 async def api_harvest_case(req: HarvestCaseRequest) -> Dict[str, Any]:
     case = harvest_teaching_case(
@@ -369,3 +630,80 @@ async def api_harvest_case(req: HarvestCaseRequest) -> Dict[str, Any]:
 @app.post("/api/evolution/lora/train")
 async def api_trigger_lora() -> Dict[str, Any]:
     return trigger_mlx_lora_training(min_samples=5)
+
+
+# --- MinionS Persistent Background Batch Queue (`/api/jobs`) ---
+
+@app.get("/api/jobs")
+async def api_list_jobs() -> List[Dict[str, Any]]:
+    return job_manager.list_jobs(limit=30)
+
+
+@app.post("/api/jobs")
+async def api_create_job(req: BatchJobCreateRequest) -> Dict[str, Any]:
+    try:
+        job = job_manager.create_job(
+            title=req.title,
+            instruction=req.instruction,
+            items=req.items,
+            hypothesis=req.hypothesis,
+            execution_mode=req.execution_mode,
+            budget_limit_cny=req.budget_limit_cny,
+        )
+        if req.auto_start and req.execution_mode == "local_funnel":
+            job_manager.start_job_background(job["id"])
+        return job
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/jobs/{job_id}")
+async def api_get_job(job_id: str) -> Dict[str, Any]:
+    job = job_manager.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="未找到该批量任务")
+    return job
+
+
+@app.post("/api/jobs/{job_id}/resume")
+async def api_resume_job(job_id: str) -> Dict[str, Any]:
+    job = job_manager.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="未找到该批量任务")
+    job_manager.start_job_background(job_id)
+    return {"resumed": True, "id": job_id}
+
+
+@app.post("/api/jobs/{job_id}/external-batch")
+async def api_bind_external_batch(job_id: str, req: ExternalBatchBindRequest) -> Dict[str, Any]:
+    try:
+        return job_manager.set_external_batch_id(job_id, req.external_batch_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.get("/api/jobs/{job_id}/export/markdown", response_class=PlainTextResponse)
+async def api_export_job_md(job_id: str) -> PlainTextResponse:
+    job = job_manager.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="未找到该批量任务")
+    return PlainTextResponse(job.get("final_markdown") or "", media_type="text/markdown; charset=utf-8")
+
+
+@app.get("/api/jobs/{job_id}/export/csv", response_class=PlainTextResponse)
+async def api_export_job_csv(job_id: str) -> PlainTextResponse:
+    try:
+        return PlainTextResponse(job_manager.export_csv(job_id), media_type="text/csv; charset=utf-8")
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.get("/api/jobs/{job_id}/export/jsonl", response_class=PlainTextResponse)
+async def api_export_job_jsonl(job_id: str, model: str = "deepseek-chat") -> PlainTextResponse:
+    try:
+        return PlainTextResponse(
+            job_manager.export_cloud_batch_jsonl(job_id, model=model),
+            media_type="application/x-ndjson; charset=utf-8",
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))

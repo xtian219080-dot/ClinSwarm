@@ -46,6 +46,8 @@ class KernelSettings(BaseModel):
     # 4. Evolution Sovereignty & Appearance
     evolution_mode: Literal["human_approval", "frozen"] = Field(default="human_approval")
     theme: Literal["dark", "light"] = Field(default="dark")
+    lambda_cost: float = Field(default=10.0, ge=0.0, le=500.0)
+    dev_reload: bool = Field(default=False)
 
 
 def load_settings() -> KernelSettings:

@@ -1,9 +1,13 @@
-"""Compute Node Adapter: Local Apple MLX + Existing `doctors.py` (`call_doctor`).
+"""Universal Compute Node Adapter (Data-Driven Registry + Local Apple MLX + `doctors.py`).
 
-- Reuses `doctors.py` in the workspace root if present, without ever modifying `.env` or `doctors.py`.
-- Probes local Apple MLX OpenAI-compatible server (`http://127.0.0.1:8080/v1`) and gracefully
-  degrades if offline without crashing.
-- Never logs or leaks environment secrets.
+- Driven by `data/models_registry.json` (`kernel/registry.py`).
+- Supports three provider types seamlessly:
+  1. `mlx_local`: Local Apple MLX OpenAI-compatible server (`http://127.0.0.1:8080/v1`),
+     auto-discovering live `/v1/models` (e.g., MedGemma) and surfacing transparent errors.
+  2. `doctors_py`: Reuses local `~/ClinSwarm/doctors.py:call_doctor` without touching `.env`,
+     cleanly unpacking `(ok, text, usage)` 3-tuples.
+  3. `openai_compat`: Zero-code custom OpenAI-compatible endpoints configured in the UI,
+     resolving API keys strictly server-side from `.env` variable names.
 """
 
 from __future__ import annotations
@@ -11,18 +15,29 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import inspect
+import logging
+import os
 import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import httpx
 
 from kernel.config import BASE_DIR, KernelSettings
 from kernel.memory import assert_cloud_payload_clean, sanitize_for_cloud
+from kernel.registry import (
+    ComputeNodeSpec,
+    estimate_cost_cny,
+    get_node_spec,
+    list_registry_nodes,
+    resolve_api_key,
+)
 
-# Conservative CNY per 1K tokens estimate for ATP budget accounting
+logger = logging.getLogger("helix.luma.adapter")
+
+# Conservative CNY per 1K tokens fallback when registry pricing is unavailable
 MODEL_PRICE_CNY_PER_1K: Dict[str, float] = {
     "local_mlx": 0.0,
     "deepseek": 0.0020,
@@ -33,7 +48,7 @@ MODEL_PRICE_CNY_PER_1K: Dict[str, float] = {
 }
 
 NODE_LABELS: Dict[str, Dict[str, str]] = {
-    "local_mlx": {"name": "本地大脑 MLX", "provider": "Apple MLX (Qwen/Muse)", "tier": "local"},
+    "local_mlx": {"name": "本地大脑 MLX", "provider": "Apple MLX (MedGemma/Qwen)", "tier": "local"},
     "deepseek": {"name": "DeepSeek", "provider": "DeepSeek API", "tier": "cloud"},
     "mimo": {"name": "MiMo", "provider": "Xiaomi MiMo API", "tier": "cloud"},
     "kimi": {"name": "Kimi", "provider": "Moonshot API", "tier": "cloud"},
@@ -52,6 +67,7 @@ class NodeCallResult:
     degraded: bool = False
     error: Optional[str] = None
     tokens_est: int = 0
+    model_used: Optional[str] = None
 
 
 class DoctorsAdapter:
@@ -59,12 +75,23 @@ class DoctorsAdapter:
         self._call_doctor_fn: Optional[Callable[..., Any]] = None
         self._doctors_loaded: bool = False
         self._doctors_error: Optional[str] = None
+        self._load_env_files()
         self._load_doctors_module()
 
-    def _load_doctors_module(self) -> None:
-        """Dynamically import local `doctors.py` if present in BASE_DIR, CWD, or ~/ClinSwarm."""
-        import os
+    def _load_env_files(self) -> None:
+        """Passively load `.env` from ~/ClinSwarm or workspace root without modifying it."""
+        user_dir = Path(os.environ.get("HELIX_LUMA_USER_DIR", str(Path.home() / "ClinSwarm")))
+        for env_path in (user_dir / ".env", BASE_DIR / ".env", Path.cwd() / ".env"):
+            if env_path.exists():
+                try:
+                    from dotenv import load_dotenv
 
+                    load_dotenv(dotenv_path=env_path, override=False)
+                except Exception:
+                    pass
+
+    def _load_doctors_module(self) -> None:
+        """Dynamically import local `doctors.py` if present in ~/ClinSwarm, BASE_DIR, or CWD."""
         user_dir = Path(os.environ.get("HELIX_LUMA_USER_DIR", str(Path.home() / "ClinSwarm")))
         candidates = [
             user_dir / "doctors.py",
@@ -74,14 +101,6 @@ class DoctorsAdapter:
         for path in candidates:
             if path.exists():
                 try:
-                    # Load .env passively if python-dotenv is installed, without modifying .env
-                    env_file = path.parent / ".env"
-                    if env_file.exists():
-                        try:
-                            from dotenv import load_dotenv
-                            load_dotenv(dotenv_path=env_file, override=False)
-                        except Exception:
-                            pass
                     if str(path.parent) not in sys.path:
                         sys.path.insert(0, str(path.parent))
                     spec = importlib.util.spec_from_file_location("doctors", str(path))
@@ -95,7 +114,8 @@ class DoctorsAdapter:
                             self._doctors_error = None
                             return
                 except Exception as exc:
-                    self._doctors_error = f"doctors.py 加载异常: {type(exc).__name__}"
+                    self._doctors_error = f"doctors.py 加载异常: {type(exc).__name__}: {exc}"
+                    logger.warning(self._doctors_error)
                     return
         self._doctors_loaded = False
         self._doctors_error = "未检测到本地 doctors.py（已启用离线沙盒模拟模式）"
@@ -104,54 +124,147 @@ class DoctorsAdapter:
     def doctors_available(self) -> bool:
         return self._doctors_loaded and self._call_doctor_fn is not None
 
+    def get_display_name(self, node_id: str) -> str:
+        spec = get_node_spec(node_id)
+        if spec:
+            return spec.display_name
+        return NODE_LABELS.get(node_id, {}).get("name", node_id)
+
     async def probe_mlx(self, base_url: str) -> Dict[str, Any]:
-        """Check if local Apple MLX OpenAI-compatible server is reachable."""
+        """Probe local Apple MLX server and surface transparent connection/HTTP errors."""
         url = base_url.rstrip("/") + "/models"
         t0 = time.perf_counter()
         try:
-            async with httpx.AsyncClient(timeout=1.5) as client:
+            async with httpx.AsyncClient(timeout=2.0) as client:
                 resp = await client.get(url)
                 latency = int((time.perf_counter() - t0) * 1000)
                 if resp.status_code == 200:
                     data = resp.json()
-                    models = [m.get("id") for m in data.get("data", []) if isinstance(m, dict)]
+                    models = [str(m.get("id")) for m in data.get("data", []) if isinstance(m, dict) and m.get("id")]
                     return {
                         "online": True,
                         "latency_ms": latency,
                         "models": models,
-                        "message": f"Apple MLX 在线 ({latency}ms)",
+                        "active_model": models[0] if models else "",
+                        "error_detail": None,
+                        "message": f"Apple MLX 在线 ({latency}ms" + (f" · {models[0]}" if models else "") + ")",
                     }
-        except Exception:
-            pass
-        return {
-            "online": False,
-            "latency_ms": None,
-            "models": [],
-            "message": "本地 MLX 服务未启动（127.0.0.1:8080），已启用平滑降级",
-        }
+                detail = f"HTTP {resp.status_code}: {resp.text[:160]}"
+                logger.warning("MLX probe non-200 at %s: %s", url, detail)
+                return {
+                    "online": False,
+                    "latency_ms": None,
+                    "models": [],
+                    "active_model": "",
+                    "error_detail": detail,
+                    "message": f"本地 MLX 返回异常 ({detail})",
+                }
+        except httpx.ConnectError as exc:
+            detail = f"连接被拒绝 ({url}): {exc}"
+            logger.info("MLX offline: %s", detail)
+            return {
+                "online": False,
+                "latency_ms": None,
+                "models": [],
+                "active_model": "",
+                "error_detail": detail,
+                "message": "本地 MLX 未启动（连接 127.0.0.1:8080 被拒绝）",
+            }
+        except httpx.TimeoutException as exc:
+            detail = f"探测超时 (>2s, {url}): {exc}"
+            logger.warning("MLX probe timeout: %s", detail)
+            return {
+                "online": False,
+                "latency_ms": None,
+                "models": [],
+                "active_model": "",
+                "error_detail": detail,
+                "message": "本地 MLX 响应超时 (>2s)",
+            }
+        except Exception as exc:
+            detail = f"{type(exc).__name__}: {exc}"
+            logger.warning("MLX probe error: %s", detail)
+            return {
+                "online": False,
+                "latency_ms": None,
+                "models": [],
+                "active_model": "",
+                "error_detail": detail,
+                "message": f"本地 MLX 探测异常 ({detail})",
+            }
 
     async def get_nodes_status(self, settings: KernelSettings) -> Dict[str, Any]:
-        mlx_info = await self.probe_mlx(settings.mlx_base_url)
-        nodes = {}
-        for node_id, meta in NODE_LABELS.items():
-            enabled = settings.enabled_nodes.get(node_id, False)
-            if node_id == "local_mlx":
-                nodes[node_id] = {
-                    **meta,
+        reg_nodes = list_registry_nodes()
+        mlx_spec = next((n for n in reg_nodes if n.id == "local_mlx"), None)
+        mlx_url = (mlx_spec.base_url if mlx_spec and mlx_spec.base_url else settings.mlx_base_url)
+        mlx_info = await self.probe_mlx(mlx_url)
+
+        nodes: Dict[str, Any] = {}
+        for spec in reg_nodes:
+            enabled = settings.enabled_nodes.get(spec.id, spec.enabled)
+            if spec.provider_type == "mlx_local":
+                nodes[spec.id] = {
+                    "id": spec.id,
+                    "name": spec.display_name,
+                    "provider": "Apple MLX Local",
+                    "provider_type": spec.provider_type,
+                    "tier": "local",
+                    "base_url": mlx_url,
+                    "model_id": spec.model_id or mlx_info.get("active_model", ""),
+                    "available_models": mlx_info.get("models", []),
+                    "api_key_env": "",
+                    "key_configured": True,
                     "enabled": enabled,
                     "online": mlx_info["online"],
+                    "error_detail": mlx_info.get("error_detail"),
                     "status_text": mlx_info["message"],
-                    "price_per_1k": 0.0,
+                    "price_in_per_1m": 0.0,
+                    "price_out_per_1m": 0.0,
+                    "role_tags": spec.role_tags,
                 }
-            else:
-                nodes[node_id] = {
-                    **meta,
+            elif spec.provider_type == "doctors_py":
+                key_ok = bool(resolve_api_key(spec.api_key_env)) if spec.api_key_env else self.doctors_available
+                nodes[spec.id] = {
+                    "id": spec.id,
+                    "name": spec.display_name,
+                    "provider": "doctors.py",
+                    "provider_type": spec.provider_type,
+                    "tier": "cloud",
+                    "base_url": spec.base_url,
+                    "model_id": spec.model_id,
+                    "api_key_env": spec.api_key_env,
+                    "key_configured": key_ok or self.doctors_available,
                     "enabled": enabled,
                     "online": self.doctors_available,
                     "status_text": "doctors.py 已连通"
                     if self.doctors_available
                     else "沙盒演示模式（放回 ~/ClinSwarm/ 自动接入 doctors.py）",
-                    "price_per_1k": MODEL_PRICE_CNY_PER_1K.get(node_id, 0.002),
+                    "price_in_per_1m": spec.price_in_per_1m,
+                    "price_out_per_1m": spec.price_out_per_1m,
+                    "role_tags": spec.role_tags,
+                }
+            else:
+                key_ok = bool(resolve_api_key(spec.api_key_env))
+                nodes[spec.id] = {
+                    "id": spec.id,
+                    "name": spec.display_name,
+                    "provider": "OpenAI 兼容 API",
+                    "provider_type": spec.provider_type,
+                    "tier": "cloud",
+                    "base_url": spec.base_url,
+                    "model_id": spec.model_id,
+                    "api_key_env": spec.api_key_env,
+                    "key_configured": key_ok,
+                    "enabled": enabled,
+                    "online": bool(spec.base_url and key_ok),
+                    "status_text": (
+                        f"已配置 ({spec.api_key_env})"
+                        if (spec.base_url and key_ok)
+                        else f"未检测到环境变量 {spec.api_key_env or '(未设置)'}"
+                    ),
+                    "price_in_per_1m": spec.price_in_per_1m,
+                    "price_out_per_1m": spec.price_out_per_1m,
+                    "role_tags": spec.role_tags,
                 }
         return {
             "doctors_loaded": self.doctors_available,
@@ -160,24 +273,80 @@ class DoctorsAdapter:
             "nodes": nodes,
         }
 
+    async def test_node_connectivity(self, node_id: str, settings: KernelSettings) -> Dict[str, Any]:
+        """Run a lightweight connectivity check for a registered compute node."""
+        spec = get_node_spec(node_id)
+        if not spec:
+            return {"ok": False, "node_id": node_id, "message": f"未在注册表中找到节点: {node_id}"}
+        if spec.provider_type == "mlx_local":
+            base = spec.base_url or settings.mlx_base_url
+            probe = await self.probe_mlx(base)
+            return {
+                "ok": probe["online"],
+                "node_id": node_id,
+                "latency_ms": probe["latency_ms"],
+                "models": probe["models"],
+                "message": probe["message"],
+                "error_detail": probe.get("error_detail"),
+            }
+        if spec.provider_type == "doctors_py":
+            if not self.doctors_available:
+                return {"ok": False, "node_id": node_id, "message": self._doctors_error or "doctors.py 未加载"}
+            res = await self.call_cloud_node(node_id, "回复 OK", "只回复 OK", settings, timeout_sec=10.0)
+            return {
+                "ok": res.ok,
+                "node_id": node_id,
+                "latency_ms": res.latency_ms,
+                "message": f"连通成功 ({res.latency_ms}ms)" if res.ok else f"调用失败: {res.error}",
+            }
+        # openai_compat
+        api_key = resolve_api_key(spec.api_key_env)
+        if not spec.base_url:
+            return {"ok": False, "node_id": node_id, "message": "缺少 base_url"}
+        if not api_key:
+            return {"ok": False, "node_id": node_id, "message": f"环境变量 {spec.api_key_env} 未在 .env 中设置"}
+        t0 = time.perf_counter()
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                resp = await client.post(
+                    spec.base_url.rstrip("/") + "/chat/completions",
+                    headers={"Authorization": f"Bearer {api_key}"},
+                    json={
+                        "model": spec.model_id,
+                        "messages": [{"role": "user", "content": "Reply OK"}],
+                        "max_tokens": 8,
+                    },
+                )
+                latency = int((time.perf_counter() - t0) * 1000)
+                if resp.status_code == 200:
+                    return {"ok": True, "node_id": node_id, "latency_ms": latency, "message": f"连通成功 ({latency}ms)"}
+                return {
+                    "ok": False,
+                    "node_id": node_id,
+                    "latency_ms": latency,
+                    "message": f"HTTP {resp.status_code}: {resp.text[:160]}",
+                }
+        except Exception as exc:
+            return {"ok": False, "node_id": node_id, "message": f"{type(exc).__name__}: {exc}"}
+
     async def call_local_mlx(
         self,
         prompt: str,
         system_prompt: str,
         settings: KernelSettings,
         timeout_sec: Optional[float] = None,
+        max_tokens: int = 1024,
     ) -> NodeCallResult:
         t0 = time.perf_counter()
-        base = settings.mlx_base_url.rstrip("/")
+        spec = get_node_spec("local_mlx")
+        base = (spec.base_url if spec and spec.base_url else settings.mlx_base_url).rstrip("/")
         url = base + "/chat/completions"
 
-        # Auto-discover the first live model id from /v1/models (e.g., MedGemma) instead of hardcoding
+        # Auto-discover live models from /v1/models (e.g., MedGemma)
         mlx_probe = await self.probe_mlx(base)
         if not mlx_probe.get("online"):
-            fallback_text = (
-                "【本地 MLX 离线平滑降级】未检测到 127.0.0.1:8080 本地推理服务，"
-                "微内核已自动使用确定性契约模板锁定输入输出边界并交由云端蜂群执行。"
-            )
+            err_detail = mlx_probe.get("error_detail") or mlx_probe.get("message") or "本地 MLX 离线"
+            fallback_text = f"【本地 MLX 离线平滑降级】{err_detail}"
             return NodeCallResult(
                 node_id="local_mlx",
                 content=fallback_text,
@@ -185,12 +354,25 @@ class DoctorsAdapter:
                 cost_cny=0.0,
                 ok=False,
                 degraded=True,
-                error="local_mlx_offline",
+                error=err_detail,
                 tokens_est=0,
             )
 
-        live_models = mlx_probe.get("models") or []
-        active_model = str(live_models[0]) if live_models else settings.mlx_model
+        live_models: List[str] = mlx_probe.get("models") or []
+        preferred = (spec.model_id if spec and spec.model_id else "").strip()
+        if preferred and (not live_models or preferred in live_models):
+            active_model = preferred
+        elif live_models:
+            active_model = str(live_models[0])
+            if preferred and preferred not in live_models:
+                logger.warning(
+                    "Configured MLX model '%s' not found in live models %s; auto-switching to '%s'",
+                    preferred,
+                    live_models,
+                    active_model,
+                )
+        else:
+            active_model = settings.mlx_model
 
         payload = {
             "model": active_model,
@@ -199,12 +381,25 @@ class DoctorsAdapter:
                 {"role": "user", "content": prompt},
             ],
             "temperature": 0.3,
-            "max_tokens": 1024,
+            "max_tokens": max_tokens,
         }
         try:
-            async with httpx.AsyncClient(timeout=timeout_sec or min(settings.node_timeout_sec, 20.0)) as client:
+            async with httpx.AsyncClient(timeout=timeout_sec or min(settings.node_timeout_sec, 30.0)) as client:
                 resp = await client.post(url, json=payload)
-                resp.raise_for_status()
+                if resp.status_code != 200:
+                    err_detail = f"MLX HTTP {resp.status_code} (model={active_model}): {resp.text[:200]}"
+                    logger.error(err_detail)
+                    return NodeCallResult(
+                        node_id="local_mlx",
+                        content="",
+                        latency_ms=int((time.perf_counter() - t0) * 1000),
+                        cost_cny=0.0,
+                        ok=False,
+                        degraded=True,
+                        error=err_detail,
+                        tokens_est=0,
+                        model_used=active_model,
+                    )
                 data = resp.json()
                 text = data["choices"][0]["message"]["content"]
                 latency = int((time.perf_counter() - t0) * 1000)
@@ -217,21 +412,35 @@ class DoctorsAdapter:
                     cost_cny=0.0,
                     ok=True,
                     tokens_est=tokens,
+                    model_used=active_model,
                 )
-        except Exception:
-            fallback_text = (
-                "【本地 MLX 离线平滑降级】未检测到 127.0.0.1:8080 本地推理服务，"
-                "微内核已自动使用确定性契约模板锁定输入输出边界并交由云端蜂群执行。"
-            )
+        except httpx.TimeoutException as exc:
+            err_detail = f"本地 MLX 推理超时 (model={active_model}): {exc}"
+            logger.error(err_detail)
             return NodeCallResult(
                 node_id="local_mlx",
-                content=fallback_text,
+                content="",
+                latency_ms=int((time.perf_counter() - t0) * 1000),
+                cost_cny=0.0,
+                ok=False,
+                degraded=True,
+                error=err_detail,
+                tokens_est=0,
+                model_used=active_model,
+            )
+        except Exception as exc:
+            err_detail = f"本地 MLX 调用异常 ({type(exc).__name__}, model={active_model}): {exc}"
+            logger.error(err_detail)
+            return NodeCallResult(
+                node_id="local_mlx",
+                content="",
                 latency_ms=0,
                 cost_cny=0.0,
                 ok=False,
                 degraded=True,
-                error="local_mlx_offline",
+                error=err_detail,
                 tokens_est=0,
+                model_used=active_model,
             )
 
     async def call_cloud_node(
@@ -242,16 +451,22 @@ class DoctorsAdapter:
         settings: KernelSettings,
         timeout_sec: Optional[float] = None,
     ) -> NodeCallResult:
-        """Dispatch to cloud model via local `doctors.py:call_doctor` with strict BBB check."""
+        """Dispatch to cloud model via `openai_compat` or `doctors.py:call_doctor` with strict BBB check."""
         # Hard BBB enforcement right before leaving the process
         safe_prompt, _ = sanitize_for_cloud(prompt, strict_reject=False)
         safe_sys, _ = sanitize_for_cloud(system_prompt, strict_reject=False)
         assert_cloud_payload_clean(safe_prompt)
         assert_cloud_payload_clean(safe_sys)
 
+        spec = get_node_spec(node_id)
         t0 = time.perf_counter()
         timeout = timeout_sec or settings.node_timeout_sec
 
+        # Path 1: Custom OpenAI-compatible provider registered in models_registry.json
+        if spec and spec.provider_type == "openai_compat":
+            return await self._call_openai_compat(spec, safe_prompt, safe_sys, timeout)
+
+        # Path 2: Local `doctors.py:call_doctor`
         if self.doctors_available and self._call_doctor_fn is not None:
             try:
                 ok_flag, text, usage = await asyncio.wait_for(
@@ -264,6 +479,7 @@ class DoctorsAdapter:
                     usage=usage,
                     prompt_len=len(safe_prompt) + len(safe_sys),
                     reply_len=len(text),
+                    spec=spec,
                 )
                 if not ok_flag:
                     return NodeCallResult(
@@ -275,6 +491,7 @@ class DoctorsAdapter:
                         degraded=True,
                         error=text.strip() or "云端模型返回失败",
                         tokens_est=tokens,
+                        model_used=spec.model_id if spec else node_id,
                     )
                 return NodeCallResult(
                     node_id=node_id,
@@ -283,6 +500,7 @@ class DoctorsAdapter:
                     cost_cny=cost,
                     ok=True,
                     tokens_est=tokens,
+                    model_used=spec.model_id if spec else node_id,
                 )
             except asyncio.TimeoutError:
                 latency = int((time.perf_counter() - t0) * 1000)
@@ -304,18 +522,18 @@ class DoctorsAdapter:
                     cost_cny=0.0,
                     ok=False,
                     degraded=True,
-                    error=f"云端调用异常: {type(exc).__name__}",
+                    error=f"云端调用异常: {type(exc).__name__}: {exc}",
                 )
 
-        # Graceful sandbox simulation when `doctors.py` is not present (e.g. fresh clone / CI)
+        # Path 3: Graceful sandbox simulation when `doctors.py` is not present (CI / fresh clone)
         simulated_delays = {
-            "deepseek": 0.45,
-            "mimo": 0.35,
-            "kimi": 0.65,
-            "mistral": 0.55,
-            "minimax": 0.50,
+            "deepseek": 0.35,
+            "mimo": 0.28,
+            "kimi": 0.45,
+            "mistral": 0.40,
+            "minimax": 0.38,
         }
-        await asyncio.sleep(simulated_delays.get(node_id, 0.45))
+        await asyncio.sleep(simulated_delays.get(node_id, 0.35))
         latency = int((time.perf_counter() - t0) * 1000)
         demo_reply = self._build_sandbox_reply(node_id, safe_prompt)
         tokens = max(180, (len(safe_prompt) + len(demo_reply)) // 2)
@@ -328,7 +546,97 @@ class DoctorsAdapter:
             ok=True,
             degraded=False,
             tokens_est=tokens,
+            model_used=spec.model_id if spec else node_id,
         )
+
+    async def _call_openai_compat(
+        self,
+        spec: ComputeNodeSpec,
+        prompt: str,
+        system_prompt: str,
+        timeout: float,
+    ) -> NodeCallResult:
+        t0 = time.perf_counter()
+        api_key = resolve_api_key(spec.api_key_env)
+        if not spec.base_url or not api_key:
+            return NodeCallResult(
+                node_id=spec.id,
+                content="",
+                latency_ms=0,
+                cost_cny=0.0,
+                ok=False,
+                degraded=True,
+                error=f"未配置 base_url 或环境变量 {spec.api_key_env}",
+                model_used=spec.model_id,
+            )
+        url = spec.base_url.rstrip("/") + "/chat/completions"
+        try:
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                resp = await client.post(
+                    url,
+                    headers={"Authorization": f"Bearer {api_key}"},
+                    json={
+                        "model": spec.model_id,
+                        "messages": [
+                            {"role": "system", "content": system_prompt},
+                            {"role": "user", "content": prompt},
+                        ],
+                        "temperature": 0.4,
+                    },
+                )
+                latency = int((time.perf_counter() - t0) * 1000)
+                if resp.status_code != 200:
+                    return NodeCallResult(
+                        node_id=spec.id,
+                        content="",
+                        latency_ms=latency,
+                        cost_cny=0.0,
+                        ok=False,
+                        degraded=True,
+                        error=f"HTTP {resp.status_code}: {resp.text[:180]}",
+                        model_used=spec.model_id,
+                    )
+                data = resp.json()
+                text = str(data["choices"][0]["message"]["content"]).strip()
+                usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+                tokens, cost = self._compute_usage_cost(
+                    node_id=spec.id,
+                    usage=usage,
+                    prompt_len=len(prompt) + len(system_prompt),
+                    reply_len=len(text),
+                    spec=spec,
+                )
+                return NodeCallResult(
+                    node_id=spec.id,
+                    content=text,
+                    latency_ms=latency,
+                    cost_cny=cost,
+                    ok=True,
+                    tokens_est=tokens,
+                    model_used=spec.model_id,
+                )
+        except httpx.TimeoutException:
+            return NodeCallResult(
+                node_id=spec.id,
+                content="",
+                latency_ms=int((time.perf_counter() - t0) * 1000),
+                cost_cny=0.0,
+                ok=False,
+                degraded=True,
+                error=f"自定义节点超时 (>{timeout:.0f}s)",
+                model_used=spec.model_id,
+            )
+        except Exception as exc:
+            return NodeCallResult(
+                node_id=spec.id,
+                content="",
+                latency_ms=int((time.perf_counter() - t0) * 1000),
+                cost_cny=0.0,
+                ok=False,
+                degraded=True,
+                error=f"{type(exc).__name__}: {exc}",
+                model_used=spec.model_id,
+            )
 
     def _compute_usage_cost(
         self,
@@ -336,18 +644,25 @@ class DoctorsAdapter:
         usage: Dict[str, Any],
         prompt_len: int,
         reply_len: int,
+        spec: Optional[ComputeNodeSpec] = None,
     ) -> tuple[int, float]:
-        """Compute token count & CNY cost from `call_doctor` usage dict, with safe fallback."""
+        """Compute token count & CNY cost from usage dict, preferring registry pricing."""
         tokens = 0
+        pt = 0
+        ct = 0
         if isinstance(usage, dict):
+            raw_pt = usage.get("prompt_tokens") or usage.get("input_tokens") or 0
+            raw_ct = usage.get("completion_tokens") or usage.get("output_tokens") or 0
+            if isinstance(raw_pt, (int, float)):
+                pt = int(raw_pt)
+            if isinstance(raw_ct, (int, float)):
+                ct = int(raw_ct)
             total = usage.get("total_tokens")
             if isinstance(total, (int, float)) and total > 0:
                 tokens = int(total)
-            else:
-                pt = usage.get("prompt_tokens") or usage.get("input_tokens") or 0
-                ct = usage.get("completion_tokens") or usage.get("output_tokens") or 0
-                if isinstance(pt, (int, float)) and isinstance(ct, (int, float)) and (pt + ct) > 0:
-                    tokens = int(pt + ct)
+            elif (pt + ct) > 0:
+                tokens = pt + ct
+
             explicit_cost = usage.get("cost_cny") if "cost_cny" in usage else usage.get("cost")
             if isinstance(explicit_cost, (int, float)) and explicit_cost >= 0:
                 if tokens <= 0:
@@ -356,6 +671,12 @@ class DoctorsAdapter:
 
         if tokens <= 0:
             tokens = max(120, (prompt_len + reply_len) // 2)
+            pt = max(1, prompt_len // 2)
+            ct = max(1, reply_len // 2)
+
+        if spec and spec.provider_type == "openai_compat" and (pt or ct):
+            return tokens, estimate_cost_cny(spec, pt, ct)
+
         cost = round((tokens / 1000.0) * MODEL_PRICE_CNY_PER_1K.get(node_id, 0.002), 6)
         return tokens, cost
 
@@ -422,7 +743,7 @@ class DoctorsAdapter:
         role = role_map.get(node_id, "蜂群协作节点")
         snippet = prompt.strip().replace("\n", " ")[:120]
         return (
-            f"[{NODE_LABELS.get(node_id, {}).get('name', node_id)} · {role}]\n"
+            f"[{self.get_display_name(node_id)} · {role}]\n"
             f"针对刺激「{snippet}」已完成契约级并行求解：\n"
             f"1. 已严格遵循输入输出契约，无越界副作用；\n"
             f"2. 已通过血脑屏障脱敏检查与 ATP 预算控制；\n"

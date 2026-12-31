@@ -3,7 +3,7 @@ set -euo pipefail
 
 APP_NAME="Helix Luma"
 BUNDLE_ID="com.clinswarm.helixluma"
-VERSION="0.1.0"
+VERSION="0.2.0"
 DMG_NAME="Helix-Luma-v0.1-macOS.dmg"
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -89,9 +89,10 @@ APP_SRC="$SCRIPT_DIR/../Resources/app"
 USER_HOME_DIR="$HOME/ClinSwarm"
 DATA_DIR="$USER_HOME_DIR/data"
 VENV_DIR="$HOME/.helix-luma-venv"
-LOG_FILE="$HOME/Library/Logs/HelixLuma.log"
+LOG_FILE="$USER_HOME_DIR/logs/studio.log"
 
 mkdir -p "$DATA_DIR" "$(dirname "$LOG_FILE")"
+echo "=== [$(date '+%Y-%m-%d %H:%M:%S')] Helix • Luma v0.2 launching ===" >>"$LOG_FILE"
 
 # Pick best available Python (prefers Python 3.14 per ClinSwarm environment)
 PY_BIN=""
@@ -109,6 +110,8 @@ if [ -z "$PY_BIN" ]; then
   osascript -e 'display dialog "未检测到 Python 3，请先安装 Python 3.12+ 后再启动 Helix • Luma。" buttons {"好的"} default button 1 with icon caution'
   exit 1
 fi
+
+echo "Selected Python: $PY_BIN" >>"$LOG_FILE"
 
 # Bootstrap isolated venv on first launch
 if [ ! -x "$VENV_DIR/bin/python" ]; then
@@ -129,6 +132,7 @@ fi
 
 export HELIX_LUMA_USER_DIR="$USER_HOME_DIR"
 export HELIX_LUMA_DATA_DIR="$DATA_DIR"
+export HELIX_LUMA_LOG_FILE="$LOG_FILE"
 export HELIX_LUMA_NO_BROWSER="1"
 
 cd "$APP_SRC"
