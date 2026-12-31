@@ -1,0 +1,2196 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Helix • Luma — ClinSwarm Studio v0.1</title>
+<style>
+  :root {
+    --bg: #0A0D12;
+    --bg-elevated: rgba(18, 23, 32, 0.72);
+    --bg-card: rgba(20, 26, 36, 0.62);
+    --bg-pill: rgba(24, 31, 44, 0.78);
+    --border: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.14);
+    --text: #EEF2F7;
+    --text-muted: rgba(226, 232, 240, 0.56);
+    --text-soft: rgba(226, 232, 240, 0.78);
+    --emerald: #34D399;
+    --emerald-dim: rgba(52, 211, 153, 0.14);
+    --amber: #FBBF24;
+    --amber-dim: rgba(251, 191, 36, 0.14);
+    --coral: #FB7185;
+    --coral-dim: rgba(251, 113, 133, 0.14);
+    --sky: #60A5FA;
+    --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.48);
+    --spring: cubic-bezier(0.22, 1, 0.36, 1);
+    --glow-top: radial-gradient(60% 38% at 50% 0%, rgba(52, 211, 153, 0.09), transparent 72%);
+    --glow-bottom: radial-gradient(55% 32% at 50% 100%, rgba(96, 165, 250, 0.07), transparent 72%);
+  }
+
+  [data-theme="light"] {
+    --bg: #F6F8FB;
+    --bg-elevated: rgba(255, 255, 255, 0.84);
+    --bg-card: rgba(255, 255, 255, 0.76);
+    --bg-pill: rgba(255, 255, 255, 0.90);
+    --border: rgba(15, 23, 42, 0.08);
+    --border-strong: rgba(15, 23, 42, 0.15);
+    --text: #0F172A;
+    --text-muted: rgba(15, 23, 42, 0.52);
+    --text-soft: rgba(15, 23, 42, 0.76);
+    --emerald: #059669;
+    --emerald-dim: rgba(5, 150, 105, 0.12);
+    --amber: #D97706;
+    --amber-dim: rgba(217, 119, 6, 0.12);
+    --coral: #E11D48;
+    --coral-dim: rgba(225, 29, 72, 0.12);
+    --sky: #2563EB;
+    --shadow-lg: 0 20px 52px rgba(15, 23, 42, 0.09);
+    --glow-top: radial-gradient(60% 38% at 50% 0%, rgba(5, 150, 105, 0.08), transparent 72%);
+    --glow-bottom: radial-gradient(55% 32% at 50% 100%, rgba(37, 99, 235, 0.06), transparent 72%);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "PingFang SC", "Hiragino Sans GB", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+    transition: background 0.45s var(--spring), color 0.35s ease;
+  }
+
+  /* Ambient Microscope Glow */
+  .ambient-layer {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    background-image: var(--glow-top), var(--glow-bottom);
+    z-index: 0;
+  }
+
+  /* Top Vital Bar */
+  .topbar {
+    position: fixed;
+    top: 0; left: 0; right: 0;
+    height: 64px;
+    padding: 0 20px;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    z-index: 30;
+  }
+
+  .topbar-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .icon-btn {
+    width: 36px; height: 36px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--bg-pill);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    color: var(--text-soft);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.22s var(--spring);
+  }
+  .icon-btn:hover {
+    border-color: var(--border-strong);
+    color: var(--text);
+    transform: translateY(-1px);
+  }
+
+  .brand-mark {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    font-size: 14px;
+    color: var(--text);
+    cursor: pointer;
+    user-select: none;
+  }
+  .brand-dot {
+    width: 7px; height: 7px;
+    border-radius: 50%;
+    background: var(--emerald);
+    box-shadow: 0 0 12px var(--emerald);
+  }
+
+  .plugin-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 11px;
+    border-radius: 999px;
+    font-size: 12px;
+    color: var(--text-soft);
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    backdrop-filter: blur(20px);
+  }
+  .plugin-pill .dot {
+    width: 6px; height: 6px; border-radius: 50%; background: var(--sky);
+  }
+
+  /* Center Vital Pill (Dock target for ECG) */
+  .vital-pill {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 40px;
+    padding: 4px 14px 4px 10px;
+    border-radius: 999px;
+    background: var(--bg-pill);
+    border: 1px solid var(--border);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22);
+    cursor: pointer;
+    transition: all 0.55s var(--spring);
+    opacity: 0;
+    transform: translateY(-14px) scale(0.92);
+    pointer-events: none;
+  }
+  body.state-active .vital-pill {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    pointer-events: auto;
+  }
+  .vital-pill:hover {
+    border-color: var(--border-strong);
+  }
+
+  .vital-ecg-slot {
+    width: 112px;
+    height: 28px;
+    position: relative;
+  }
+  .vital-divider {
+    width: 1px;
+    height: 16px;
+    background: var(--border-strong);
+  }
+  .atp-meter {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 108px;
+  }
+  .atp-text {
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-soft);
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .atp-track {
+    width: 100%;
+    height: 3px;
+    border-radius: 99px;
+    background: var(--border);
+    overflow: hidden;
+  }
+  .atp-fill {
+    height: 100%;
+    width: 0%;
+    background: var(--emerald);
+    border-radius: 99px;
+    transition: width 0.35s var(--spring), background 0.3s ease;
+  }
+
+  .topbar-right {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+  }
+
+  /* BBB Shield */
+  .bbb-shield {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 36px;
+    padding: 0 13px;
+    border-radius: 999px;
+    background: var(--amber-dim);
+    border: 1px solid rgba(251, 191, 36, 0.28);
+    color: var(--amber);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    backdrop-filter: blur(20px);
+    transition: all 0.22s var(--spring);
+  }
+  .bbb-shield:hover {
+    background: rgba(251, 191, 36, 0.2);
+    transform: translateY(-1px);
+  }
+
+  /* Collapsible Luma Synapse Capsule */
+  .synapse-capsule {
+    position: fixed;
+    top: 76px;
+    right: 20px;
+    z-index: 28;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 14px;
+    border-radius: 999px;
+    background: var(--bg-pill);
+    border: 1px solid var(--border);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    color: var(--text-soft);
+    font-size: 12px;
+    cursor: pointer;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+    transition: all 0.35s var(--spring);
+  }
+  .synapse-capsule:hover {
+    border-color: var(--border-strong);
+    color: var(--text);
+    transform: translateY(-1px);
+  }
+  .synapse-pulse-dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: var(--emerald);
+    box-shadow: 0 0 10px var(--emerald);
+  }
+  .proposal-badge {
+    background: var(--amber);
+    color: #0A0D12;
+    font-weight: 600;
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    display: none;
+  }
+  .proposal-badge.show { display: inline-block; }
+
+  /* Hero ECG Morphing Container */
+  .ecg-hero-stage {
+    position: fixed;
+    left: 50%;
+    top: 44%;
+    transform: translate(-50%, -50%) scale(1);
+    width: min(680px, 86vw);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 18px;
+    z-index: 15;
+    transition: transform 0.72s var(--spring), top 0.72s var(--spring), opacity 0.45s ease;
+    pointer-events: none;
+  }
+  body.state-active .ecg-hero-stage {
+    top: 32px;
+    transform: translate(-50%, -50%) scale(0.18);
+    opacity: 0;
+  }
+
+  .ecg-hero-canvas-wrap {
+    width: 100%;
+    height: 150px;
+    position: relative;
+  }
+  #ecgHeroCanvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  #ecgMiniCanvas {
+    width: 112px;
+    height: 28px;
+    display: block;
+  }
+
+  .hero-title {
+    font-size: 26px;
+    font-weight: 500;
+    letter-spacing: 0.06em;
+    color: var(--text);
+  }
+  .hero-sub {
+    font-size: 14px;
+    color: var(--text-muted);
+    letter-spacing: 0.04em;
+    animation: breathe 3.8s ease-in-out infinite;
+  }
+  @keyframes breathe {
+    0%, 100% { opacity: 0.55; }
+    50% { opacity: 0.95; }
+  }
+
+  /* Main Stage: Glass Slide Delivery Table */
+  .main-stage {
+    position: fixed;
+    inset: 64px 0 128px 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 28px 20px 40px;
+    z-index: 10;
+    opacity: 0;
+    transform: translateY(24px);
+    pointer-events: none;
+    transition: opacity 0.55s var(--spring), transform 0.65s var(--spring);
+  }
+  body.state-active .main-stage {
+    opacity: 1;
+    transform: translateY(0);
+    pointer-events: auto;
+  }
+
+  .slide-container {
+    width: min(760px, 100%);
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+
+  .stimulus-chip {
+    align-self: flex-end;
+    max-width: 82%;
+    padding: 12px 18px;
+    border-radius: 20px 20px 6px 20px;
+    background: var(--bg-pill);
+    border: 1px solid var(--border);
+    backdrop-filter: blur(20px);
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--text);
+  }
+
+  .glass-slide {
+    width: 100%;
+    padding: 28px 32px;
+    border-radius: 24px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
+    box-shadow: var(--shadow-lg);
+    transition: border-color 0.3s ease;
+  }
+  .slide-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 18px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .slide-meta {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .slide-badge {
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--emerald-dim);
+    color: var(--emerald);
+    font-weight: 500;
+    font-size: 11px;
+  }
+  .slide-actions {
+    display: flex;
+    gap: 8px;
+  }
+  .ghost-btn {
+    padding: 6px 11px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--text-soft);
+    font-size: 12px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+  }
+  .ghost-btn:hover {
+    background: var(--bg-pill);
+    border-color: var(--border-strong);
+    color: var(--text);
+  }
+  .ghost-btn.primary {
+    background: var(--emerald-dim);
+    border-color: rgba(52, 211, 153, 0.3);
+    color: var(--emerald);
+  }
+
+  .slide-body {
+    font-size: 15px;
+    line-height: 1.75;
+    color: var(--text-soft);
+  }
+  .slide-body h3, .slide-body h4 {
+    color: var(--text);
+    font-weight: 600;
+    margin: 16px 0 8px;
+  }
+  .slide-body h3:first-child, .slide-body h4:first-child { margin-top: 0; }
+  .slide-body p { margin-bottom: 12px; }
+  .slide-body ul { padding-left: 20px; margin-bottom: 12px; }
+  .slide-body li { margin-bottom: 6px; }
+  .slide-body blockquote {
+    border-left: 3px solid var(--amber);
+    padding: 8px 14px;
+    margin: 12px 0;
+    background: var(--amber-dim);
+    border-radius: 0 10px 10px 0;
+    color: var(--text);
+  }
+  .slide-body pre {
+    background: rgba(0, 0, 0, 0.28);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px 16px;
+    overflow-x: auto;
+    margin: 12px 0;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 13px;
+    line-height: 1.55;
+  }
+  .slide-body code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.9em;
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: rgba(148, 163, 184, 0.14);
+  }
+  .slide-body pre code { padding: 0; background: transparent; }
+  .slide-body hr {
+    border: none;
+    border-top: 1px solid var(--border);
+    margin: 16px 0;
+  }
+
+  .live-status-strip {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    color: var(--text-muted);
+    padding: 8px 0;
+  }
+  .spinner-dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--emerald);
+    animation: pulseDot 1.2s ease-in-out infinite;
+  }
+  @keyframes pulseDot {
+    0%, 100% { transform: scale(0.8); opacity: 0.45; }
+    50% { transform: scale(1.25); opacity: 1; }
+  }
+
+  /* Bottom Floating Input Dock */
+  .dock-wrap {
+    position: fixed;
+    left: 0; right: 0; bottom: 22px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    padding: 0 20px;
+    z-index: 25;
+    pointer-events: none;
+  }
+  .dock-wrap > * { pointer-events: auto; }
+
+  .mode-switch {
+    display: inline-flex;
+    padding: 3px;
+    border-radius: 999px;
+    background: var(--bg-pill);
+    border: 1px solid var(--border);
+    backdrop-filter: blur(20px);
+    gap: 2px;
+  }
+  .mode-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 500;
+    padding: 5px 14px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: all 0.25s var(--spring);
+  }
+  .mode-btn.active {
+    background: var(--emerald-dim);
+    color: var(--emerald);
+  }
+
+  .input-pill {
+    width: min(720px, 100%);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px 8px 12px;
+    border-radius: 999px;
+    background: var(--bg-pill);
+    border: 1px solid var(--border-strong);
+    backdrop-filter: blur(24px);
+    -webkit-backdrop-filter: blur(24px);
+    box-shadow: var(--shadow-lg);
+  }
+  .plugin-select {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: var(--bg-card);
+    color: var(--text-soft);
+    font-size: 12px;
+    padding: 7px 12px;
+    border-radius: 999px;
+    cursor: pointer;
+    outline: none;
+    max-width: 148px;
+  }
+  .prompt-input {
+    flex: 1;
+    border: none;
+    background: transparent;
+    color: var(--text);
+    font-size: 14.5px;
+    outline: none;
+    padding: 6px 4px;
+  }
+  .prompt-input::placeholder { color: var(--text-muted); }
+
+  .send-btn {
+    width: 36px; height: 36px;
+    border-radius: 50%;
+    border: none;
+    background: var(--emerald);
+    color: #07120E;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    font-weight: 700;
+    transition: transform 0.2s var(--spring), opacity 0.2s ease;
+  }
+  .send-btn:hover { transform: scale(1.06); }
+  .send-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  /* Bottom-left Settings Trigger */
+  .settings-fab {
+    position: fixed;
+    left: 20px;
+    bottom: 24px;
+    z-index: 26;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 38px;
+    padding: 0 14px;
+    border-radius: 999px;
+    background: var(--bg-pill);
+    border: 1px solid var(--border);
+    backdrop-filter: blur(20px);
+    color: var(--text-soft);
+    font-size: 12px;
+    cursor: pointer;
+    transition: all 0.22s var(--spring);
+  }
+  .settings-fab:hover {
+    border-color: var(--border-strong);
+    color: var(--text);
+  }
+
+  /* Left Navigation Drawer (Projects & Chats) */
+  .left-drawer {
+    position: fixed;
+    top: 12px; left: 12px; bottom: 12px;
+    width: 286px;
+    border-radius: 22px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    backdrop-filter: blur(28px);
+    -webkit-backdrop-filter: blur(28px);
+    box-shadow: var(--shadow-lg);
+    z-index: 50;
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    transform: translateX(-320px);
+    transition: transform 0.42s var(--spring);
+  }
+  .left-drawer.open { transform: translateX(0); }
+
+  .drawer-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .drawer-section-title {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-muted);
+    margin-bottom: 8px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .nav-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    overflow-y: auto;
+  }
+  .nav-item {
+    padding: 10px 12px;
+    border-radius: 12px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-soft);
+    text-align: left;
+    cursor: pointer;
+    font-size: 13px;
+    transition: all 0.2s ease;
+  }
+  .nav-item:hover { background: var(--bg-card); color: var(--text); }
+  .nav-item.active {
+    background: var(--emerald-dim);
+    border-color: rgba(52, 211, 153, 0.25);
+    color: var(--emerald);
+  }
+  .nav-item small {
+    display: block;
+    font-size: 11px;
+    color: var(--text-muted);
+    margin-top: 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Right Collapsible Synapse & Evolution Floating Canvas */
+  .synapse-drawer {
+    position: fixed;
+    top: 72px; right: 20px; bottom: 24px;
+    width: min(460px, calc(100vw - 40px));
+    border-radius: 24px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    backdrop-filter: blur(28px);
+    -webkit-backdrop-filter: blur(28px);
+    box-shadow: var(--shadow-lg);
+    z-index: 45;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    overflow-y: auto;
+    transform: translateX(520px);
+    opacity: 0;
+    transition: transform 0.45s var(--spring), opacity 0.35s ease;
+  }
+  .synapse-drawer.open {
+    transform: translateX(0);
+    opacity: 1;
+  }
+
+  .card-block {
+    padding: 14px 16px;
+    border-radius: 16px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+  }
+  .card-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text);
+    margin-bottom: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  /* SVG Synapse Graph */
+  .synapse-svg-wrap {
+    width: 100%;
+    height: 210px;
+    position: relative;
+  }
+  .synapse-node { cursor: pointer; transition: opacity 0.2s ease; }
+  .synapse-node:hover { opacity: 0.9; }
+  .synapse-edge {
+    fill: none;
+    stroke-linecap: round;
+    cursor: pointer;
+    transition: stroke-width 0.3s ease, stroke 0.3s ease;
+  }
+
+  .node-popover {
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: var(--bg-pill);
+    border: 1px solid var(--border-strong);
+    font-size: 12px;
+    display: none;
+  }
+  .node-popover.show { display: block; }
+
+  .gen-slider-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 10px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .gen-slider-row input[type="range"] { flex: 1; accent-color: var(--emerald); }
+
+  .diag-list {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 12.5px;
+    color: var(--text-soft);
+  }
+  .order-row {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .text-input {
+    flex: 1;
+    padding: 8px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    font-size: 12.5px;
+    outline: none;
+  }
+  .text-input:focus { border-color: var(--emerald); }
+
+  .proposal-item {
+    padding: 12px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: rgba(251, 191, 36, 0.05);
+    margin-bottom: 10px;
+    font-size: 12px;
+  }
+  .diff-box {
+    margin: 8px 0;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.32);
+    font-family: ui-monospace, monospace;
+    font-size: 11px;
+    white-space: pre-wrap;
+    max-height: 120px;
+    overflow-y: auto;
+    color: var(--text-soft);
+  }
+
+  /* Modals (Settings 4-Column, BBB Memory, Multi-Lead ECG) */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(4, 7, 12, 0.56);
+    backdrop-filter: blur(8px);
+    z-index: 60;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+  .modal-backdrop.open { display: flex; }
+
+  .modal-panel {
+    width: min(980px, 100%);
+    max-height: 86vh;
+    overflow-y: auto;
+    border-radius: 26px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-lg);
+    padding: 24px 26px;
+  }
+  .modal-panel.narrow { width: min(640px, 100%); }
+
+  .settings-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 14px;
+    margin-top: 16px;
+  }
+  @media (max-width: 900px) {
+    .settings-grid { grid-template-columns: repeat(2, 1fr); }
+  }
+  @media (max-width: 560px) {
+    .settings-grid { grid-template-columns: 1fr; }
+  }
+  .setting-col {
+    padding: 16px;
+    border-radius: 18px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .setting-col h4 {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .field-group {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--text-soft);
+  }
+  .field-group input[type="range"] { accent-color: var(--emerald); }
+
+  .led-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .led-dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    display: inline-block;
+    margin-right: 6px;
+  }
+  .led-online { background: var(--emerald); box-shadow: 0 0 8px var(--emerald); }
+  .led-offline { background: var(--amber); }
+
+  /* Multi-Lead ECG Grid */
+  .leads-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+    margin-top: 14px;
+  }
+  .lead-card {
+    padding: 12px 14px;
+    border-radius: 16px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+  }
+  .lead-head {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    margin-bottom: 6px;
+    color: var(--text-soft);
+  }
+
+  /* Toast */
+  .toast {
+    position: fixed;
+    bottom: 92px;
+    left: 50%;
+    transform: translateX(-50%) translateY(12px);
+    padding: 9px 16px;
+    border-radius: 999px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    color: var(--text);
+    font-size: 12.5px;
+    opacity: 0;
+    pointer-events: none;
+    transition: all 0.3s var(--spring);
+    z-index: 80;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+  <div class="ambient-layer"></div>
+
+  <!-- Top Vital Bar -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <button class="icon-btn" id="drawerToggleBtn" title="项目与对话抽屉">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <line x1="4" y1="9" x2="20" y2="9"></line>
+          <line x1="4" y1="15" x2="20" y2="15"></line>
+        </svg>
+      </button>
+      <div class="brand-mark" id="resetHeroBtn" title="回到静息态">
+        <span class="brand-dot"></span>
+        <span>Helix • Luma</span>
+      </div>
+      <div class="plugin-pill" id="activePluginBadge">
+        <span class="dot"></span>
+        <span id="activePluginLabel">微内核默认</span>
+      </div>
+    </div>
+
+    <!-- Vital Pill (Docked ECG + ATP Fuse) -->
+    <div class="vital-pill" id="vitalPill" title="点击展开多导联电位视图">
+      <div class="vital-ecg-slot">
+        <canvas id="ecgMiniCanvas" width="224" height="56"></canvas>
+      </div>
+      <div class="vital-divider"></div>
+      <div class="atp-meter">
+        <div class="atp-text">
+          <span id="atpSpentLabel">¥0.000</span>
+          <span id="atpLimitLabel">/ ¥0.05</span>
+        </div>
+        <div class="atp-track"><div class="atp-fill" id="atpFill"></div></div>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <button class="bbb-shield" id="bbbBtn" title="血脑屏障 · 管理私密与共享记忆">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+        </svg>
+        <span id="bbbLabel">BBB 锁定</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Collapsible Synapse Capsule -->
+  <button class="synapse-capsule" id="synapseCapsuleBtn">
+    <span class="synapse-pulse-dot" id="synapseDot"></span>
+    <span id="synapseSummaryText">突触就绪 · Gen 1</span>
+    <span class="proposal-badge" id="proposalBadge">0</span>
+  </button>
+
+  <!-- Hero Rest State ECG -->
+  <section class="ecg-hero-stage" id="ecgHeroStage">
+    <div class="ecg-hero-canvas-wrap">
+      <canvas id="ecgHeroCanvas" width="1360" height="300"></canvas>
+    </div>
+    <div class="hero-title">Helix • Luma</div>
+    <div class="hero-sub">准备就绪，随时发起刺激</div>
+  </section>
+
+  <!-- Main Stage: Single Purified Glass Slide -->
+  <main class="main-stage" id="mainStage">
+    <div class="slide-container" id="slideContainer"></div>
+  </main>
+
+  <!-- Bottom Floating Input Dock -->
+  <div class="dock-wrap">
+    <div class="mode-switch">
+      <button class="mode-btn" data-mode="chat" id="modeChatBtn">对话</button>
+      <button class="mode-btn active" data-mode="swarm" id="modeSwarmBtn">蜂群任务</button>
+    </div>
+    <div class="input-pill">
+      <select class="plugin-select" id="pluginSelect" title="挂载已注册插件">
+        <option value="">＋ 挂载插件</option>
+      </select>
+      <input class="prompt-input" id="promptInput" type="text" placeholder="输入刺激、契约需求或诊断指令…" autocomplete="off" />
+      <button class="send-btn" id="sendBtn" title="发起刺激">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="12" y1="19" x2="12" y2="5"></line>
+          <polyline points="5 12 12 5 19 12"></polyline>
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- Bottom-left Settings Trigger -->
+  <button class="settings-fab" id="settingsBtn">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <circle cx="12" cy="12" r="3"></circle>
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+    </svg>
+    <span>设置</span>
+  </button>
+
+  <!-- Left Drawer: Projects & Ephemeral Chats -->
+  <aside class="left-drawer" id="leftDrawer">
+    <div class="drawer-head">
+      <strong style="font-size:14px;">工作台导航</strong>
+      <button class="ghost-btn" id="closeLeftDrawerBtn">收起</button>
+    </div>
+
+    <div>
+      <div class="drawer-section-title">
+        <span>项目 Projects（独立实验舱）</span>
+        <button class="ghost-btn" id="newProjectBtn" style="padding:2px 8px;font-size:11px;">＋ 新建</button>
+      </div>
+      <div class="nav-list" id="projectsList"></div>
+    </div>
+
+    <div style="flex:1;display:flex;flex-direction:column;min-height:0;">
+      <div class="drawer-section-title">
+        <span>对话 Chats（临时洁净窗口）</span>
+        <button class="ghost-btn primary" id="newChatBtn" style="padding:2px 8px;font-size:11px;">＋ 洁净窗口</button>
+      </div>
+      <div class="nav-list" id="chatsList"></div>
+    </div>
+  </aside>
+
+  <!-- Right Floating Canvas: Luma Optical Synapse & Evolution Drawer -->
+  <aside class="synapse-drawer" id="synapseDrawer">
+    <div class="drawer-head">
+      <div>
+        <strong style="font-size:14px;">Luma 光学突触与进化台</strong>
+        <div style="font-size:11px;color:var(--text-muted);" id="synapseGenSub">当前生效规则：Gen 1</div>
+      </div>
+      <button class="ghost-btn" id="closeSynapseBtn">收纳</button>
+    </div>
+
+    <!-- Living Synapse Graph -->
+    <div class="card-block">
+      <div class="card-title">
+        <span>活体突触图谱（点击节点修剪/换模型）</span>
+        <span style="font-size:11px;color:var(--emerald);" id="synapseLiveTag">实时映射</span>
+      </div>
+      <div class="synapse-svg-wrap">
+        <svg id="synapseSvg" width="100%" height="210" viewBox="0 0 420 210"></svg>
+      </div>
+      <div class="node-popover" id="nodePopover"></div>
+      <div class="gen-slider-row">
+        <span>代际演化</span>
+        <input type="range" id="genSlider" min="1" max="1" value="1" />
+        <span id="genSliderLabel">Gen 1</span>
+        <button class="ghost-btn" id="rollbackGenBtn" style="padding:3px 8px;font-size:11px;">回滚此代</button>
+      </div>
+    </div>
+
+    <!-- Health Checkup & Physician Orders -->
+    <div class="card-block">
+      <div class="card-title">
+        <span>优缺点体检单 & 主治医师医嘱</span>
+      </div>
+      <ul class="diag-list" id="diagList">
+        <li>✅ 等待发起首次刺激，系统将自动进行木桶耗时与预算体检。</li>
+      </ul>
+      <div class="order-row">
+        <input class="text-input" id="physicianOrderInput" placeholder="输入人类进化医嘱（生成待审批提案）…" />
+        <button class="ghost-btn primary" id="submitOrderBtn">下达医嘱</button>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;">
+        <button class="ghost-btn" id="harvestCaseBtn">📥 收割为教学病例</button>
+        <button class="ghost-btn" id="triggerLoraBtn">🧬 触发 MLX LoRA 规培 (<span id="caseCountSpan">0</span>)</button>
+      </div>
+    </div>
+
+    <!-- Human-Sovereign Evolution Proposals -->
+    <div class="card-block">
+      <div class="card-title">
+        <span>进化提案单（必须人类签字生效）</span>
+        <span style="font-size:11px;color:var(--text-muted);" id="evoModePill">人工审批</span>
+      </div>
+      <div id="proposalsList">
+        <div style="font-size:12px;color:var(--text-muted);">暂无待审批提案，rules.json 保持稳态。</div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- 4-Column Minimalist Settings Modal -->
+  <div class="modal-backdrop" id="settingsModal">
+    <div class="modal-panel">
+      <div class="drawer-head">
+        <div>
+          <strong style="font-size:16px;">微内核设置 · ClinSwarm v0.1</strong>
+          <div style="font-size:12px;color:var(--text-muted);">四栏极简调节卡片 · 严禁触碰或暴露 .env 密钥</div>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button class="ghost-btn primary" id="saveSettingsBtn">保存生效</button>
+          <button class="ghost-btn" id="closeSettingsBtn">关闭</button>
+        </div>
+      </div>
+      <div class="settings-grid">
+        <!-- Col 1: Physical Fuse -->
+        <div class="setting-col">
+          <h4>1. 物理保险丝</h4>
+          <div class="field-group">
+            <label>单次硬熔断预算：<strong id="setBudgetVal">¥0.050</strong></label>
+            <input type="range" id="setBudgetSlider" min="0.005" max="0.20" step="0.005" value="0.05" />
+          </div>
+          <div class="field-group">
+            <label>单次最大轮数：<strong id="setRoundsVal">3</strong></label>
+            <input type="range" id="setRoundsSlider" min="1" max="8" step="1" value="3" />
+          </div>
+          <div class="field-group">
+            <label>超时自动降级：<strong id="setTimeoutVal">25s</strong></label>
+            <input type="range" id="setTimeoutSlider" min="5" max="60" step="1" value="25" />
+          </div>
+        </div>
+
+        <!-- Col 2: Blood-Brain Barrier -->
+        <div class="setting-col">
+          <h4>2. 血脑屏障 (BBB)</h4>
+          <div class="field-group">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+              <input type="checkbox" id="setBbbLock" checked />
+              <span>强制锁定 mem_private.json</span>
+            </label>
+            <small style="color:var(--text-muted);">代码层物理阻断私密记忆进入任何云端 API 请求。</small>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:8px;margin-top:auto;">
+            <button class="ghost-btn" id="openBbbFromSettingsBtn">查看/编辑双轨记忆</button>
+            <button class="ghost-btn" id="clearSharedMemBtn" style="color:var(--coral);">清理脱敏共享记忆</button>
+          </div>
+        </div>
+
+        <!-- Col 3: Compute Node LEDs -->
+        <div class="setting-col">
+          <h4>3. 算力节点灯珠</h4>
+          <div id="nodeLedsContainer" style="display:flex;flex-direction:column;gap:2px;"></div>
+          <button class="ghost-btn" id="refreshNodesBtn" style="margin-top:auto;">重新探测 MLX & doctors.py</button>
+        </div>
+
+        <!-- Col 4: Evolution Sovereignty & Appearance -->
+        <div class="setting-col">
+          <h4>4. 进化权限与外观</h4>
+          <div class="field-group">
+            <label>进化权限总开关</label>
+            <select class="text-input" id="setEvoMode">
+              <option value="human_approval">人工审批模式（推荐）</option>
+              <option value="frozen">完全冻结进化</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label>版本时光机回滚</label>
+            <div style="display:flex;gap:6px;">
+              <select class="text-input" id="timeMachineSelect"></select>
+              <button class="ghost-btn" id="timeMachineRollbackBtn">回滚</button>
+            </div>
+          </div>
+          <div class="field-group">
+            <label>光学主题</label>
+            <select class="text-input" id="setTheme">
+              <option value="dark">暗室荧光显微 (深空黑曜石)</option>
+              <option value="light">洁净晨光白 (浅色模式)</option>
+            </select>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- BBB Dual-Track Memory Modal -->
+  <div class="modal-backdrop" id="bbbModal">
+    <div class="modal-panel narrow">
+      <div class="drawer-head">
+        <div>
+          <strong style="font-size:15px;">🛡️ 血脑屏障 · 双轨记忆管理</strong>
+          <div style="font-size:12px;color:var(--text-muted);">私密轨道永不出境，共享轨道经脱敏后供蜂群参考</div>
+        </div>
+        <button class="ghost-btn" id="closeBbbBtn">关闭</button>
+      </div>
+      <div style="display:flex;gap:8px;margin:14px 0;">
+        <select class="text-input" id="memTrackSelect" style="max-width:130px;">
+          <option value="private">🔒 私密 (仅本机)</option>
+          <option value="shared">🌐 脱敏共享</option>
+        </select>
+        <input class="text-input" id="memKeyInput" placeholder="标签（如 偏好）" style="max-width:130px;" />
+        <input class="text-input" id="memContentInput" placeholder="记忆内容…" />
+        <button class="ghost-btn primary" id="addMemBtn">写入</button>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+        <div class="card-block">
+          <div class="card-title"><span style="color:var(--amber);">🔒 mem_private.json</span></div>
+          <div id="privateMemList" style="display:flex;flex-direction:column;gap:8px;max-height:240px;overflow-y:auto;"></div>
+        </div>
+        <div class="card-block">
+          <div class="card-title"><span style="color:var(--emerald);">🌐 mem_shared.json</span></div>
+          <div id="sharedMemList" style="display:flex;flex-direction:column;gap:8px;max-height:240px;overflow-y:auto;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Multi-Lead ECG View Modal -->
+  <div class="modal-backdrop" id="multiLeadModal">
+    <div class="modal-panel narrow">
+      <div class="drawer-head">
+        <div>
+          <strong style="font-size:15px;">💓 多导联实时电位监控</strong>
+          <div style="font-size:12px;color:var(--text-muted);">本地大脑与各云端并发节点活跃电位</div>
+        </div>
+        <button class="ghost-btn" id="closeMultiLeadBtn">关闭</button>
+      </div>
+      <div class="leads-grid" id="multiLeadsGrid"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  // ---------------- Application State ----------------
+  const state = {
+    mode: 'swarm',
+    projectId: 'global',
+    pluginId: '',
+    settings: null,
+    nodesStatus: null,
+    plugins: [],
+    projects: [],
+    chats: [{ id: 'chat-init', title: '当前洁净窗口' }],
+    activeChatId: 'chat-init',
+    rules: null,
+    rulesHistory: [],
+    proposals: [],
+    teachingCasesCount: 0,
+    lastRun: null,
+    nodeTelemetry: {},
+    ecg: {
+      bpm: 66,
+      amplitude: 1.0,
+      color: 'emerald',
+      label: '平稳窦性'
+    }
+  };
+
+  const COLOR_MAP = {
+    emerald: '#34D399',
+    amber: '#FBBF24',
+    coral: '#FB7185'
+  };
+
+  // ---------------- 60fps Phosphor Persistence ECG Engine ----------------
+  function ecgSample(phase) {
+    // Realistic P-QRS-T synthetic cardiac potential for phase in [0, 1)
+    let v = 0;
+    // P wave
+    v += 0.14 * Math.exp(-Math.pow((phase - 0.16) / 0.032, 2));
+    // Q dip
+    v -= 0.16 * Math.exp(-Math.pow((phase - 0.275) / 0.011, 2));
+    // R spike
+    v += 1.05 * Math.exp(-Math.pow((phase - 0.30) / 0.013, 2));
+    // S dip
+    v -= 0.28 * Math.exp(-Math.pow((phase - 0.328) / 0.014, 2));
+    // T wave
+    v += 0.26 * Math.exp(-Math.pow((phase - 0.52) / 0.055, 2));
+    return v;
+  }
+
+  class PhosphorECG {
+    constructor(canvas, opts = {}) {
+      this.canvas = canvas;
+      this.ctx = canvas.getContext('2d');
+      this.lineWidth = opts.lineWidth || 2.4;
+      this.speed = opts.speed || 2.6;
+      this.points = [];
+      this.headX = 0;
+      this.phase = 0;
+      this.lastTs = performance.now();
+    }
+
+    draw(ts, bpm, amp, hexColor) {
+      const dt = Math.min(0.05, (ts - this.lastTs) / 1000);
+      this.lastTs = ts;
+      const w = this.canvas.width;
+      const h = this.canvas.height;
+      const midY = h * 0.56;
+      const scaleY = h * 0.34 * amp;
+
+      const beatsPerSec = bpm / 60;
+      const stepPx = this.speed * (w / 680) * (dt * 60);
+      const subSteps = Math.max(1, Math.ceil(stepPx));
+
+      for (let i = 0; i < subSteps; i++) {
+        this.phase = (this.phase + (beatsPerSec * dt) / subSteps) % 1;
+        this.headX = (this.headX + stepPx / subSteps) % w;
+        const y = midY - ecgSample(this.phase) * scaleY;
+        this.points.push({ x: this.headX, y, born: ts });
+      }
+
+      // Keep ~3.2 seconds of phosphor trail
+      const lifeMs = 3000;
+      while (this.points.length && ts - this.points[0].born > lifeMs) {
+        this.points.shift();
+      }
+
+      const ctx = this.ctx;
+      ctx.clearRect(0, 0, w, h);
+
+      // Subtle baseline
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.12)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, midY);
+      ctx.lineTo(w, midY);
+      ctx.stroke();
+
+      // Draw phosphor trail segments with smooth opacity decay
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (let i = 1; i < this.points.length; i++) {
+        const p0 = this.points[i - 1];
+        const p1 = this.points[i];
+        if (p1.x < p0.x) continue; // wrap break
+        const age = (ts - p1.born) / lifeMs;
+        const alpha = Math.max(0, Math.pow(1 - age, 1.8));
+        ctx.strokeStyle = hexToRgba(hexColor, alpha * 0.95);
+        ctx.lineWidth = this.lineWidth;
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.lineTo(p1.x, p1.y);
+        ctx.stroke();
+      }
+
+      // Glowing phosphor scanning tip
+      if (this.points.length) {
+        const tip = this.points[this.points.length - 1];
+        ctx.save();
+        ctx.shadowColor = hexColor;
+        ctx.shadowBlur = 14;
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(tip.x, tip.y, this.lineWidth * 1.15, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+  }
+
+  function hexToRgba(hex, a) {
+    const clean = hex.replace('#', '');
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    return `rgba(${r}, ${g}, ${b}, ${a.toFixed(3)})`;
+  }
+
+  const heroECG = new PhosphorECG(document.getElementById('ecgHeroCanvas'), { lineWidth: 3.0, speed: 3.2 });
+  const miniECG = new PhosphorECG(document.getElementById('ecgMiniCanvas'), { lineWidth: 2.0, speed: 2.2 });
+  const leadECGs = {};
+
+  function tickECG(ts) {
+    const hex = COLOR_MAP[state.ecg.color] || COLOR_MAP.emerald;
+    heroECG.draw(ts, state.ecg.bpm, state.ecg.amplitude, hex);
+    miniECG.draw(ts, state.ecg.bpm, state.ecg.amplitude, hex);
+
+    if (document.getElementById('multiLeadModal').classList.contains('open')) {
+      Object.entries(leadECGs).forEach(([nid, inst]) => {
+        const tel = state.nodeTelemetry[nid] || {};
+        const bpm = tel.status === 'running' ? 104 : tel.status === 'slow' ? 92 : tel.status === 'error' ? 126 : 64;
+        const amp = tel.status === 'running' ? 1.25 : 0.9;
+        const col = tel.status === 'slow' ? COLOR_MAP.amber : tel.status === 'error' ? COLOR_MAP.coral : COLOR_MAP.emerald;
+        inst.draw(ts, bpm, amp, col);
+      });
+    }
+    requestAnimationFrame(tickECG);
+  }
+  requestAnimationFrame(tickECG);
+
+  // ---------------- Helpers ----------------
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => el.classList.remove('show'), 2800);
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+  }
+
+  function renderMarkdown(md) {
+    let html = escapeHtml(md || '');
+    // Code blocks
+    html = html.replace(/```([\w-]*)\n([\s\S]*?)```/g, (_, lang, code) => `<pre><code>${code}</code></pre>`);
+    // Inline code
+    html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
+    // Headings
+    html = html.replace(/^#### (.+)$/gm, '<h4>$1</h4>');
+    html = html.replace(/^### (.+)$/gm, '<h3>$1</h3>');
+    // Blockquotes
+    html = html.replace(/^&gt; (.+)$/gm, '<blockquote>$1</blockquote>');
+    // Bold
+    html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    // Horizontal rule
+    html = html.replace(/^---$/gm, '<hr />');
+    // Lists
+    html = html.replace(/^- (.+)$/gm, '<li>$1</li>');
+    html = html.replace(/(<li>[\s\S]*?<\/li>)/g, '<ul>$1</ul>').replace(/<\/ul>\s*<ul>/g, '');
+    // Paragraphs
+    html = html.split('\n\n').map(block => {
+      if (/^<(h3|h4|ul|pre|blockquote|hr)/.test(block.trim())) return block;
+      return `<p>${block.replace(/\n/g, '<br />')}</p>`;
+    }).join('');
+    return html;
+  }
+
+  async function api(path, opts = {}) {
+    const res = await fetch(path, {
+      headers: { 'Content-Type': 'application/json' },
+      ...opts
+    });
+    if (!res.ok) {
+      let detail = res.statusText;
+      try { const j = await res.json(); detail = j.detail || detail; } catch {}
+      throw new Error(detail);
+    }
+    return res.json();
+  }
+
+  // ---------------- Bootstrap & Rendering ----------------
+  async function bootstrap() {
+    const data = await api('/api/bootstrap');
+    state.settings = data.settings;
+    state.nodesStatus = data.nodes_status;
+    state.plugins = data.plugins;
+    state.projects = data.projects;
+    state.rules = data.rules;
+    state.rulesHistory = data.rules_history;
+    state.proposals = data.proposals;
+    state.teachingCasesCount = data.teaching_cases_count;
+
+    applyTheme(state.settings.theme);
+    renderPlugins();
+    renderProjectsAndChats();
+    renderBudget(0, state.settings.budget_limit_cny);
+    renderSynapseGraph();
+    renderEvolutionPanel();
+    renderSettingsModal();
+    renderMultiLeads();
+  }
+
+  function applyTheme(theme) {
+    document.documentElement.setAttribute('data-theme', theme === 'light' ? 'light' : 'dark');
+  }
+
+  function renderPlugins() {
+    const sel = document.getElementById('pluginSelect');
+    sel.innerHTML = '<option value="">＋ 挂载插件</option>';
+    state.plugins.forEach(p => {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = `${p.name}`;
+      sel.appendChild(opt);
+    });
+    sel.value = state.pluginId;
+    const found = state.plugins.find(p => p.id === state.pluginId);
+    document.getElementById('activePluginLabel').textContent = found ? (found.meta?.badge || found.name) : '微内核默认';
+  }
+
+  function renderProjectsAndChats() {
+    const pList = document.getElementById('projectsList');
+    pList.innerHTML = '';
+    const globalBtn = document.createElement('button');
+    globalBtn.className = 'nav-item' + (state.projectId === 'global' ? ' active' : '');
+    globalBtn.innerHTML = `<strong>全局稳态空间</strong><small>默认微内核契约</small>`;
+    globalBtn.onclick = () => { state.projectId = 'global'; renderProjectsAndChats(); showToast('已切换至全局稳态空间'); };
+    pList.appendChild(globalBtn);
+
+    state.projects.forEach(p => {
+      const btn = document.createElement('button');
+      btn.className = 'nav-item' + (state.projectId === p.id ? ' active' : '');
+      btn.innerHTML = `<strong>${escapeHtml(p.name)}</strong><small>${escapeHtml(p.contract)}</small>`;
+      btn.onclick = () => {
+        state.projectId = p.id;
+        if (p.plugins && p.plugins.length) {
+          state.pluginId = p.plugins[0];
+          renderPlugins();
+        }
+        renderProjectsAndChats();
+        showToast(`已进入实验舱：${p.name}`);
+      };
+      pList.appendChild(btn);
+    });
+
+    const cList = document.getElementById('chatsList');
+    cList.innerHTML = '';
+    state.chats.forEach(c => {
+      const btn = document.createElement('button');
+      btn.className = 'nav-item' + (state.activeChatId === c.id ? ' active' : '');
+      btn.innerHTML = `<strong>${escapeHtml(c.title)}</strong><small>用完即走 · 零上下文滚雪球</small>`;
+      btn.onclick = () => { state.activeChatId = c.id; renderProjectsAndChats(); };
+      cList.appendChild(btn);
+    });
+  }
+
+  function renderBudget(spent, limit) {
+    document.getElementById('atpSpentLabel').textContent = `¥${spent.toFixed(4)}`;
+    document.getElementById('atpLimitLabel').textContent = `/ ¥${limit.toFixed(2)}`;
+    const pct = Math.min(100, (spent / Math.max(limit, 1e-6)) * 100);
+    const fill = document.getElementById('atpFill');
+    fill.style.width = `${pct}%`;
+    fill.style.background = pct >= 95 ? 'var(--coral)' : pct >= 70 ? 'var(--amber)' : 'var(--emerald)';
+  }
+
+  // ---------------- Living Synapse Graph (Organic Bézier SVG) ----------------
+  function renderSynapseGraph() {
+    const svg = document.getElementById('synapseSvg');
+    const rules = state.rules || { routing: { default_swarm_nodes: ['deepseek', 'mimo', 'kimi'] }, synapse_weights: {}, pruned_nodes: [] };
+    const weights = rules.synapse_weights || {};
+    const pruned = new Set(rules.pruned_nodes || []);
+    const cloudNodes = ['deepseek', 'mimo', 'kimi', 'mistral'];
+
+    const pos = {
+      local_mlx: { x: 46, y: 105, label: '本地大脑' },
+      contract: { x: 142, y: 105, label: '契约锁定' },
+      deepseek: { x: 256, y: 34, label: 'DeepSeek' },
+      mimo: { x: 256, y: 82, label: 'MiMo' },
+      kimi: { x: 256, y: 130, label: 'Kimi' },
+      mistral: { x: 256, y: 178, label: 'Mistral' },
+      verify: { x: 368, y: 105, label: '客观验收' }
+    };
+
+    const bezier = (a, b) => {
+      const mx = (a.x + b.x) / 2;
+      return `M ${a.x} ${a.y} C ${mx} ${a.y}, ${mx} ${b.y}, ${b.x} ${b.y}`;
+    };
+
+    let markup = '';
+    // local -> contract
+    const w0 = weights['local_mlx->contract'] || 0.9;
+    markup += `<path class="synapse-edge" d="${bezier(pos.local_mlx, pos.contract)}" stroke="rgba(52,211,153,0.6)" stroke-width="${(w0 * 3.2).toFixed(1)}" />`;
+
+    // contract -> cloud nodes -> verify
+    cloudNodes.forEach(nid => {
+      const isPruned = pruned.has(nid);
+      const tel = state.nodeTelemetry[nid] || {};
+      const w = weights[`contract->${nid}`] || 0.7;
+      let stroke = isPruned ? 'rgba(148,163,184,0.22)' : 'rgba(52,211,153,0.58)';
+      if (tel.status === 'slow') stroke = 'rgba(251,191,36,0.85)';
+      if (tel.status === 'error') stroke = 'rgba(251,113,133,0.85)';
+      const sw = isPruned ? 1.2 : Math.max(1.6, w * 3.4);
+      markup += `<path class="synapse-edge" data-node="${nid}" d="${bezier(pos.contract, pos[nid])}" stroke="${stroke}" stroke-width="${sw.toFixed(1)}" stroke-dasharray="${isPruned ? '4 4' : ''}" />`;
+      markup += `<path class="synapse-edge" data-node="${nid}" d="${bezier(pos[nid], pos.verify)}" stroke="${stroke}" stroke-width="${(sw * 0.85).toFixed(1)}" stroke-dasharray="${isPruned ? '4 4' : ''}" />`;
+    });
+
+    // Draw nodes
+    Object.entries(pos).forEach(([nid, p]) => {
+      const isPruned = pruned.has(nid);
+      const tel = state.nodeTelemetry[nid] || {};
+      let fill = isPruned ? '#475569' : '#34D399';
+      if (tel.status === 'slow') fill = '#FBBF24';
+      if (tel.status === 'error') fill = '#FB7185';
+      if (nid === 'contract' || nid === 'verify') fill = '#60A5FA';
+
+      markup += `
+        <g class="synapse-node" data-node="${nid}" transform="translate(${p.x}, ${p.y})">
+          <circle r="13" fill="rgba(15,23,42,0.85)" stroke="${fill}" stroke-width="2" />
+          <circle r="4" fill="${fill}" />
+          <text y="25" text-anchor="middle" fill="currentColor" font-size="10.5" opacity="${isPruned ? '0.45' : '0.88'}">${p.label}</text>
+        </g>`;
+    });
+
+    svg.innerHTML = markup;
+    svg.querySelectorAll('[data-node]').forEach(el => {
+      el.addEventListener('click', () => openNodeActionPopover(el.getAttribute('data-node')));
+    });
+
+    const gen = rules.generation || 1;
+    document.getElementById('synapseGenSub').textContent = `当前生效规则：Gen ${gen}`;
+    const slider = document.getElementById('genSlider');
+    const maxGen = Math.max(gen, ...state.rulesHistory.map(h => h.generation || 1));
+    slider.max = maxGen;
+    slider.value = gen;
+    document.getElementById('genSliderLabel').textContent = `Gen ${gen}`;
+  }
+
+  function openNodeActionPopover(nid) {
+    if (!['deepseek', 'mimo', 'kimi', 'mistral', 'minimax', 'local_mlx'].includes(nid)) return;
+    const pop = document.getElementById('nodePopover');
+    const pruned = new Set(state.rules?.pruned_nodes || []);
+    const isPruned = pruned.has(nid);
+    const tel = state.nodeTelemetry[nid] || {};
+    pop.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <strong>节点：${escapeHtml(nid)}</strong>
+        <span style="color:var(--text-muted);">${tel.latency_ms ? tel.latency_ms + 'ms' : '待命'} · ¥${(tel.cost_cny || 0).toFixed(4)}</span>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        ${nid !== 'local_mlx' ? `
+          <button class="ghost-btn" id="popPruneBtn">${isPruned ? '恢复突触连线' : '修剪 / 降级节点'}</button>
+          <button class="ghost-btn" id="popSwapBtn">替换为 Mistral</button>
+        ` : '<span style="color:var(--text-muted);">本地大脑为 0 成本契约核心</span>'}
+        <button class="ghost-btn" id="popCloseBtn">关闭</button>
+      </div>
+    `;
+    pop.classList.add('show');
+    document.getElementById('popCloseBtn').onclick = () => pop.classList.remove('show');
+    const pruneBtn = document.getElementById('popPruneBtn');
+    if (pruneBtn) {
+      pruneBtn.onclick = async () => {
+        await createHumanProposal(
+          isPruned ? `恢复节点 ${nid}` : `修剪慢节点 ${nid}`,
+          `由人类在活体突触图谱中点击触发（所见即所剪）`,
+          isPruned ? { restore_node: nid } : { prune_node: nid }
+        );
+        pop.classList.remove('show');
+      };
+    }
+    const swapBtn = document.getElementById('popSwapBtn');
+    if (swapBtn) {
+      swapBtn.onclick = async () => {
+        await createHumanProposal(
+          `将 ${nid} 替换为 Mistral`,
+          `由人类在突触图谱中发起模型替换提案`,
+          { replace_node: { from: nid, to: 'mistral' } }
+        );
+        pop.classList.remove('show');
+      };
+    }
+  }
+
+  async function createHumanProposal(title, rationale, patch) {
+    try {
+      await api('/api/evolution/proposals', {
+        method: 'POST',
+        body: JSON.stringify({ title, rationale, patch, source: 'human_physician', project_id: state.projectId })
+      });
+      await refreshEvolution();
+      showToast('已生成进化提案单（需人类点击「批准上线」后生效）');
+    } catch (e) {
+      showToast('创建提案失败: ' + e.message);
+    }
+  }
+
+  async function refreshEvolution() {
+    const evo = await api('/api/evolution/state');
+    state.rules = evo.rules;
+    state.rulesHistory = evo.rules_history;
+    state.proposals = evo.proposals;
+    state.teachingCasesCount = evo.teaching_cases.length;
+    renderSynapseGraph();
+    renderEvolutionPanel();
+    renderSettingsModal();
+  }
+
+  function renderEvolutionPanel() {
+    document.getElementById('caseCountSpan').textContent = state.teachingCasesCount;
+    document.getElementById('evoModePill').textContent =
+      state.settings?.evolution_mode === 'frozen' ? '🔒 已冻结进化' : '✍️ 人工审批';
+
+    const pending = state.proposals.filter(p => p.status === 'pending');
+    const badge = document.getElementById('proposalBadge');
+    badge.textContent = pending.length;
+    badge.classList.toggle('show', pending.length > 0);
+
+    const listEl = document.getElementById('proposalsList');
+    if (!state.proposals.length) {
+      listEl.innerHTML = '<div style="font-size:12px;color:var(--text-muted);">暂无提案，rules.json 保持稳态。</div>';
+      return;
+    }
+
+    listEl.innerHTML = '';
+    state.proposals.slice(0, 6).forEach(p => {
+      const div = document.createElement('div');
+      div.className = 'proposal-item';
+      const statusBadge = p.status === 'pending'
+        ? '<span style="color:var(--amber);">待审批</span>'
+        : p.status === 'approved'
+          ? '<span style="color:var(--emerald);">已批准上线</span>'
+          : '<span style="color:var(--text-muted);">已驳回</span>';
+
+      div.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong>${escapeHtml(p.title)}</strong>
+          ${statusBadge}
+        </div>
+        <div style="color:var(--text-muted);margin-top:4px;">${escapeHtml(p.rationale)}</div>
+        <div class="diff-box">${escapeHtml(p.diff)}</div>
+        ${p.status === 'pending' ? `
+          <div style="display:flex;gap:8px;margin-top:6px;">
+            <button class="ghost-btn primary" data-approve="${p.id}">✅ 批准上线</button>
+            <button class="ghost-btn" data-reject="${p.id}">驳回</button>
+          </div>
+        ` : ''}
+      `;
+      listEl.appendChild(div);
+    });
+
+    listEl.querySelectorAll('[data-approve]').forEach(btn => {
+      btn.onclick = async () => {
+        try {
+          await api(`/api/evolution/proposals/${btn.getAttribute('data-approve')}/approve`, { method: 'POST' });
+          await refreshEvolution();
+          showToast('已人类签字批准，rules.json 已进化至新一代！');
+        } catch (e) {
+          showToast(e.message);
+        }
+      };
+    });
+    listEl.querySelectorAll('[data-reject]').forEach(btn => {
+      btn.onclick = async () => {
+        await api(`/api/evolution/proposals/${btn.getAttribute('data-reject')}/reject`, { method: 'POST' });
+        await refreshEvolution();
+        showToast('已驳回该进化提案');
+      };
+    });
+  }
+
+  // ---------------- Settings & BBB Modals ----------------
+  function renderSettingsModal() {
+    if (!state.settings) return;
+    const s = state.settings;
+    document.getElementById('setBudgetSlider').value = s.budget_limit_cny;
+    document.getElementById('setBudgetVal').textContent = `¥${Number(s.budget_limit_cny).toFixed(3)}`;
+    document.getElementById('setRoundsSlider').value = s.max_rounds;
+    document.getElementById('setRoundsVal').textContent = s.max_rounds;
+    document.getElementById('setTimeoutSlider').value = s.node_timeout_sec;
+    document.getElementById('setTimeoutVal').textContent = `${s.node_timeout_sec}s`;
+    document.getElementById('setBbbLock').checked = s.bbb_private_locked;
+    document.getElementById('setEvoMode').value = s.evolution_mode;
+    document.getElementById('setTheme').value = s.theme;
+    document.getElementById('bbbLabel').textContent = s.bbb_private_locked ? 'BBB 锁定' : 'BBB 警告';
+
+    // Node LEDs
+    const leds = document.getElementById('nodeLedsContainer');
+    leds.innerHTML = '';
+    const nodes = state.nodesStatus?.nodes || {};
+    Object.entries(nodes).forEach(([nid, info]) => {
+      const row = document.createElement('div');
+      row.className = 'led-row';
+      row.innerHTML = `
+        <div title="${escapeHtml(info.status_text || '')}">
+          <span class="led-dot ${info.online ? 'led-online' : 'led-offline'}"></span>
+          <span>${escapeHtml(info.name)}</span>
+        </div>
+        <input type="checkbox" data-node-toggle="${nid}" ${info.enabled ? 'checked' : ''} />
+      `;
+      leds.appendChild(row);
+    });
+
+    // Time Machine Select
+    const tm = document.getElementById('timeMachineSelect');
+    tm.innerHTML = '';
+    state.rulesHistory.forEach(h => {
+      const opt = document.createElement('option');
+      opt.value = h.generation;
+      opt.textContent = `Gen ${h.generation} · ${(h.note || '').slice(0, 14)}`;
+      tm.appendChild(opt);
+    });
+    tm.value = state.rules?.generation || 1;
+  }
+
+  function renderMultiLeads() {
+    const grid = document.getElementById('multiLeadsGrid');
+    grid.innerHTML = '';
+    const nodes = state.nodesStatus?.nodes || {};
+    Object.entries(nodes).forEach(([nid, info]) => {
+      const card = document.createElement('div');
+      card.className = 'lead-card';
+      const tel = state.nodeTelemetry[nid] || {};
+      card.innerHTML = `
+        <div class="lead-head">
+          <strong>${escapeHtml(info.name)}</strong>
+          <span>${tel.latency_ms ? tel.latency_ms + 'ms' : (info.online ? '在线待命' : '平滑降级')}</span>
+        </div>
+        <canvas id="leadCanvas-${nid}" width="260" height="46" style="width:100%;height:46px;display:block;"></canvas>
+      `;
+      grid.appendChild(card);
+      leadECGs[nid] = new PhosphorECG(card.querySelector('canvas'), { lineWidth: 1.8, speed: 2.0 });
+    });
+  }
+
+  async function refreshMemoryModal() {
+    const data = await api('/api/memory');
+    const renderList = (elId, track, items) => {
+      const el = document.getElementById(elId);
+      if (!items.length) {
+        el.innerHTML = '<div style="font-size:12px;color:var(--text-muted);">暂无条目</div>';
+        return;
+      }
+      el.innerHTML = '';
+      items.forEach(it => {
+        const row = document.createElement('div');
+        row.style.cssText = 'padding:8px;border-radius:10px;border:1px solid var(--border);font-size:12px;display:flex;justify-content:space-between;gap:8px;';
+        row.innerHTML = `
+          <div><strong>${escapeHtml(it.key)}</strong><div style="color:var(--text-soft);margin-top:2px;">${escapeHtml(it.content)}</div></div>
+          <button class="ghost-btn" style="padding:2px 6px;height:24px;" data-del-mem="${track}:${it.id}">✕</button>
+        `;
+        el.appendChild(row);
+      });
+      el.querySelectorAll('[data-del-mem]').forEach(btn => {
+        btn.onclick = async () => {
+          const [tr, id] = btn.getAttribute('data-del-mem').split(':');
+          await api(`/api/memory/${tr}/${id}`, { method: 'DELETE' });
+          await refreshMemoryModal();
+        };
+      });
+    };
+    renderList('privateMemList', 'private', data.private);
+    renderList('sharedMemList', 'shared', data.shared);
+  }
+
+  // ---------------- SSE Task Streaming ----------------
+  async function sendTask() {
+    const input = document.getElementById('promptInput');
+    const prompt = input.value.trim();
+    if (!prompt) return;
+    input.value = '';
+
+    // Morph Hero ECG -> Docked Top Vital Pill!
+    document.body.classList.add('state-active');
+    state.nodeTelemetry = {};
+    state.ecg = { bpm: 90, amplitude: 1.3, color: 'emerald', label: '蜂群激发中' };
+
+    const container = document.getElementById('slideContainer');
+    container.innerHTML = `
+      <div class="stimulus-chip">${escapeHtml(prompt)}</div>
+      <div class="glass-slide" id="activeSlide">
+        <div class="slide-header">
+          <div class="slide-meta">
+            <span class="slide-badge">${state.mode === 'swarm' ? '蜂群契约提纯' : '极简对话'}</span>
+            <span id="slideSubMeta">正在锁定契约与并发咬合…</span>
+          </div>
+          <div class="slide-actions">
+            <button class="ghost-btn" id="copySlideBtn">复制成品</button>
+            <button class="ghost-btn primary" id="openSynapseFromSlideBtn">查看突触体检</button>
+          </div>
+        </div>
+        <div class="slide-body" id="slideBody">
+          <div class="live-status-strip">
+            <span class="spinner-dot"></span>
+            <span id="liveStepText">本地大脑正在进行契约拆解与 BBB 脱敏校验…</span>
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.getElementById('openSynapseFromSlideBtn').onclick = () => {
+      document.getElementById('synapseDrawer').classList.add('open');
+    };
+
+    const sendBtn = document.getElementById('sendBtn');
+    sendBtn.disabled = true;
+
+    try {
+      const resp = await fetch('/api/stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt,
+          mode: state.mode,
+          project_id: state.projectId,
+          plugin_id: state.pluginId || null
+        })
+      });
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const chunks = buffer.split('\n\n');
+        buffer = chunks.pop() || '';
+
+        for (const chunk of chunks) {
+          const lines = chunk.split('\n');
+          let evName = 'message';
+          let dataStr = '';
+          for (const ln of lines) {
+            if (ln.startsWith('event:')) evName = ln.slice(6).trim();
+            if (ln.startsWith('data:')) dataStr += ln.slice(5).trim();
+          }
+          if (!dataStr) continue;
+          let payload = {};
+          try { payload = JSON.parse(dataStr); } catch {}
+          handleSSEEvent(evName, payload, prompt);
+        }
+      }
+    } catch (err) {
+      state.ecg = { bpm: 120, amplitude: 1.4, color: 'coral', label: '连接异常' };
+      document.getElementById('slideBody').innerHTML = `<blockquote>⚠️ 请求失败：${escapeHtml(err.message)}</blockquote>`;
+    } finally {
+      sendBtn.disabled = false;
+    }
+  }
+
+  function handleSSEEvent(ev, data, prompt) {
+    if (ev === 'ecg_state') {
+      state.ecg = {
+        bpm: data.bpm || 72,
+        amplitude: data.amplitude || 1.0,
+        color: data.color || 'emerald',
+        label: data.label || ''
+      };
+      const dot = document.getElementById('synapseDot');
+      dot.style.background = COLOR_MAP[state.ecg.color] || COLOR_MAP.emerald;
+    } else if (ev === 'node_update') {
+      state.nodeTelemetry[data.node_id] = data;
+      const liveText = document.getElementById('liveStepText');
+      if (liveText) {
+        liveText.textContent = `节点 ${data.node_id} · ${data.status} (${data.latency_ms || 0}ms)`;
+      }
+      renderSynapseGraph();
+    } else if (ev === 'budget_update') {
+      renderBudget(data.spent_cny || 0, data.limit_cny || state.settings.budget_limit_cny);
+    } else if (ev === 'fuse_tripped') {
+      showToast(data.message || 'ATP 硬熔断已触发');
+    } else if (ev === 'proposal_created') {
+      refreshEvolution();
+      showToast('检测到慢节点，已生成待审批进化提案');
+    } else if (ev === 'diagnostic') {
+      const list = document.getElementById('diagList');
+      list.innerHTML = '';
+      (data.strengths || []).forEach(s => {
+        const li = document.createElement('li');
+        li.textContent = `✅ ${s}`;
+        list.appendChild(li);
+      });
+      (data.weaknesses || []).forEach(w => {
+        const li = document.createElement('li');
+        li.style.color = 'var(--amber)';
+        li.textContent = `⚠️ ${w}`;
+        list.appendChild(li);
+      });
+      document.getElementById('synapseSummaryText').textContent =
+        `${data.ok_nodes || 0} 节点咬合 · ¥${Number(data.spent_cny || 0).toFixed(4)}`;
+    } else if (ev === 'final_artifact') {
+      state.lastRun = {
+        prompt,
+        markdown: data.markdown,
+        contract: data.contract
+      };
+      document.getElementById('slideBody').innerHTML = renderMarkdown(data.markdown);
+      document.getElementById('slideSubMeta').textContent =
+        `${data.node_count} 节点协同 · ${data.total_ms}ms · ¥${Number(data.spent_cny || 0).toFixed(4)}`;
+      const copyBtn = document.getElementById('copySlideBtn');
+      if (copyBtn) {
+        copyBtn.onclick = () => {
+          navigator.clipboard?.writeText(data.markdown || '');
+          showToast('已复制载玻片成品');
+        };
+      }
+    }
+  }
+
+  // ---------------- Event Bindings ----------------
+  document.getElementById('sendBtn').onclick = sendTask;
+  document.getElementById('promptInput').addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendTask(); }
+  });
+
+  document.getElementById('modeChatBtn').onclick = () => {
+    state.mode = 'chat';
+    document.getElementById('modeChatBtn').classList.add('active');
+    document.getElementById('modeSwarmBtn').classList.remove('active');
+  };
+  document.getElementById('modeSwarmBtn').onclick = () => {
+    state.mode = 'swarm';
+    document.getElementById('modeSwarmBtn').classList.add('active');
+    document.getElementById('modeChatBtn').classList.remove('active');
+  };
+
+  document.getElementById('pluginSelect').onchange = e => {
+    state.pluginId = e.target.value;
+    renderPlugins();
+  };
+
+  // Hero Reset / New Clean Chat
+  const resetToHero = () => {
+    document.body.classList.remove('state-active');
+    state.ecg = { bpm: 66, amplitude: 1.0, color: 'emerald', label: '平稳窦性' };
+    document.getElementById('slideContainer').innerHTML = '';
+    document.getElementById('leftDrawer').classList.remove('open');
+  };
+  document.getElementById('resetHeroBtn').onclick = resetToHero;
+  document.getElementById('newChatBtn').onclick = () => {
+    const id = 'chat-' + Date.now();
+    state.chats.unshift({ id, title: `洁净对话 ${state.chats.length + 1}` });
+    state.activeChatId = id;
+    renderProjectsAndChats();
+    resetToHero();
+    showToast('已开启全新洁净窗口');
+  };
+
+  document.getElementById('newProjectBtn').onclick = async () => {
+    const name = window.prompt('输入新项目实验舱名称：');
+    if (!name) return;
+    const contract = window.prompt('绑定专属接口契约（可选）：', '单载玻片高提纯交付，零冗余输出。') || '';
+    const proj = await api('/api/projects', {
+      method: 'POST',
+      body: JSON.stringify({ name, contract, plugins: ['contract_coder'] })
+    });
+    state.projects.unshift(proj);
+    state.projectId = proj.id;
+    renderProjectsAndChats();
+    showToast(`实验舱「${proj.name}」已就绪`);
+  };
+
+  // Drawers
+  document.getElementById('drawerToggleBtn').onclick = () =>
+    document.getElementById('leftDrawer').classList.toggle('open');
+  document.getElementById('closeLeftDrawerBtn').onclick = () =>
+    document.getElementById('leftDrawer').classList.remove('open');
+
+  document.getElementById('synapseCapsuleBtn').onclick = () => {
+    document.getElementById('synapseDrawer').classList.toggle('open');
+    refreshEvolution();
+  };
+  document.getElementById('closeSynapseBtn').onclick = () =>
+    document.getElementById('synapseDrawer').classList.remove('open');
+
+  // Generation Slider & Rollback
+  document.getElementById('genSlider').oninput = e => {
+    document.getElementById('genSliderLabel').textContent = `Gen ${e.target.value}`;
+  };
+  document.getElementById('rollbackGenBtn').onclick = async () => {
+    const gen = Number(document.getElementById('genSlider').value);
+    try {
+      await api(`/api/evolution/rollback/${gen}`, { method: 'POST' });
+      await refreshEvolution();
+      showToast(`版本时光机：已回滚至 Gen ${gen}`);
+    } catch (e) { showToast(e.message); }
+  };
+
+  // Physician Order & Teaching Casebook & LoRA
+  document.getElementById('submitOrderBtn').onclick = async () => {
+    const inp = document.getElementById('physicianOrderInput');
+    const order = inp.value.trim();
+    if (!order) return;
+    inp.value = '';
+    await createHumanProposal(
+      `医师进化医嘱：${order.slice(0, 24)}`,
+      order,
+      { physician_order: order }
+    );
+  };
+
+  document.getElementById('harvestCaseBtn').onclick = async () => {
+    if (!state.lastRun) { showToast('请先完成一次任务后再收割病例'); return; }
+    const note = document.getElementById('physicianOrderInput').value.trim() || '高质量提纯样本';
+    const res = await api('/api/evolution/cases', {
+      method: 'POST',
+      body: JSON.stringify({
+        prompt: state.lastRun.prompt,
+        final_output: state.lastRun.markdown,
+        contract: state.lastRun.contract || '',
+        physician_note: note,
+        project_id: state.projectId
+      })
+    });
+    state.teachingCasesCount = res.total;
+    document.getElementById('caseCountSpan').textContent = res.total;
+    showToast(`已写入 distill_samples.jsonl（累计 ${res.total} 条病例）`);
+  };
+
+  document.getElementById('triggerLoraBtn').onclick = async () => {
+    const res = await api('/api/evolution/lora/train', { method: 'POST' });
+    showToast(res.message);
+  };
+
+  // Multi-Lead ECG Modal
+  document.getElementById('vitalPill').onclick = () => {
+    renderMultiLeads();
+    document.getElementById('multiLeadModal').classList.add('open');
+  };
+  document.getElementById('closeMultiLeadBtn').onclick = () =>
+    document.getElementById('multiLeadModal').classList.remove('open');
+
+  // BBB Modal
+  const openBbb = async () => {
+    await refreshMemoryModal();
+    document.getElementById('bbbModal').classList.add('open');
+  };
+  document.getElementById('bbbBtn').onclick = openBbb;
+  document.getElementById('openBbbFromSettingsBtn').onclick = () => {
+    document.getElementById('settingsModal').classList.remove('open');
+    openBbb();
+  };
+  document.getElementById('closeBbbBtn').onclick = () =>
+    document.getElementById('bbbModal').classList.remove('open');
+  document.getElementById('addMemBtn').onclick = async () => {
+    const track = document.getElementById('memTrackSelect').value;
+    const key = document.getElementById('memKeyInput').value.trim() || 'note';
+    const content = document.getElementById('memContentInput').value.trim();
+    if (!content) return;
+    await api('/api/memory', {
+      method: 'POST',
+      body: JSON.stringify({ track, key, content, project_id: state.projectId })
+    });
+    document.getElementById('memContentInput').value = '';
+    await refreshMemoryModal();
+    showToast(track === 'private' ? '已写入私密轨道（物理隔离）' : '已写入脱敏共享记忆');
+  };
+
+  // Settings Modal
+  document.getElementById('settingsBtn').onclick = () => {
+    renderSettingsModal();
+    document.getElementById('settingsModal').classList.add('open');
+  };
+  document.getElementById('closeSettingsBtn').onclick = () =>
+    document.getElementById('settingsModal').classList.remove('open');
+
+  document.getElementById('setBudgetSlider').oninput = e =>
+    document.getElementById('setBudgetVal').textContent = `¥${Number(e.target.value).toFixed(3)}`;
+  document.getElementById('setRoundsSlider').oninput = e =>
+    document.getElementById('setRoundsVal').textContent = e.target.value;
+  document.getElementById('setTimeoutSlider').oninput = e =>
+    document.getElementById('setTimeoutVal').textContent = `${e.target.value}s`;
+
+  document.getElementById('saveSettingsBtn').onclick = async () => {
+    const enabled = { ...(state.settings.enabled_nodes || {}) };
+    document.querySelectorAll('[data-node-toggle]').forEach(cb => {
+      enabled[cb.getAttribute('data-node-toggle')] = cb.checked;
+    });
+    const next = {
+      ...state.settings,
+      budget_limit_cny: Number(document.getElementById('setBudgetSlider').value),
+      max_rounds: Number(document.getElementById('setRoundsSlider').value),
+      node_timeout_sec: Number(document.getElementById('setTimeoutSlider').value),
+      bbb_private_locked: document.getElementById('setBbbLock').checked,
+      evolution_mode: document.getElementById('setEvoMode').value,
+      theme: document.getElementById('setTheme').value,
+      enabled_nodes: enabled
+    };
+    state.settings = await api('/api/settings', { method: 'PUT', body: JSON.stringify(next) });
+    applyTheme(state.settings.theme);
+    renderBudget(0, state.settings.budget_limit_cny);
+    renderEvolutionPanel();
+    document.getElementById('settingsModal').classList.remove('open');
+    showToast('微内核设置已保存');
+  };
+
+  document.getElementById('clearSharedMemBtn').onclick = async () => {
+    const res = await api('/api/memory/shared/clear', { method: 'POST' });
+    showToast(`已清理 ${res.cleared} 条脱敏共享记忆`);
+  };
+
+  document.getElementById('refreshNodesBtn').onclick = async () => {
+    state.nodesStatus = await api('/api/nodes');
+    renderSettingsModal();
+    showToast('算力节点状态已刷新');
+  };
+
+  document.getElementById('timeMachineRollbackBtn').onclick = async () => {
+    const gen = Number(document.getElementById('timeMachineSelect').value);
+    await api(`/api/evolution/rollback/${gen}`, { method: 'POST' });
+    await refreshEvolution();
+    showToast(`已一键回滚至 Gen ${gen}`);
+  };
+
+  // Close modals on backdrop click
+  document.querySelectorAll('.modal-backdrop').forEach(bd => {
+    bd.addEventListener('click', e => {
+      if (e.target === bd) bd.classList.remove('open');
+    });
+  });
+
+  bootstrap().catch(err => showToast('初始化失败: ' + err.message));
+})();
+</script>
+</body>
+</html>
