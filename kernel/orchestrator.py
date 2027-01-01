@@ -50,6 +50,14 @@ VALID_PRIMITIVES = {
 MAX_FORMATION_STEPS = 4
 MAX_DISCUSSION_ROUNDS = 2
 
+FINAL_DELIVERABLE_SYSTEM_GUARD = (
+    "【最终交付铁律（强制生效）】你是本轮协同流水线面向用户的最后一棒终稿交付节点。"
+    "你必须充分吸收上游初稿中的全部正确与有效内容，默默修正全部事实错误、逻辑漏洞与遗漏，"
+    "直接输出一份完整、独立、结构清晰、可直接交付用户阅读或使用的最终成品正文。"
+    "严禁只输出漏洞点评清单、修改建议或逐条批注（例如“笔记1修正不足”“第⑥点漏洞”）；"
+    "严禁在正文中提及“初稿第X点有漏洞”“上游回答存在问题”“审稿意见如下”等任何内部评审视角用语。"
+)
+
 
 def _extract_json_any(raw: str) -> Optional[Any]:
     if not raw:
@@ -110,7 +118,7 @@ def _default_blind_parallel_plan(
                 "layer": len(steps) + 1,
                 "primitive": "ADVERSARIAL_CRITIQUE",
                 "nodes": [critic],
-                "goal": "对抗挑刺审查证据与偏倚",
+                "goal": "吸收初稿并修正全部漏洞输出完整终稿",
             }
         )
     if directives.get("require_local_distill"):
@@ -139,8 +147,9 @@ async def _call_cloud_with_optional_history(
     settings: KernelSettings,
     history_messages: Optional[List[Dict[str, str]]] = None,
     images: Optional[List[Dict[str, str]]] = None,
+    documents: Optional[List[Dict[str, str]]] = None,
 ) -> NodeCallResult:
-    """Invoke adapter.call_cloud_node passing history_messages and images when supported."""
+    """Invoke adapter.call_cloud_node passing history_messages, images, and documents when supported."""
     kwargs: Dict[str, Any] = {}
     try:
         sig = inspect.signature(adapter.call_cloud_node)
@@ -150,11 +159,15 @@ async def _call_cloud_with_optional_history(
             kwargs["history_messages"] = history_messages
         if images and ("images" in params or has_var_kw):
             kwargs["images"] = images
+        if documents and ("documents" in params or has_var_kw):
+            kwargs["documents"] = documents
     except Exception:
         if history_messages:
             kwargs["history_messages"] = history_messages
         if images:
             kwargs["images"] = images
+        if documents:
+            kwargs["documents"] = documents
     return await adapter.call_cloud_node(
         node_id=node_id,
         prompt=prompt,
@@ -205,6 +218,7 @@ async def _dispatch_any_node(
     settings: KernelSettings,
     history_messages: Optional[List[Dict[str, str]]] = None,
     images: Optional[List[Dict[str, str]]] = None,
+    documents: Optional[List[Dict[str, str]]] = None,
 ) -> NodeCallResult:
     """Route seamlessly to either a local Apple MLX node or a cloud node."""
     if is_local_mlx_node(node_id):
@@ -225,6 +239,7 @@ async def _dispatch_any_node(
         settings=settings,
         history_messages=history_messages,
         images=images,
+        documents=documents,
     )
 
 
@@ -236,6 +251,7 @@ async def _execute_hybrid_parallel(
     settings: KernelSettings,
     history_messages: Optional[List[Dict[str, str]]] = None,
     images: Optional[List[Dict[str, str]]] = None,
+    documents: Optional[List[Dict[str, str]]] = None,
 ) -> Tuple[List[NodeCallResult], bool]:
     """Execute a hybrid local+cloud parallel layer with 16GB unified memory protection.
 
@@ -261,6 +277,7 @@ async def _execute_hybrid_parallel(
                 settings=settings,
                 history_messages=history_messages,
                 images=images,
+                documents=documents,
             )
         except Exception as exc:
             return NodeCallResult(
@@ -489,6 +506,7 @@ async def run_solo(
     settings: KernelSettings,
     history_messages: Optional[List[Dict[str, str]]] = None,
     images: Optional[List[Dict[str, str]]] = None,
+    documents: Optional[List[Dict[str, str]]] = None,
 ) -> List[NodeCallResult]:
     """Primitive 1: SOLO — single local or cloud worker direct execution."""
     res = await _dispatch_any_node(
@@ -499,6 +517,7 @@ async def run_solo(
         settings=settings,
         history_messages=history_messages,
         images=images,
+        documents=documents,
     )
     return [res]
 
@@ -511,6 +530,7 @@ async def run_isolated_parallel(
     settings: KernelSettings,
     history_messages: Optional[List[Dict[str, str]]] = None,
     images: Optional[List[Dict[str, str]]] = None,
+    documents: Optional[List[Dict[str, str]]] = None,
 ) -> Dict[str, Any]:
     """Isolated Parallel (`parallel_mode="isolated"`): strict view isolation + 16GB memory guard."""
     unique_nodes = list(dict.fromkeys(node_ids))
@@ -523,6 +543,7 @@ async def run_isolated_parallel(
         settings=settings,
         history_messages=history_messages,
         images=images,
+        documents=documents,
     )
     return {
         "results": results,
@@ -539,6 +560,7 @@ async def run_blind_parallel(
     settings: KernelSettings,
     history_messages: Optional[List[Dict[str, str]]] = None,
     images: Optional[List[Dict[str, str]]] = None,
+    documents: Optional[List[Dict[str, str]]] = None,
 ) -> List[NodeCallResult]:
     """Primitive 2: BLIND_PARALLEL — true physical concurrency via asyncio.gather with view isolation."""
     out = await run_isolated_parallel(
@@ -549,6 +571,7 @@ async def run_blind_parallel(
         settings=settings,
         history_messages=history_messages,
         images=images,
+        documents=documents,
     )
     return out["results"]
 
@@ -563,6 +586,8 @@ async def run_discussion_parallel(
     max_rounds: int = MAX_DISCUSSION_ROUNDS,
     budget_checker: Optional[Callable[[float], None]] = None,
     images: Optional[List[Dict[str, str]]] = None,
+    documents: Optional[List[Dict[str, str]]] = None,
+    is_final_delivery: bool = False,
 ) -> Dict[str, Any]:
     """Discussion Parallel (`parallel_mode="discussion"`):
     Shared temporary blackboard with cross-supplementation & debate, hard-capped at 2 rounds,
@@ -581,6 +606,7 @@ async def run_discussion_parallel(
         settings=settings,
         history_messages=history_messages,
         images=images,
+        documents=documents,
     )
     all_results: List[NodeCallResult] = list(r1_results)
     blackboard_rounds: List[Dict[str, Any]] = [
@@ -605,25 +631,35 @@ async def run_discussion_parallel(
     # Round 2 (hard cap = 2): cross-supplementation & debate seeing peers' Round 1 blackboard entries
     if rounds_limit >= 2 and len(valid_r1) >= 2:
         r2_prompt_map: Dict[str, str] = {}
+        r2_system = (
+            f"{system_prompt}\n\n{FINAL_DELIVERABLE_SYSTEM_GUARD}"
+            if is_final_delivery
+            else system_prompt
+        )
         for nid in unique_nodes:
             peer_lines = [
-                f"- [{r.node_id} 首轮观点]: {r.content[:700]}"
+                f"- [{r.node_id} 首轮观点]: {r.content[:1200]}"
                 for r in valid_r1
                 if r.node_id != nid
             ]
-            own = next((r.content[:400] for r in valid_r1 if r.node_id == nid), "")
+            own = next((r.content[:800] for r in valid_r1 if r.node_id == nid), "")
             board_text = "\n".join(peer_lines)
+            tail_instruction = (
+                "请吸收同伴的合理证据并默默修正全部盲点与漏洞，直接输出面向用户的**完整、独立、可直接交付的最终成品正文**（严禁只列批注/修改意见，严禁提及“初稿/同伴第X点有漏洞”等内部评审用语）："
+                if is_final_delivery
+                else "请基于共享黑板展开第 2 轮交叉补充与辩论：吸收同伴合理证据并修正盲点，输出修订后的完整精炼结论："
+            )
             r2_prompt_map[nid] = (
                 f"【原始任务】\n{prompt}\n\n"
                 f"【共享黑板 · 同伴首轮观点】\n{board_text}\n\n"
                 + (f"【你的首轮观点】\n{own}\n\n" if own else "")
-                + "请基于共享黑板展开第 2 轮交叉补充与辩论：指出同伴盲点或分歧、吸纳合理证据，并给出你修订后的精炼结论："
+                + tail_instruction
             )
 
         r2_results, guard_r2 = await _execute_hybrid_parallel(
             node_ids=unique_nodes,
             prompt_by_node=r2_prompt_map,
-            system_prompt=system_prompt,
+            system_prompt=r2_system,
             adapter=adapter,
             settings=settings,
             history_messages=history_messages,
@@ -693,19 +729,43 @@ async def run_adversarial_critique(
     settings: KernelSettings,
     history_messages: Optional[List[Dict[str, str]]] = None,
     rolling_summary: str = "",
+    is_final_delivery: bool = True,
+    images: Optional[List[Dict[str, str]]] = None,
+    documents: Optional[List[Dict[str, str]]] = None,
 ) -> NodeCallResult:
-    """Primitive 3: ADVERSARIAL_CRITIQUE — strict reviewer required to expose >=1 substantive flaw."""
-    critic_system = (
-        "你是严苛的同行审稿人。禁止客套赞美或敷衍放行，"
-        "必须明确指出至少 1 条实质性的证据缺口、逻辑漏洞、混杂偏倚或边界风险，并给出可验证的修正建议。"
-    )
-    if rolling_summary and rolling_summary.strip():
-        critic_system += f"\n\n【更早对话滚动摘要】\n{rolling_summary.strip()[:200]}"
-    critic_prompt = (
-        f"原始问题：\n{original_prompt}\n\n"
-        f"待审查候选答案：\n{candidate_answer[:2400]}\n\n"
-        "请给出精炼的对抗式挑刺审查（列出具体漏洞与修正要点）："
-    )
+    """Primitive 3: ADVERSARIAL_CRITIQUE.
+
+    When `is_final_delivery=True` (default — e.g. 2-node draft->critic pipeline or when
+    local distillation is offline), the node MUST internally audit & repair all flaws in
+    the upstream draft and directly emit the complete, self-contained user-facing final
+    artifact (never leaking raw critique/patch notes as the final output).
+    """
+    if is_final_delivery:
+        critic_system = (
+            "你是高标准终稿审校与提纯交付专家。请先在内部严格审校上游初稿中的每一处事实错误、证据缺口、"
+            "逻辑漏洞、结构缺项与边界风险，随后将全部修正彻底融入原文。\n"
+            f"{FINAL_DELIVERABLE_SYSTEM_GUARD}"
+        )
+        if rolling_summary and rolling_summary.strip():
+            critic_system += f"\n\n【更早对话滚动摘要】\n{rolling_summary.strip()[:200]}"
+        critic_prompt = (
+            f"【用户原始需求】\n{original_prompt}\n\n"
+            f"【上游初稿（仅作内部参考，用户不可见）】\n{candidate_answer[:8000]}\n\n"
+            "请充分吸收上游初稿并修正全部漏洞与不足后，直接输出**完整、独立、可直接交付给用户的最终成品正文**。\n"
+            "再次强调：严禁只输出漏洞点评清单或修改建议，严禁提及“初稿第X点有漏洞”“笔记X修正不足”等内部评审视角用语："
+        )
+    else:
+        critic_system = (
+            "你是严苛的同行审稿人。禁止客套赞美或敷衍放行，"
+            "必须明确指出至少 1 条实质性的证据缺口、逻辑漏洞、混杂偏倚或边界风险，并给出可直接替换原文的修正稿。"
+        )
+        if rolling_summary and rolling_summary.strip():
+            critic_system += f"\n\n【更早对话滚动摘要】\n{rolling_summary.strip()[:200]}"
+        critic_prompt = (
+            f"原始问题：\n{original_prompt}\n\n"
+            f"待审查候选答案：\n{candidate_answer[:4000]}\n\n"
+            "请给出精炼的对抗式挑刺审查（列出具体漏洞与可直接替换的修正要点）："
+        )
     return await _dispatch_any_node(
         adapter=adapter,
         node_id=critic_node_id,
@@ -713,6 +773,8 @@ async def run_adversarial_critique(
         system_prompt=critic_system,
         settings=settings,
         history_messages=history_messages,
+        images=images,
+        documents=documents,
     )
 
 
@@ -750,21 +812,21 @@ async def run_local_distill(
             adapter=adapter,
             node_id=node_id or "local_mlx",
             prompt=original_prompt,
-            system_prompt="你是本地高精度蒸馏综合助手，请直接给出结构清晰、严谨且可执行的回答。",
+            system_prompt=f"你是本地高精度蒸馏综合助手。\n{FINAL_DELIVERABLE_SYSTEM_GUARD}",
             settings=settings,
             history_messages=history_messages,
         )
 
     sources_dump = "\n\n".join(
-        f"### 来源节点 [{r.node_id}]（耗时 {r.latency_ms}ms）\n{r.content[:1800]}"
+        f"### 来源节点 [{r.node_id}]（耗时 {r.latency_ms}ms）\n{r.content[:2400]}"
         for r in valid_upstream[:6]
     )
     sys_parts = [
         "你是本地零成本知识蒸馏与综合收口大脑（LOCAL_DISTILL）。",
-        "你的任务是吸收前序多个节点（云端 API 与/或本地专科模型）的并行或挑刺输出：",
-        "1) 去除重复与水词，保留全部关键证据、数据、边界条件与反例；",
-        "2) 若节点间存在分歧，明确列出分歧点与更可信的一方及原因；",
-        "3) 输出一份高密度、结构化、可直接交付的最终答案。",
+        "你的任务是吸收前序多个节点（云端 API 与/或本地专科模型）的并行或审校输出：",
+        "1) 去除重复与水词，保留全部关键证据、数据、边界条件与修正后的准确结论；",
+        "2) 若节点间存在实质分歧，采用更严谨可靠的结论并在合适位置自然给出边界说明；",
+        f"3) {FINAL_DELIVERABLE_SYSTEM_GUARD}",
     ]
     if rolling_summary and rolling_summary.strip():
         sys_parts.append(f"【更早对话滚动摘要】\n{rolling_summary.strip()[:200]}")
@@ -773,8 +835,8 @@ async def run_local_distill(
 
     distill_prompt = (
         f"【用户原始问题】\n{original_prompt[:1000]}\n\n"
-        f"【前序各节点原始产出（共 {len(valid_upstream)} 路）】\n{sources_dump[:5200]}\n\n"
-        "请完成本地蒸馏融合，输出精炼、权威且结构化的最终回答："
+        f"【前序各节点原始产出（共 {len(valid_upstream)} 路，仅作内部素材）】\n{sources_dump[:6400]}\n\n"
+        "请完成本地蒸馏融合，直接输出完整、独立、权威且可直接交付给用户的最终成品正文："
     )
     target_id = node_id if is_local_mlx_node(node_id) else "local_mlx"
     call_kwargs: Dict[str, Any] = {}

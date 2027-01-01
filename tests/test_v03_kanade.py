@@ -283,5 +283,313 @@ def test_long_document_chunk_retrieval_and_kanade_ui_tokens():
         "dualConductorCount",
         "dualWorkerCount",
         "brainPathBanner",
+        "vertexQuickHealthBtn",
+        "setVertexProxy",
+        "cnProviderType",
     ):
         assert token in html, f"Missing Kanade v0.3 UI token: {token}"
+
+
+def test_vertex_adc_token_cache_and_gcloud_fallback(monkeypatch):
+    """Verify VertexTokenManager caches ADC tokens for 50 min and falls back to gcloud CLI when google-auth fails."""
+    from types import SimpleNamespace
+    from kernel import doctors_adapter as da
+
+    mgr = da.VertexTokenManager(ttl_sec=3000)
+    calls = {"google": 0, "gcloud": 0}
+
+    def fail_google():
+        calls["google"] += 1
+        raise ImportError("google-auth not installed")
+
+    def fake_run(cmd, **kwargs):
+        calls["gcloud"] += 1
+        assert cmd[0] == "/opt/homebrew/bin/gcloud"
+        assert cmd[1:] == ["auth", "application-default", "print-access-token"]
+        return SimpleNamespace(returncode=0, stdout=f"ya29.mock_token_{calls['gcloud']}\n", stderr="")
+
+    monkeypatch.setattr(mgr, "_fetch_via_google_auth", fail_google)
+    monkeypatch.setattr(da, "find_gcloud_binary", lambda: "/opt/homebrew/bin/gcloud")
+    monkeypatch.setattr(da.subprocess, "run", fake_run)
+
+    # First call hits gcloud fallback and caches for 50 min
+    tok1, src1 = asyncio.run(mgr.get_token())
+    assert tok1 == "ya29.mock_token_1"
+    assert src1 == "gcloud-cli"
+    assert calls["gcloud"] == 1
+
+    # Second call uses 50-minute in-memory cache (zero extra subprocess calls)
+    tok2, src2 = asyncio.run(mgr.get_token())
+    assert tok2 == "ya29.mock_token_1"
+    assert src2 == "gcloud-cli"
+    assert calls["gcloud"] == 1
+
+    # Force refresh triggers renewal
+    tok3, src3 = asyncio.run(mgr.get_token(force_refresh=True))
+    assert tok3 == "ya29.mock_token_2"
+    assert src3 == "gcloud-cli"
+    assert calls["gcloud"] == 2
+
+
+def test_vertex_gemini_and_claude_dual_protocol_multimodal_and_topology(monkeypatch):
+    """Verify native vertex_ai Gemini (generateContent) & Claude (rawPredict) payloads, proxy trust_env, usage billing, and topology."""
+    import httpx
+    from kernel import doctors_adapter as da
+    from kernel.registry import ComputeNodeSpec, DEFAULT_VERTEX_LOCATION, DEFAULT_VERTEX_PROJECT
+
+    # 1) Endpoint URL rules: global vs regional, Gemini vs Claude
+    assert (
+        da.build_vertex_endpoint_url(DEFAULT_VERTEX_PROJECT, "global", "google", "gemini-helium")
+        == "https://aiplatform.googleapis.com/v1/projects/gen-lang-client-0420090509/locations/global/publishers/google/models/gemini-helium:generateContent"
+    )
+    assert (
+        da.build_vertex_endpoint_url(DEFAULT_VERTEX_PROJECT, "us-east5", "anthropic", "claude-sonnet-4-5@20250929")
+        == "https://us-east5-aiplatform.googleapis.com/v1/projects/gen-lang-client-0420090509/locations/us-east5/publishers/anthropic/models/claude-sonnet-4-5@20250929:rawPredict"
+    )
+
+    # 2) Mock httpx.AsyncClient to capture exact Gemini & Claude requests + verify trust_env=True & proxy
+    captured_requests: List[Dict[str, Any]] = []
+
+    class FakeResp:
+        def __init__(self, status_code: int, payload: Dict[str, Any]):
+            self.status_code = status_code
+            self._payload = payload
+            self.text = json.dumps(payload, ensure_ascii=False)
+
+        def json(self):
+            return self._payload
+
+    class FakeAsyncClient:
+        def __init__(self, **kwargs):
+            self.init_kwargs = kwargs
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, headers=None, json=None):
+            captured_requests.append({"url": url, "headers": headers, "json": json, "client_kwargs": self.init_kwargs})
+            if ":generateContent" in url:
+                return FakeResp(
+                    200,
+                    {
+                        "candidates": [{"content": {"parts": [{"text": "Gemini Helium 解析完成。"}]}}],
+                        "usageMetadata": {
+                            "promptTokenCount": 1200,
+                            "candidatesTokenCount": 400,
+                            "thoughtsTokenCount": 100,
+                            "totalTokenCount": 1700,
+                        },
+                    },
+                )
+            return FakeResp(
+                200,
+                {
+                    "content": [{"type": "text", "text": "Claude Vertex 终审完成。"}],
+                    "usage": {"input_tokens": 1000, "output_tokens": 500},
+                },
+            )
+
+    monkeypatch.setattr(httpx, "AsyncClient", FakeAsyncClient)
+
+    adapter = DoctorsAdapter()
+    async def fake_get_token(force_refresh: bool = False):
+        return ("ya29.test_bearer", "google-auth")
+    monkeypatch.setattr(adapter.vertex_auth, "get_token", fake_get_token)
+
+    settings = KernelSettings(vertex_proxy_url="http://127.0.0.1:7890")
+    img_item = {"filename": "chart.png", "data_url": "data:image/png;base64,iVBORw0KGgo="}
+    pdf_item = {"filename": "notes.pdf", "data_url": "data:application/pdf;base64,JVBERi0xLjQ="}
+
+    gemini_spec = ComputeNodeSpec(
+        id="vertex_gemini",
+        display_name="Vertex Gemini (Helium)",
+        provider_type="vertex_ai",
+        model_id="gemini-helium",
+        vertex_project=DEFAULT_VERTEX_PROJECT,
+        vertex_location=DEFAULT_VERTEX_LOCATION,
+        vertex_publisher="google",
+        price_in_per_1m=10.0,
+        price_out_per_1m=40.0,
+        role_tags=["vertex", "gemini", "multimodal"],
+    )
+    claude_spec = ComputeNodeSpec(
+        id="vertex_claude_sonnet",
+        display_name="Vertex Claude Sonnet",
+        provider_type="vertex_ai",
+        model_id="claude-sonnet-4-5@20250929",
+        vertex_project=DEFAULT_VERTEX_PROJECT,
+        vertex_location="global",
+        vertex_publisher="anthropic",
+        price_in_per_1m=20.0,
+        price_out_per_1m=100.0,
+        role_tags=["vertex", "claude"],
+    )
+
+    spec_map = {"vertex_gemini": gemini_spec, "vertex_claude_sonnet": claude_spec}
+    monkeypatch.setattr(da, "get_node_spec", lambda nid: spec_map.get(nid))
+
+    # Call Gemini with image + PDF
+    res_g = asyncio.run(
+        adapter.call_cloud_node(
+            "vertex_gemini",
+            "请分析图表与 PDF",
+            "你是多模态专家",
+            settings,
+            images=[img_item],
+            documents=[pdf_item],
+        )
+    )
+    assert res_g.ok is True
+    assert "Gemini Helium" in res_g.content
+    assert res_g.tokens_est == 1700
+    # 1200/1M * 10 + 500/1M * 40 = 0.012 + 0.020 = 0.032
+    assert abs(res_g.cost_cny - 0.032) < 1e-6
+
+    req_g = captured_requests[0]
+    assert req_g["client_kwargs"]["trust_env"] is True
+    assert req_g["client_kwargs"]["proxy"] == "http://127.0.0.1:7890"
+    assert req_g["headers"]["Authorization"] == "Bearer ya29.test_bearer"
+    parts_g = req_g["json"]["contents"][-1]["parts"]
+    inline_mimes = [p["inlineData"]["mimeType"] for p in parts_g if "inlineData" in p]
+    assert "image/png" in inline_mimes and "application/pdf" in inline_mimes
+
+    # Call Claude with image
+    res_c = asyncio.run(
+        adapter.call_cloud_node(
+            "vertex_claude_sonnet",
+            "请审核代码与截图",
+            "你是架构师",
+            settings,
+            images=[img_item],
+        )
+    )
+    assert res_c.ok is True
+    assert "Claude Vertex" in res_c.content
+    assert res_c.tokens_est == 1500
+    # 1000/1M * 20 + 500/1M * 100 = 0.020 + 0.050 = 0.070
+    assert abs(res_c.cost_cny - 0.070) < 1e-6
+
+    req_c = captured_requests[1]
+    assert req_c["json"]["anthropic_version"] == "vertex-2023-10-16"
+    blocks_c = req_c["json"]["messages"][-1]["content"]
+    assert any(b.get("type") == "image" and b["source"]["media_type"] == "image/png" for b in blocks_c)
+
+    # Connectivity health check endpoint logic
+    hc = asyncio.run(adapter.test_node_connectivity("vertex_gemini", settings))
+    assert hc["ok"] is True
+    assert hc["auth_source"] == "google-auth"
+    assert hc["project"] == DEFAULT_VERTEX_PROJECT
+
+    # Brain topology schedules Vertex AI nodes properly (prioritizing multimodal Vertex node when attachments exist)
+    brain_topology.reset_node_health()
+    topo = brain_topology.plan_brain_topology(
+        prompt="结合这张图表深入分析机制",
+        effective_mode="swarm",
+        local_only_locked=False,
+        available_local_nodes=["local_mlx"],
+        available_cloud_nodes=["deepseek", "vertex_gemini"],
+        has_attachments=True,
+        config_override={"mode": "hybrid_dual"},
+    )
+    assert "vertex_gemini" in topo["regions"]["prefrontal"]["nodes"]
+
+
+def test_two_node_critic_final_delivery_self_contained_no_leak(monkeypatch):
+    """Regression test: in 2-node Draft -> Critic/Refine (especially when local MLX is offline),
+    Node 2 must receive the strict self-contained final deliverable constraint and its output
+    must be delivered cleanly without leaking critique-only checklists."""
+    from kernel import orchestrator
+
+    captured_calls: List[Dict[str, Any]] = []
+    adapter = DoctorsAdapter()
+
+    async def fake_local_offline(*args, **kwargs):
+        return NodeCallResult(
+            node_id="local_mlx",
+            content="",
+            latency_ms=5,
+            cost_cny=0.0,
+            ok=False,
+            degraded=True,
+            error="本地 MLX 未启动",
+        )
+
+    async def fake_cloud(node_id, prompt, system_prompt, settings, **kwargs):
+        captured_calls.append({"node_id": node_id, "prompt": prompt, "system_prompt": system_prompt})
+        if len(captured_calls) == 1:
+            return NodeCallResult(
+                node_id=node_id,
+                content="初稿正文：军事理论三大核心模块……（存在少量疏漏）",
+                latency_ms=100,
+                cost_cny=0.001,
+                ok=True,
+            )
+        return NodeCallResult(
+            node_id=node_id,
+            content="【完整修订终稿】军事理论复习总览：\n1. 国防法规核心原则……\n2. 现代国防动员体系……",
+            latency_ms=120,
+            cost_cny=0.001,
+            ok=True,
+        )
+
+    monkeypatch.setattr(adapter, "call_local_mlx", fake_local_offline)
+    monkeypatch.setattr(adapter, "call_cloud_node", fake_cloud)
+
+    # 1) Direct unit check on run_adversarial_critique(is_final_delivery=True)
+    res = asyncio.run(
+        orchestrator.run_adversarial_critique(
+            critic_node_id="kimi",
+            original_prompt="帮我整理完整复习笔记",
+            candidate_answer="初稿内容",
+            adapter=adapter,
+            settings=KernelSettings(),
+            is_final_delivery=True,
+        )
+    )
+    assert res.ok is True
+    sys_used = captured_calls[-1]["system_prompt"]
+    prompt_used = captured_calls[-1]["prompt"]
+    assert "严禁只输出漏洞点评清单" in sys_used
+    assert "初稿第X点有漏洞" in sys_used
+    assert "最终成品正文" in prompt_used
+
+    # 2) End-to-end 2-node SwarmRouter check when local MLX is offline (BLIND_PARALLEL -> ADVERSARIAL_CRITIQUE)
+    captured_calls.clear()
+    brain_topology.reset_node_health()
+    router = SwarmRouter(adapter=adapter, plugins=PluginRegistry(), sessions=SessionMemoryStore())
+
+    async def fake_plan(**kwargs):
+        return {
+            "source": "test_two_node",
+            "rationale": "2 节点协同：初稿 + 终稿提纯",
+            "steps": [
+                {"layer": 1, "primitive": "SOLO", "nodes": ["deepseek"], "goal": "生成完整初稿"},
+                {"layer": 2, "primitive": "ADVERSARIAL_CRITIQUE", "nodes": ["kimi"], "goal": "审校并输出最终成品"},
+            ],
+        }
+
+    monkeypatch.setattr("kernel.router.plan_dynamic_formation", fake_plan)
+    monkeypatch.setattr("kernel.router.maybe_apply_epsilon_exploration", lambda **kw: kw["formation_plan"])
+
+    async def _collect():
+        evts = []
+        async for ev in router.stream_task(
+            prompt="帮我写一份完整的复习提纲",
+            mode="swarm",
+            settings_override=KernelSettings(enabled_nodes={"local_mlx": False, "deepseek": True, "kimi": True}),
+        ):
+            evts.append(ev)
+        return evts
+
+    events = asyncio.run(_collect())
+    assert len(captured_calls) == 2
+    assert "严禁只输出漏洞点评清单" in captured_calls[1]["system_prompt"]
+    final_evts = [e["data"] for e in events if e.get("event") == "final_artifact"]
+    assert len(final_evts) == 1
+    md = final_evts[0]["markdown"]
+    assert "【完整修订终稿】" in md
+    assert "对抗挑刺文本梯度" not in md
+

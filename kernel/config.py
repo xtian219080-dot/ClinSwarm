@@ -29,12 +29,19 @@ class KernelSettings(BaseModel):
     # 2. Blood-Brain Barrier (BBB)
     bbb_private_locked: bool = Field(default=True)
 
-    # 3. Compute Nodes
+    # 3. Compute Nodes & Google Vertex AI Defaults
     mlx_base_url: str = Field(default="http://127.0.0.1:8080/v1")
     mlx_model: str = Field(default="Qwen/Qwen2.5-7B-Instruct-4bit")
+    vertex_project_id: str = Field(default="gen-lang-client-0420090509")
+    vertex_location: str = Field(default="global")
+    vertex_proxy_url: str = Field(default="")
     enabled_nodes: Dict[str, bool] = Field(
         default_factory=lambda: {
             "local_mlx": True,
+            "vertex_gemini": True,
+            "vertex_claude_sonnet": False,
+            "vertex_claude_opus": False,
+            "vertex_claude_fable": False,
             "deepseek": True,
             "mimo": True,
             "kimi": True,

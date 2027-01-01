@@ -1985,9 +1985,21 @@
             <select class="text-input" id="mlxModelSelect" style="font-size:11.5px;padding:6px 8px;"></select>
             <div id="mlxErrorHint" style="font-size:11px;color:var(--amber);display:none;"></div>
           </div>
-          <div id="nodeLedsContainer" style="display:flex;flex-direction:column;gap:2px;max-height:170px;overflow-y:auto;"></div>
+          <div class="field-group" style="padding:7px 8px;border-radius:9px;border:1px solid var(--border);background:rgba(15,23,42,0.22);gap:5px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <label style="font-size:11px;color:var(--sky);font-weight:500;">☁️ Vertex AI (ADC 自动续期)</label>
+              <button class="ghost-btn" id="vertexQuickHealthBtn" type="button" style="padding:1px 7px;font-size:10.5px;" title="一键体检当前已启用的 Vertex AI 节点连通性与 ADC 令牌">一键体检</button>
+            </div>
+            <div style="display:grid;grid-template-columns:1.35fr 0.85fr;gap:5px;">
+              <input class="text-input" id="setVertexProject" style="font-size:11px;padding:4px 7px;" placeholder="GCP Project ID" title="默认 GCP Project ID" />
+              <input class="text-input" id="setVertexLocation" style="font-size:11px;padding:4px 7px;" placeholder="Location (global)" title="默认 Location（如 global / us-central1）" />
+            </div>
+            <input class="text-input" id="setVertexProxy" style="font-size:11px;padding:4px 7px;" placeholder="可选代理地址（留空自动继承系统代理）" title="留空时自动 trust_env=True 继承系统代理；也可填如 http://127.0.0.1:7890" />
+            <div id="vertexHealthResult" style="font-size:10.5px;color:var(--text-muted);display:none;line-height:1.4;word-break:break-word;"></div>
+          </div>
+          <div id="nodeLedsContainer" style="display:flex;flex-direction:column;gap:2px;max-height:165px;overflow-y:auto;"></div>
           <div style="display:flex;gap:6px;margin-top:auto;">
-            <button class="ghost-btn primary" id="openAddNodeBtn" style="flex:1;font-size:11px;">＋ 新增 API 节点</button>
+            <button class="ghost-btn primary" id="openAddNodeBtn" style="flex:1;font-size:11px;">＋ 新增节点</button>
             <button class="ghost-btn" id="refreshNodesBtn" style="font-size:11px;">探测</button>
           </div>
         </div>
@@ -2348,29 +2360,53 @@
     </div>
   </div>
 
-  <!-- Add Custom OpenAI-Compatible API Node Modal -->
+  <!-- Add / Edit Compute API Node Modal (OpenAI-Compatible & Native Vertex AI) -->
   <div class="modal-backdrop" id="customNodeModal">
     <div class="modal-panel narrow">
       <div class="drawer-head">
         <div>
-          <strong style="font-size:15px;">⚡ 新增 / 编辑自定义 API 算力节点</strong>
-          <div style="font-size:12px;color:var(--text-muted);">安全红线：此处仅填写 .env 中的环境变量名，严禁填入明文 API Key</div>
+          <strong style="font-size:15px;">⚡ 新增 / 编辑算力节点</strong>
+          <div style="font-size:12px;color:var(--text-muted);">支持原生 Google Vertex AI（ADC 自动续期）与 OpenAI 兼容端点；严禁填入明文 API Key</div>
         </div>
         <button class="ghost-btn" id="closeCustomNodeBtn">关闭</button>
       </div>
       <div style="display:flex;flex-direction:column;gap:10px;margin-top:14px;">
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-          <input class="text-input" id="cnId" placeholder="节点 ID（如：qwen_plus）" />
-          <input class="text-input" id="cnName" placeholder="显示名称（如：Qwen Plus）" />
+          <input class="text-input" id="cnId" placeholder="节点 ID（如：vertex_gemini）" />
+          <input class="text-input" id="cnName" placeholder="显示名称（如：Vertex Gemini）" />
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <select class="text-input" id="cnProviderType">
+            <option value="vertex_ai">Google Vertex AI (ADC 原生)</option>
+            <option value="openai_compat">OpenAI 兼容 API</option>
+          </select>
+          <select class="text-input" id="cnVertexPublisher">
+            <option value="auto">Publisher: 自动识别 (Gemini / Claude)</option>
+            <option value="google">google (Gemini generateContent)</option>
+            <option value="anthropic">anthropic (Claude rawPredict)</option>
+          </select>
+        </div>
+        <div id="cnVertexFields" style="display:flex;flex-direction:column;gap:8px;">
+          <div style="display:grid;grid-template-columns:1.35fr 0.85fr;gap:8px;">
+            <input class="text-input" id="cnVertexProject" placeholder="GCP Project ID（留空继承默认）" />
+            <input class="text-input" id="cnVertexLocation" placeholder="Location（默认 global）" />
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;font-size:11px;color:var(--text-muted);">
+            <span>快速填入：</span>
+            <button type="button" class="ghost-btn" data-vertex-preset="gemini-helium|google" style="padding:2px 7px;font-size:10.5px;">gemini-helium</button>
+            <button type="button" class="ghost-btn" data-vertex-preset="claude-sonnet-4-5@20250929|anthropic" style="padding:2px 7px;font-size:10.5px;">Claude Sonnet</button>
+            <button type="button" class="ghost-btn" data-vertex-preset="claude-opus-4-5@20251101|anthropic" style="padding:2px 7px;font-size:10.5px;">Claude Opus</button>
+            <button type="button" class="ghost-btn" data-vertex-preset="claude-fable|anthropic" style="padding:2px 7px;font-size:10.5px;">Claude Fable</button>
+          </div>
         </div>
         <input class="text-input" id="cnBaseUrl" placeholder="OpenAI 兼容 Base URL（如：https://dashscope.aliyuncs.com/compatible-mode/v1）" />
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-          <input class="text-input" id="cnModelId" placeholder="Model ID（如：qwen-plus）" />
-          <input class="text-input" id="cnKeyEnv" placeholder=".env 变量名（如：DASHSCOPE_API_KEY）" />
+          <input class="text-input" id="cnModelId" placeholder="Model ID（如：gemini-helium）" />
+          <input class="text-input" id="cnKeyEnv" placeholder=".env 变量名（OpenAI 兼容必填）" />
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-          <input class="text-input" id="cnPriceIn" type="number" step="0.1" value="2.0" placeholder="输入单价 (¥/1M tokens)" />
-          <input class="text-input" id="cnPriceOut" type="number" step="0.1" value="6.0" placeholder="输出单价 (¥/1M tokens)" />
+          <input class="text-input" id="cnPriceIn" type="number" step="0.1" value="9.0" placeholder="输入单价 (¥/1M tokens)" />
+          <input class="text-input" id="cnPriceOut" type="number" step="0.1" value="36.0" placeholder="输出单价 (¥/1M tokens)" />
         </div>
         <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
           <button class="ghost-btn" id="cancelCustomNodeBtn">取消</button>
@@ -4113,6 +4149,12 @@
     document.getElementById('setBbbLock').checked = s.bbb_private_locked;
     document.getElementById('setEvoMode').value = s.evolution_mode;
     document.getElementById('setTheme').value = s.theme;
+    const vpEl = document.getElementById('setVertexProject');
+    const vlEl = document.getElementById('setVertexLocation');
+    const vxEl = document.getElementById('setVertexProxy');
+    if (vpEl) vpEl.value = s.vertex_project_id || 'gen-lang-client-0420090509';
+    if (vlEl) vlEl.value = s.vertex_location || 'global';
+    if (vxEl) vxEl.value = s.vertex_proxy_url || '';
     document.getElementById('bbbLabel').textContent = s.bbb_private_locked ? 'BBB 锁定' : 'BBB 警告';
     renderBillingSummary();
 
@@ -4144,34 +4186,56 @@
       }
     }
 
-    // Universal Compute Node Registry LEDs + Connectivity Test
+    // Universal Compute Node Registry LEDs + Connectivity Health Check + Edit
     const leds = document.getElementById('nodeLedsContainer');
     leds.innerHTML = '';
     const nodes = state.nodesStatus?.nodes || {};
     Object.entries(nodes).forEach(([nid, info]) => {
+      const isVertex = info.provider_type === 'vertex_ai';
+      const isEditable = isVertex || info.provider_type === 'openai_compat';
       const row = document.createElement('div');
       row.className = 'led-row';
       row.innerHTML = `
-        <div title="${escapeHtml(info.status_text || '')}" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+        <div title="${escapeHtml(info.status_text || '')}${info.model_id ? ' · ' + escapeHtml(info.model_id) : ''}" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
           <span class="led-dot ${info.online ? 'led-online' : 'led-offline'}"></span>
           <span>${escapeHtml(info.name)}</span>
         </div>
-        <div style="display:flex;align-items:center;gap:6px;">
-          <button class="ghost-btn" data-node-test="${nid}" style="padding:1px 6px;font-size:10.5px;">测试</button>
-          <input type="checkbox" data-node-toggle="${nid}" ${info.enabled ? 'checked' : ''} />
+        <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+          ${isEditable ? `<button class="ghost-btn" data-node-edit="${escapeHtml(nid)}" style="padding:1px 6px;font-size:10px;">编辑</button>` : ''}
+          <button class="ghost-btn" data-node-test="${escapeHtml(nid)}" style="padding:1px 6px;font-size:10.5px;">${isVertex ? '体检' : '测试'}</button>
+          <input type="checkbox" data-node-toggle="${escapeHtml(nid)}" ${info.enabled ? 'checked' : ''} />
         </div>
       `;
       leds.appendChild(row);
     });
+    leds.querySelectorAll('[data-node-edit]').forEach(btn => {
+      btn.onclick = () => {
+        const nid = btn.getAttribute('data-node-edit');
+        const info = (state.nodesStatus?.nodes || {})[nid];
+        const reg = (state.registry || []).find(r => r.id === nid);
+        openCustomNodeEditor(reg || info || { id: nid });
+      };
+    });
     leds.querySelectorAll('[data-node-test]').forEach(btn => {
       btn.onclick = async () => {
         const nid = btn.getAttribute('data-node-test');
+        const info = (state.nodesStatus?.nodes || {})[nid] || {};
+        const isVertex = info.provider_type === 'vertex_ai';
+        const origText = btn.textContent;
         btn.textContent = '…';
         try {
-          const r = await api(`/api/registry/${nid}/test`, { method: 'POST' });
+          const r = await api(`/api/registry/${encodeURIComponent(nid)}/test`, { method: 'POST' });
           showToast(`${nid}: ${r.message}`);
+          if (isVertex) {
+            const box = document.getElementById('vertexHealthResult');
+            if (box) {
+              box.style.display = 'block';
+              box.style.color = r.ok ? 'var(--emerald)' : 'var(--coral)';
+              box.textContent = (r.ok ? '✅ ' : '❌ ') + r.message;
+            }
+          }
         } catch (e) { showToast(e.message); }
-        btn.textContent = '测试';
+        btn.textContent = origText;
       };
     });
 
@@ -4897,15 +4961,64 @@
       bbb_private_locked: document.getElementById('setBbbLock').checked,
       evolution_mode: document.getElementById('setEvoMode').value,
       theme: document.getElementById('setTheme').value,
+      vertex_project_id: (document.getElementById('setVertexProject')?.value || '').trim() || 'gen-lang-client-0420090509',
+      vertex_location: (document.getElementById('setVertexLocation')?.value || '').trim() || 'global',
+      vertex_proxy_url: (document.getElementById('setVertexProxy')?.value || '').trim(),
       enabled_nodes: enabled
     };
     state.settings = await api('/api/settings', { method: 'PUT', body: JSON.stringify(next) });
+    state.nodesStatus = await api('/api/nodes');
     applyTheme(state.settings.theme);
     renderBudget(0, state.settings.budget_limit_cny);
     renderEvolutionPanel();
     document.getElementById('settingsModal').classList.remove('open');
     showToast('微内核设置已保存');
   };
+
+  document.getElementById('vertexQuickHealthBtn')?.addEventListener('click', async () => {
+    const btn = document.getElementById('vertexQuickHealthBtn');
+    const box = document.getElementById('vertexHealthResult');
+    if (btn) btn.textContent = '体检中…';
+    if (box) {
+      box.style.display = 'block';
+      box.style.color = 'var(--text-muted)';
+      box.textContent = '正在校验本机 ADC 令牌与 Vertex AI 端点连通性…';
+    }
+    try {
+      // Save current project / location / proxy edits before running health check
+      const next = {
+        ...state.settings,
+        vertex_project_id: (document.getElementById('setVertexProject')?.value || '').trim() || 'gen-lang-client-0420090509',
+        vertex_location: (document.getElementById('setVertexLocation')?.value || '').trim() || 'global',
+        vertex_proxy_url: (document.getElementById('setVertexProxy')?.value || '').trim(),
+      };
+      state.settings = await api('/api/settings', { method: 'PUT', body: JSON.stringify(next) });
+      const nodes = state.nodesStatus?.nodes || {};
+      const vertexEntries = Object.entries(nodes).filter(([, info]) => info.provider_type === 'vertex_ai');
+      const target = vertexEntries.find(([, info]) => info.enabled) || vertexEntries[0];
+      const nid = target ? target[0] : 'vertex_gemini';
+      const r = await api(`/api/registry/${encodeURIComponent(nid)}/test`, { method: 'POST' });
+      state.nodesStatus = await api('/api/nodes');
+      renderSettingsModal();
+      const box2 = document.getElementById('vertexHealthResult');
+      if (box2) {
+        box2.style.display = 'block';
+        box2.style.color = r.ok ? 'var(--emerald)' : 'var(--coral)';
+        box2.textContent = (r.ok ? '✅ ' : '❌ ') + r.message;
+      }
+      showToast(r.message);
+    } catch (e) {
+      if (box) {
+        box.style.display = 'block';
+        box.style.color = 'var(--coral)';
+        box.textContent = '❌ 体检异常: ' + e.message;
+      }
+      showToast(e.message);
+    } finally {
+      const btn2 = document.getElementById('vertexQuickHealthBtn');
+      if (btn2) btn2.textContent = '一键体检';
+    }
+  });
 
   document.getElementById('clearSharedMemBtn').onclick = async () => {
     const res = await api('/api/memory/shared/clear', { method: 'POST' });
@@ -5660,35 +5773,93 @@
     } catch (err) { showToast(err.message); }
   };
 
-  document.getElementById('openAddNodeBtn').onclick = () =>
+  function syncCustomNodeProviderFields() {
+    const ptype = document.getElementById('cnProviderType')?.value || 'vertex_ai';
+    const isVertex = ptype === 'vertex_ai';
+    const vFields = document.getElementById('cnVertexFields');
+    const vPub = document.getElementById('cnVertexPublisher');
+    const baseUrl = document.getElementById('cnBaseUrl');
+    const keyEnv = document.getElementById('cnKeyEnv');
+    if (vFields) vFields.style.display = isVertex ? 'flex' : 'none';
+    if (vPub) vPub.style.display = isVertex ? '' : 'none';
+    if (baseUrl) baseUrl.style.display = isVertex ? 'none' : '';
+    if (keyEnv) keyEnv.style.display = isVertex ? 'none' : '';
+  }
+
+  function openCustomNodeEditor(existing = null) {
+    const isEdit = Boolean(existing && existing.id);
+    const ptype = existing?.provider_type === 'openai_compat' ? 'openai_compat' : 'vertex_ai';
+    document.getElementById('cnId').value = existing?.id || '';
+    document.getElementById('cnName').value = existing?.display_name || existing?.name || '';
+    document.getElementById('cnProviderType').value = ptype;
+    document.getElementById('cnVertexPublisher').value = existing?.vertex_publisher || 'auto';
+    document.getElementById('cnVertexProject').value = existing?.vertex_project || state.settings?.vertex_project_id || 'gen-lang-client-0420090509';
+    document.getElementById('cnVertexLocation').value = existing?.vertex_location || state.settings?.vertex_location || 'global';
+    document.getElementById('cnBaseUrl').value = (ptype === 'openai_compat' ? existing?.base_url : '') || '';
+    document.getElementById('cnModelId').value = existing?.model_id || (isEdit ? '' : 'gemini-helium');
+    document.getElementById('cnKeyEnv').value = existing?.api_key_env || '';
+    document.getElementById('cnPriceIn').value = existing?.price_in_per_1m ?? (ptype === 'vertex_ai' ? 9.0 : 2.0);
+    document.getElementById('cnPriceOut').value = existing?.price_out_per_1m ?? (ptype === 'vertex_ai' ? 36.0 : 6.0);
+    syncCustomNodeProviderFields();
     document.getElementById('customNodeModal').classList.add('open');
+  }
+
+  document.getElementById('cnProviderType')?.addEventListener('change', syncCustomNodeProviderFields);
+  document.querySelectorAll('[data-vertex-preset]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const [mid, pub] = String(btn.getAttribute('data-vertex-preset') || '').split('|');
+      document.getElementById('cnProviderType').value = 'vertex_ai';
+      if (pub) document.getElementById('cnVertexPublisher').value = pub;
+      if (mid) document.getElementById('cnModelId').value = mid;
+      if (!document.getElementById('cnId').value.trim()) {
+        document.getElementById('cnId').value = 'vertex_' + mid.replace(/[^a-zA-Z0-9]+/g, '_').toLowerCase().slice(0, 24);
+      }
+      if (!document.getElementById('cnName').value.trim()) {
+        document.getElementById('cnName').value = `Vertex ${btn.textContent.trim()}`;
+      }
+      syncCustomNodeProviderFields();
+    });
+  });
+
+  document.getElementById('openAddNodeBtn').onclick = () => openCustomNodeEditor(null);
   const closeCustomNode = () => document.getElementById('customNodeModal').classList.remove('open');
   document.getElementById('closeCustomNodeBtn').onclick = closeCustomNode;
   document.getElementById('cancelCustomNodeBtn').onclick = closeCustomNode;
   document.getElementById('saveCustomNodeBtn').onclick = async () => {
+    const ptype = document.getElementById('cnProviderType')?.value || 'openai_compat';
+    const isVertex = ptype === 'vertex_ai';
+    const modelId = document.getElementById('cnModelId').value.trim();
+    const pub = document.getElementById('cnVertexPublisher')?.value || 'auto';
+    const isClaude = pub === 'anthropic' || modelId.toLowerCase().includes('claude');
     const payload = {
       id: document.getElementById('cnId').value.trim(),
       display_name: document.getElementById('cnName').value.trim(),
-      provider_type: 'openai_compat',
-      base_url: document.getElementById('cnBaseUrl').value.trim(),
-      model_id: document.getElementById('cnModelId').value.trim(),
-      api_key_env: document.getElementById('cnKeyEnv').value.trim(),
-      price_in_per_1m: Number(document.getElementById('cnPriceIn').value || 2.0),
-      price_out_per_1m: Number(document.getElementById('cnPriceOut').value || 6.0),
+      provider_type: ptype,
+      base_url: isVertex ? '' : document.getElementById('cnBaseUrl').value.trim(),
+      model_id: modelId,
+      api_key_env: isVertex ? '' : document.getElementById('cnKeyEnv').value.trim(),
+      vertex_project: isVertex ? (document.getElementById('cnVertexProject').value.trim() || state.settings?.vertex_project_id || 'gen-lang-client-0420090509') : '',
+      vertex_location: isVertex ? (document.getElementById('cnVertexLocation').value.trim() || state.settings?.vertex_location || 'global') : '',
+      vertex_publisher: isVertex ? pub : 'auto',
+      price_in_per_1m: Number(document.getElementById('cnPriceIn').value || (isVertex ? 9.0 : 2.0)),
+      price_out_per_1m: Number(document.getElementById('cnPriceOut').value || (isVertex ? 36.0 : 6.0)),
       enabled: true,
-      role_tags: ['custom', 'worker']
+      role_tags: isVertex
+        ? (isClaude ? ['vertex', 'claude', 'reasoning', 'critique', 'worker'] : ['vertex', 'gemini', 'multimodal', 'long_context', 'reasoning', 'worker'])
+        : ['custom', 'worker']
     };
-    if (!payload.id || !payload.display_name || !payload.base_url || !payload.model_id) {
-      showToast('请完整填写节点 ID、名称、Base URL 与 Model ID');
+    if (!payload.id || !payload.display_name || !payload.model_id || (!isVertex && !payload.base_url)) {
+      showToast(isVertex ? '请完整填写节点 ID、名称与 Model ID' : '请完整填写节点 ID、名称、Base URL 与 Model ID');
       return;
     }
     try {
       await api('/api/registry', { method: 'POST', body: JSON.stringify(payload) });
+      state.registry = await api('/api/registry');
       state.nodesStatus = await api('/api/nodes');
       renderSettingsModal();
       renderMultiLeads();
       closeCustomNode();
-      showToast(`已注册自定义节点「${payload.display_name}」`);
+      showToast(`已保存节点「${payload.display_name}」(${payload.model_id})`);
     } catch (err) { showToast(err.message); }
   };
 

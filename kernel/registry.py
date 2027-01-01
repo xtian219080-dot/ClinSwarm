@@ -19,17 +19,91 @@ from kernel.config import DATA_DIR
 REGISTRY_PATH = DATA_DIR / "models_registry.json"
 
 
+DEFAULT_VERTEX_PROJECT = "gen-lang-client-0420090509"
+DEFAULT_VERTEX_LOCATION = "global"
+
+
 class ComputeNodeSpec(BaseModel):
     id: str = Field(..., min_length=1, max_length=64)
     display_name: str = Field(..., min_length=1, max_length=80)
-    provider_type: Literal["mlx_local", "doctors_py", "openai_compat"] = "openai_compat"
+    provider_type: Literal["mlx_local", "doctors_py", "openai_compat", "vertex_ai"] = "openai_compat"
     base_url: str = ""
     model_id: str = ""
     api_key_env: str = ""
+    vertex_project: str = ""
+    vertex_location: str = ""
+    vertex_publisher: Literal["auto", "google", "anthropic"] = "auto"
     price_in_per_1m: float = Field(default=2.0, ge=0.0)
     price_out_per_1m: float = Field(default=6.0, ge=0.0)
     enabled: bool = True
     role_tags: List[str] = Field(default_factory=list)
+
+
+NodeSpec = ComputeNodeSpec
+
+
+DEFAULT_VERTEX_NODES: List[Dict[str, Any]] = [
+    {
+        "id": "vertex_gemini",
+        "display_name": "Vertex Gemini (Helium)",
+        "provider_type": "vertex_ai",
+        "base_url": "",
+        "model_id": "gemini-helium",
+        "api_key_env": "",
+        "vertex_project": DEFAULT_VERTEX_PROJECT,
+        "vertex_location": DEFAULT_VERTEX_LOCATION,
+        "vertex_publisher": "google",
+        "price_in_per_1m": 9.0,
+        "price_out_per_1m": 36.0,
+        "enabled": True,
+        "role_tags": ["vertex", "gemini", "multimodal", "long_context", "reasoning", "worker"],
+    },
+    {
+        "id": "vertex_claude_sonnet",
+        "display_name": "Vertex Claude Sonnet",
+        "provider_type": "vertex_ai",
+        "base_url": "",
+        "model_id": "claude-sonnet-4-5@20250929",
+        "api_key_env": "",
+        "vertex_project": DEFAULT_VERTEX_PROJECT,
+        "vertex_location": DEFAULT_VERTEX_LOCATION,
+        "vertex_publisher": "anthropic",
+        "price_in_per_1m": 22.0,
+        "price_out_per_1m": 108.0,
+        "enabled": False,
+        "role_tags": ["vertex", "claude", "coder", "critique", "reasoning", "worker"],
+    },
+    {
+        "id": "vertex_claude_opus",
+        "display_name": "Vertex Claude Opus",
+        "provider_type": "vertex_ai",
+        "base_url": "",
+        "model_id": "claude-opus-4-5@20251101",
+        "api_key_env": "",
+        "vertex_project": DEFAULT_VERTEX_PROJECT,
+        "vertex_location": DEFAULT_VERTEX_LOCATION,
+        "vertex_publisher": "anthropic",
+        "price_in_per_1m": 36.0,
+        "price_out_per_1m": 180.0,
+        "enabled": False,
+        "role_tags": ["vertex", "claude", "council", "critique", "reasoning", "worker"],
+    },
+    {
+        "id": "vertex_claude_fable",
+        "display_name": "Vertex Claude Fable",
+        "provider_type": "vertex_ai",
+        "base_url": "",
+        "model_id": "claude-fable",
+        "api_key_env": "",
+        "vertex_project": DEFAULT_VERTEX_PROJECT,
+        "vertex_location": DEFAULT_VERTEX_LOCATION,
+        "vertex_publisher": "anthropic",
+        "price_in_per_1m": 22.0,
+        "price_out_per_1m": 108.0,
+        "enabled": False,
+        "role_tags": ["vertex", "claude", "writing", "reasoning", "worker"],
+    },
+]
 
 
 DEFAULT_REGISTRY: List[Dict[str, Any]] = [
@@ -57,6 +131,7 @@ DEFAULT_REGISTRY: List[Dict[str, Any]] = [
         "enabled": True,
         "role_tags": ["medical_worker", "worker"],
     },
+    *DEFAULT_VERTEX_NODES,
     {
         "id": "deepseek",
         "display_name": "DeepSeek",
@@ -131,6 +206,23 @@ def ensure_registry_file() -> List[Dict[str, Any]]:
     try:
         data = json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
         if isinstance(data, list) and data:
+            # Non-destructive one-time migration: seed built-in vertex_ai presets when upgrading from v0.3.0
+            has_vertex = any(isinstance(x, dict) and x.get("provider_type") == "vertex_ai" for x in data)
+            if not has_vertex:
+                existing_ids = {str(x.get("id", "")) for x in data if isinstance(x, dict)}
+                added = [dict(v) for v in DEFAULT_VERTEX_NODES if v["id"] not in existing_ids]
+                if added:
+                    merged = list(data)
+                    insert_at = next(
+                        (i for i, x in enumerate(merged) if isinstance(x, dict) and x.get("provider_type") != "mlx_local"),
+                        len(merged),
+                    )
+                    merged[insert_at:insert_at] = added
+                    REGISTRY_PATH.write_text(
+                        json.dumps(merged, ensure_ascii=False, indent=2),
+                        encoding="utf-8",
+                    )
+                    return merged
             return data
     except Exception:
         pass

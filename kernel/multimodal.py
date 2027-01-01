@@ -852,6 +852,42 @@ def load_attachment_vision_images(records: List[Dict[str, Any]], max_images: int
     return images
 
 
+MAX_PDF_INLINE_BYTES = 12 * 1024 * 1024  # 12 MB cap for native Vertex AI PDF inlineData
+
+
+def load_attachment_pdf_docs(
+    records: List[Dict[str, Any]],
+    max_pdfs: int = 2,
+) -> List[Dict[str, str]]:
+    """Load uploaded PDF bytes as base64 payloads for native multimodal models (e.g. Vertex Gemini/Claude)."""
+    pdfs: List[Dict[str, str]] = []
+    for rec in records:
+        if len(pdfs) >= max_pdfs:
+            break
+        fname = str(rec.get("filename") or "document.pdf")
+        mime = str(rec.get("mime_type") or "").lower()
+        if not (fname.lower().endswith(".pdf") or mime == "application/pdf"):
+            continue
+        p = Path(str(rec.get("stored_path", "")))
+        if not p.exists():
+            continue
+        try:
+            raw = p.read_bytes()
+        except Exception:
+            continue
+        if 0 < len(raw) <= MAX_PDF_INLINE_BYTES:
+            b64 = base64.b64encode(raw).decode("ascii")
+            pdfs.append(
+                {
+                    "filename": fname,
+                    "kind": "pdf",
+                    "mime_type": "application/pdf",
+                    "data_url": f"data:application/pdf;base64,{b64}",
+                }
+            )
+    return pdfs
+
+
 async def prepare_multimodal_context(
     attachment_ids: Optional[List[str]],
     adapter: Any,
@@ -861,13 +897,14 @@ async def prepare_multimodal_context(
     query: str = "",
     skip_local_vlm: bool = False,
 ) -> Dict[str, Any]:
-    """Assemble document chunks, offline OCR text, vision image payloads, and optional local-VLM brief."""
+    """Assemble document chunks, offline OCR text, vision image payloads, PDF binaries, and optional local-VLM brief."""
     if not attachment_ids:
         return {
             "records": [],
             "count": 0,
             "doc_context": "",
             "vision_images": [],
+            "pdf_docs": [],
             "visual_brief": "",
             "summary_label": "",
             "history_tag": "",
@@ -890,6 +927,7 @@ async def prepare_multimodal_context(
             "count": 0,
             "doc_context": "",
             "vision_images": [],
+            "pdf_docs": [],
             "visual_brief": "",
             "summary_label": "",
             "history_tag": "",
@@ -950,6 +988,7 @@ async def prepare_multimodal_context(
             doc_sections.append(f"### 🎵 附件音频：{fname}（时长 {dur}，{rec.get('size_bytes', 0) // 1024} KB）")
 
     vision_images = load_attachment_vision_images(records)
+    pdf_docs = load_attachment_pdf_docs(records) if (will_use_cloud and not local_only_locked) else []
     visual_brief = ""
 
     # Only call local MLX VLM when images lack offline OCR text and local VLM isn't in cooldown
@@ -999,6 +1038,7 @@ async def prepare_multimodal_context(
         "count": len(records),
         "doc_context": doc_context,
         "vision_images": vision_images,
+        "pdf_docs": pdf_docs,
         "visual_brief": visual_brief,
         "summary_label": summary_label,
         "history_tag": history_tag,

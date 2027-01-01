@@ -1,12 +1,16 @@
-"""Universal Compute Node Adapter (Data-Driven Registry + Local Apple MLX + `doctors.py`).
+"""Universal Compute Node Adapter (Data-Driven Registry + Local Apple MLX + Google Vertex AI + `doctors.py`).
 
 - Driven by `data/models_registry.json` (`kernel/registry.py`).
-- Supports three provider types seamlessly:
+- Supports four native provider types seamlessly:
   1. `mlx_local`: Local Apple MLX OpenAI-compatible server (`http://127.0.0.1:8080/v1`),
      auto-discovering live `/v1/models` (e.g., MedGemma) and surfacing transparent errors.
-  2. `doctors_py`: Reuses local `~/ClinSwarm/doctors.py:call_doctor` without touching `.env`,
+  2. `vertex_ai`: Native Google Cloud Vertex AI via ADC (`google-auth` with `gcloud`
+     fallback & 50-minute in-memory token cache), supporting both Gemini (`generateContent`,
+     images/PDF multimodal + `usageMetadata`) and Claude (`rawPredict`, `"anthropic_version":
+     "vertex-2023-10-16"`, images/PDF + `usage`).
+  3. `doctors_py`: Reuses local `~/ClinSwarm/doctors.py:call_doctor` without touching `.env`,
      cleanly unpacking `(ok, text, usage)` 3-tuples.
-  3. `openai_compat`: Zero-code custom OpenAI-compatible endpoints configured in the UI,
+  4. `openai_compat`: Zero-code custom OpenAI-compatible endpoints configured in the UI,
      resolving API keys strictly server-side from `.env` variable names.
 """
 
@@ -17,17 +21,22 @@ import importlib.util
 import inspect
 import logging
 import os
+import shutil
+import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import httpx
 
 from kernel.config import BASE_DIR, KernelSettings
 from kernel.memory import assert_cloud_payload_clean, sanitize_for_cloud
 from kernel.registry import (
+    DEFAULT_VERTEX_LOCATION,
+    DEFAULT_VERTEX_PROJECT,
     ComputeNodeSpec,
     estimate_cost_cny,
     get_node_spec,
@@ -37,9 +46,181 @@ from kernel.registry import (
 
 logger = logging.getLogger("helix.luma.adapter")
 
+VERTEX_TOKEN_TTL_SEC = 50 * 60  # 50-minute in-memory Bearer token cache
+VERTEX_ANTHROPIC_VERSION = "vertex-2023-10-16"
+
+# Extra binary search paths for macOS GUI launches where Homebrew / Cloud SDK aren't on PATH
+GCLOUD_SEARCH_CANDIDATES = (
+    "/opt/homebrew/bin/gcloud",
+    "/usr/local/bin/gcloud",
+    "/opt/homebrew/share/google-cloud-sdk/bin/gcloud",
+    "/usr/local/share/google-cloud-sdk/bin/gcloud",
+    "/usr/bin/gcloud",
+)
+
+
+def find_gcloud_binary() -> Optional[str]:
+    """Locate `gcloud` executable, probing common macOS GUI & Homebrew paths."""
+    found = shutil.which("gcloud")
+    if found and os.access(found, os.X_OK):
+        return found
+    home_candidates = (
+        str(Path.home() / "google-cloud-sdk" / "bin" / "gcloud"),
+        str(Path.home() / ".local" / "bin" / "gcloud"),
+    )
+    for cand in (*GCLOUD_SEARCH_CANDIDATES, *home_candidates):
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    return None
+
+
+def resolve_vertex_publisher(spec: ComputeNodeSpec) -> str:
+    """Resolve Vertex AI publisher (`google` vs `anthropic`) from spec or model_id."""
+    pub = str(getattr(spec, "vertex_publisher", "auto") or "auto").strip().lower()
+    if pub in ("google", "anthropic"):
+        return pub
+    mid = (spec.model_id or "").strip().lower()
+    if "claude" in mid or "anthropic" in mid:
+        return "anthropic"
+    return "google"
+
+
+def build_vertex_endpoint_url(project: str, location: str, publisher: str, model_id: str) -> str:
+    """Build Vertex AI REST endpoint URL for `global` or regional locations."""
+    proj = (project or DEFAULT_VERTEX_PROJECT).strip() or DEFAULT_VERTEX_PROJECT
+    loc = (location or DEFAULT_VERTEX_LOCATION).strip() or DEFAULT_VERTEX_LOCATION
+    pub = (publisher or "google").strip().lower()
+    mid = (model_id or "gemini-helium").strip()
+    host = "https://aiplatform.googleapis.com" if loc == "global" else f"https://{loc}-aiplatform.googleapis.com"
+    action = "rawPredict" if pub == "anthropic" else "generateContent"
+    return f"{host}/v1/projects/{proj}/locations/{loc}/publishers/{pub}/models/{mid}:{action}"
+
+
+def _parse_data_url(data_url: str) -> Optional[Tuple[str, str]]:
+    """Parse `data:<mime>;base64,<payload>` into `(mime_type, base64_str)`."""
+    raw = str(data_url or "").strip()
+    if not raw.startswith("data:") or ";base64," not in raw:
+        return None
+    header, b64_part = raw.split(";base64,", 1)
+    mime = header[5:].strip().lower()
+    b64 = b64_part.strip()
+    if not mime or not b64:
+        return None
+    return mime, b64
+
+
+class VertexTokenManager:
+    """Thread-safe ADC Bearer token provider with 50-minute in-memory cache.
+
+    Resolution order:
+    1. `google.auth.default()` + `google.auth.transport.requests.Request()`
+    2. Local `gcloud auth application-default print-access-token` (probing macOS GUI PATHs)
+    """
+
+    def __init__(self, ttl_sec: float = VERTEX_TOKEN_TTL_SEC) -> None:
+        self.ttl_sec = float(ttl_sec)
+        self._lock = threading.Lock()
+        self._token: Optional[str] = None
+        self._expires_at: float = 0.0
+        self._source: str = ""
+
+    def clear_cache(self) -> None:
+        with self._lock:
+            self._token = None
+            self._expires_at = 0.0
+            self._source = ""
+
+    def has_local_adc_hint(self) -> Tuple[bool, str]:
+        """Fast non-blocking check indicating whether local ADC credentials are present."""
+        with self._lock:
+            if self._token and time.time() < self._expires_at:
+                return True, f"ADC 令牌已缓存 ({self._source})"
+        env_cred = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", "").strip()
+        if env_cred and Path(env_cred).exists():
+            return True, "已检测到 GOOGLE_APPLICATION_CREDENTIALS"
+        adc_default = Path.home() / ".config" / "gcloud" / "application_default_credentials.json"
+        if adc_default.exists():
+            return True, "已检测到本地 gcloud ADC 凭据"
+        if find_gcloud_binary():
+            return False, "已检测到 gcloud CLI，请先在终端执行 gcloud auth application-default login"
+        return False, "未检测到本地 ADC 凭据（请在终端执行 gcloud auth application-default login）"
+
+    def _fetch_via_google_auth(self) -> Optional[str]:
+        import google.auth  # type: ignore
+        import google.auth.transport.requests  # type: ignore
+
+        creds, _project = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
+        creds.refresh(google.auth.transport.requests.Request())
+        tok = getattr(creds, "token", None)
+        return str(tok).strip() if tok else None
+
+    def _fetch_via_gcloud_cli(self) -> str:
+        gcloud_bin = find_gcloud_binary()
+        if not gcloud_bin:
+            raise RuntimeError(
+                "未找到 google-auth 库且本机未检测到 gcloud CLI（已探测 PATH、/opt/homebrew/bin/gcloud、/usr/local/bin/gcloud）。"
+                "请安装 Google Cloud SDK 并执行 `gcloud auth application-default login`。"
+            )
+        env = dict(os.environ)
+        extra_paths = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+        env["PATH"] = f"{extra_paths}:{env.get('PATH', '')}" if env.get("PATH") else extra_paths
+        proc = subprocess.run(
+            [gcloud_bin, "auth", "application-default", "print-access-token"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            env=env,
+        )
+        if proc.returncode != 0:
+            err = (proc.stderr or proc.stdout or "").strip()[:220]
+            raise RuntimeError(
+                f"gcloud ADC 获取令牌失败 (exit={proc.returncode}): {err or '请先执行 gcloud auth application-default login'}"
+            )
+        token = (proc.stdout or "").strip().splitlines()[-1].strip() if (proc.stdout or "").strip() else ""
+        if not token:
+            raise RuntimeError("gcloud 返回了空的 Access Token，请重新执行 `gcloud auth application-default login`。")
+        return token
+
+    def get_token_sync(self, force_refresh: bool = False) -> Tuple[str, str]:
+        now = time.time()
+        with self._lock:
+            if not force_refresh and self._token and now < self._expires_at:
+                return self._token, self._source
+
+            google_err: Optional[str] = None
+            try:
+                tok = self._fetch_via_google_auth()
+                if tok:
+                    self._token = tok
+                    self._source = "google-auth"
+                    self._expires_at = time.time() + self.ttl_sec
+                    return self._token, self._source
+            except Exception as exc:
+                google_err = f"{type(exc).__name__}: {exc}"
+
+            try:
+                tok = self._fetch_via_gcloud_cli()
+                self._token = tok
+                self._source = "gcloud-cli"
+                self._expires_at = time.time() + self.ttl_sec
+                return self._token, self._source
+            except Exception as cli_exc:
+                detail = str(cli_exc)
+                if google_err:
+                    detail = f"{detail}（google-auth 回退原因: {google_err[:120]}）"
+                raise RuntimeError(detail) from cli_exc
+
+    async def get_token(self, force_refresh: bool = False) -> Tuple[str, str]:
+        return await asyncio.to_thread(self.get_token_sync, force_refresh)
+
+
 # Conservative CNY per 1K tokens fallback when registry pricing is unavailable
 MODEL_PRICE_CNY_PER_1K: Dict[str, float] = {
     "local_mlx": 0.0,
+    "vertex_gemini": 0.015,
+    "vertex_claude_sonnet": 0.045,
+    "vertex_claude_opus": 0.090,
+    "vertex_claude_fable": 0.045,
     "deepseek": 0.0020,
     "mimo": 0.0012,
     "kimi": 0.0035,
@@ -49,6 +230,10 @@ MODEL_PRICE_CNY_PER_1K: Dict[str, float] = {
 
 NODE_LABELS: Dict[str, Dict[str, str]] = {
     "local_mlx": {"name": "本地大脑 MLX", "provider": "Apple MLX (MedGemma/Qwen)", "tier": "local"},
+    "vertex_gemini": {"name": "Vertex Gemini (Helium)", "provider": "Google Vertex AI (Gemini)", "tier": "cloud"},
+    "vertex_claude_sonnet": {"name": "Vertex Claude Sonnet", "provider": "Google Vertex AI (Claude)", "tier": "cloud"},
+    "vertex_claude_opus": {"name": "Vertex Claude Opus", "provider": "Google Vertex AI (Claude)", "tier": "cloud"},
+    "vertex_claude_fable": {"name": "Vertex Claude Fable", "provider": "Google Vertex AI (Claude)", "tier": "cloud"},
     "deepseek": {"name": "DeepSeek", "provider": "DeepSeek API", "tier": "cloud"},
     "mimo": {"name": "MiMo", "provider": "Xiaomi MiMo API", "tier": "cloud"},
     "kimi": {"name": "Kimi", "provider": "Moonshot API", "tier": "cloud"},
@@ -75,6 +260,7 @@ class DoctorsAdapter:
         self._call_doctor_fn: Optional[Callable[..., Any]] = None
         self._doctors_loaded: bool = False
         self._doctors_error: Optional[str] = None
+        self.vertex_auth = VertexTokenManager()
         self._load_env_files()
         self._load_doctors_module()
 
@@ -222,6 +408,31 @@ class DoctorsAdapter:
                     "price_out_per_1m": 0.0,
                     "role_tags": spec.role_tags,
                 }
+            elif spec.provider_type == "vertex_ai":
+                adc_ok, adc_hint = self.vertex_auth.has_local_adc_hint()
+                pub = resolve_vertex_publisher(spec)
+                proj = (spec.vertex_project or settings.vertex_project_id or DEFAULT_VERTEX_PROJECT).strip()
+                loc = (spec.vertex_location or settings.vertex_location or DEFAULT_VERTEX_LOCATION).strip()
+                nodes[spec.id] = {
+                    "id": spec.id,
+                    "name": spec.display_name,
+                    "provider": "Google Vertex AI (Claude)" if pub == "anthropic" else "Google Vertex AI (Gemini)",
+                    "provider_type": spec.provider_type,
+                    "tier": "cloud",
+                    "base_url": build_vertex_endpoint_url(proj, loc, pub, spec.model_id),
+                    "model_id": spec.model_id,
+                    "vertex_project": proj,
+                    "vertex_location": loc,
+                    "vertex_publisher": pub,
+                    "api_key_env": "",
+                    "key_configured": adc_ok,
+                    "enabled": enabled,
+                    "online": adc_ok,
+                    "status_text": f"{adc_hint} · {proj}/{loc}",
+                    "price_in_per_1m": spec.price_in_per_1m,
+                    "price_out_per_1m": spec.price_out_per_1m,
+                    "role_tags": spec.role_tags,
+                }
             elif spec.provider_type == "doctors_py":
                 key_ok = bool(resolve_api_key(spec.api_key_env)) if spec.api_key_env else self.doctors_available
                 nodes[spec.id] = {
@@ -289,6 +500,55 @@ class DoctorsAdapter:
                 "message": probe["message"],
                 "error_detail": probe.get("error_detail"),
             }
+        if spec.provider_type == "vertex_ai":
+            pub = resolve_vertex_publisher(spec)
+            proj = (spec.vertex_project or settings.vertex_project_id or DEFAULT_VERTEX_PROJECT).strip()
+            loc = (spec.vertex_location or settings.vertex_location or DEFAULT_VERTEX_LOCATION).strip()
+            url = build_vertex_endpoint_url(proj, loc, pub, spec.model_id)
+            proxy_url = (settings.vertex_proxy_url or "").strip()
+            try:
+                _tok, auth_source = await self.vertex_auth.get_token(force_refresh=True)
+            except Exception as exc:
+                return {
+                    "ok": False,
+                    "node_id": node_id,
+                    "provider_type": "vertex_ai",
+                    "project": proj,
+                    "location": loc,
+                    "publisher": pub,
+                    "model_id": spec.model_id,
+                    "proxy_used": proxy_url or "system_env",
+                    "message": f"ADC 鉴权失败：{exc}",
+                    "error_detail": str(exc),
+                }
+            res = await self._call_vertex_ai(
+                spec=spec,
+                prompt="Reply OK",
+                system_prompt="Reply only OK.",
+                settings=settings,
+                timeout=12.0,
+                max_tokens=16,
+            )
+            return {
+                "ok": res.ok,
+                "node_id": node_id,
+                "provider_type": "vertex_ai",
+                "auth_source": auth_source,
+                "project": proj,
+                "location": loc,
+                "publisher": pub,
+                "model_id": spec.model_id,
+                "endpoint": url,
+                "proxy_used": proxy_url or "system_env",
+                "latency_ms": res.latency_ms,
+                "tokens_est": res.tokens_est,
+                "message": (
+                    f"Vertex AI 体检通过 ({res.latency_ms}ms · {auth_source} · {proj}/{loc} · {spec.model_id})"
+                    if res.ok
+                    else f"Vertex AI 连通失败 ({auth_source} · {proj}/{loc}): {res.error}"
+                ),
+                "error_detail": res.error,
+            }
         if spec.provider_type == "doctors_py":
             if not self.doctors_available:
                 return {"ok": False, "node_id": node_id, "message": self._doctors_error or "doctors.py 未加载"}
@@ -307,7 +567,7 @@ class DoctorsAdapter:
             return {"ok": False, "node_id": node_id, "message": f"环境变量 {spec.api_key_env} 未在 .env 中设置"}
         t0 = time.perf_counter()
         try:
-            async with httpx.AsyncClient(timeout=8.0) as client:
+            async with httpx.AsyncClient(timeout=8.0, trust_env=True) as client:
                 resp = await client.post(
                     spec.base_url.rstrip("/") + "/chat/completions",
                     headers={"Authorization": f"Bearer {api_key}"},
@@ -503,8 +763,9 @@ class DoctorsAdapter:
         timeout_sec: Optional[float] = None,
         history_messages: Optional[List[Dict[str, str]]] = None,
         images: Optional[List[Dict[str, str]]] = None,
+        documents: Optional[List[Dict[str, str]]] = None,
     ) -> NodeCallResult:
-        """Dispatch to cloud model via `openai_compat` or `doctors.py:call_doctor` with strict BBB check."""
+        """Dispatch to cloud model via `vertex_ai`, `openai_compat`, or `doctors.py:call_doctor` with strict BBB check."""
         # Hard BBB enforcement right before leaving the process
         safe_prompt, _ = sanitize_for_cloud(prompt, strict_reject=False)
         safe_sys, _ = sanitize_for_cloud(system_prompt, strict_reject=False)
@@ -526,6 +787,19 @@ class DoctorsAdapter:
         spec = get_node_spec(node_id)
         t0 = time.perf_counter()
         timeout = timeout_sec or settings.node_timeout_sec
+
+        # Path 0: Native Google Cloud Vertex AI (Gemini generateContent / Claude rawPredict)
+        if spec and spec.provider_type == "vertex_ai":
+            return await self._call_vertex_ai(
+                spec=spec,
+                prompt=safe_prompt,
+                system_prompt=safe_sys,
+                settings=settings,
+                timeout=timeout,
+                history_messages=safe_history,
+                images=images,
+                documents=documents,
+            )
 
         # Path 1: Custom OpenAI-compatible provider registered in models_registry.json
         if spec and spec.provider_type == "openai_compat":
@@ -765,6 +1039,352 @@ class DoctorsAdapter:
                 model_used=spec.model_id,
             )
 
+    @staticmethod
+    def _build_vertex_httpx_kwargs(timeout: float, settings: Optional[KernelSettings]) -> Dict[str, Any]:
+        """Build httpx.AsyncClient kwargs with trust_env=True and optional explicit proxy."""
+        kw: Dict[str, Any] = {"timeout": timeout, "trust_env": True}
+        proxy_url = str(getattr(settings, "vertex_proxy_url", "") or "").strip()
+        if proxy_url:
+            kw["proxy"] = proxy_url
+        return kw
+
+    @staticmethod
+    def _collect_vertex_media(
+        images: Optional[List[Dict[str, str]]] = None,
+        documents: Optional[List[Dict[str, str]]] = None,
+    ) -> List[Tuple[str, str]]:
+        """Extract valid `(mime_type, base64_data)` tuples for images and PDFs."""
+        media: List[Tuple[str, str]] = []
+        for item in [*(images or []), *(documents or [])]:
+            if not isinstance(item, dict):
+                continue
+            parsed = _parse_data_url(str(item.get("data_url", "")))
+            if parsed:
+                mime, b64 = parsed
+                if mime.startswith("image/") or mime == "application/pdf":
+                    media.append((mime, b64))
+                    continue
+            mime = str(item.get("mime_type", "")).strip().lower()
+            b64 = str(item.get("data_b64", "")).strip()
+            if (mime.startswith("image/") or mime == "application/pdf") and b64:
+                media.append((mime, b64))
+        return media[:6]
+
+    @staticmethod
+    def _build_vertex_gemini_payload(
+        prompt: str,
+        system_prompt: str,
+        history_messages: Optional[List[Dict[str, str]]] = None,
+        media: Optional[List[Tuple[str, str]]] = None,
+        max_tokens: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """Build Vertex AI Gemini `generateContent` JSON request body."""
+        contents: List[Dict[str, Any]] = []
+        for m in (history_messages or []):
+            role = "model" if m.get("role") == "assistant" else "user"
+            txt = str(m.get("content", "")).strip()
+            if txt:
+                contents.append({"role": role, "parts": [{"text": txt}]})
+
+        user_parts: List[Dict[str, Any]] = [{"text": prompt}]
+        for mime, b64 in (media or []):
+            user_parts.append({"inlineData": {"mimeType": mime, "data": b64}})
+        contents.append({"role": "user", "parts": user_parts})
+
+        gen_cfg: Dict[str, Any] = {"temperature": 0.4}
+        if max_tokens and max_tokens > 0:
+            gen_cfg["maxOutputTokens"] = int(max_tokens)
+
+        body: Dict[str, Any] = {
+            "contents": contents,
+            "generationConfig": gen_cfg,
+        }
+        if system_prompt and system_prompt.strip():
+            body["systemInstruction"] = {"parts": [{"text": system_prompt.strip()}]}
+        return body
+
+    @staticmethod
+    def _parse_vertex_gemini_response(data: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
+        """Parse Vertex AI Gemini `generateContent` response text and `usageMetadata`."""
+        candidates = data.get("candidates") if isinstance(data.get("candidates"), list) else []
+        answer_parts: List[str] = []
+        fallback_parts: List[str] = []
+        if candidates and isinstance(candidates[0], dict):
+            content = candidates[0].get("content") or {}
+            parts = content.get("parts") if isinstance(content, dict) and isinstance(content.get("parts"), list) else []
+            for p in parts:
+                if not isinstance(p, dict):
+                    continue
+                txt = p.get("text")
+                if not isinstance(txt, str) or not txt.strip():
+                    continue
+                if p.get("thought") is True:
+                    fallback_parts.append(txt)
+                else:
+                    answer_parts.append(txt)
+        text = "\n".join(answer_parts).strip() or "\n".join(fallback_parts).strip()
+
+        meta = data.get("usageMetadata") if isinstance(data.get("usageMetadata"), dict) else {}
+        pt = int(meta.get("promptTokenCount") or 0)
+        ct_cand = int(meta.get("candidatesTokenCount") or 0)
+        ct_thought = int(meta.get("thoughtsTokenCount") or 0)
+        ct = ct_cand + ct_thought
+        total = int(meta.get("totalTokenCount") or (pt + ct))
+        usage = {
+            "prompt_tokens": pt,
+            "completion_tokens": ct,
+            "total_tokens": total,
+        }
+        return text, usage
+
+    @staticmethod
+    def _build_vertex_claude_payload(
+        prompt: str,
+        system_prompt: str,
+        history_messages: Optional[List[Dict[str, str]]] = None,
+        media: Optional[List[Tuple[str, str]]] = None,
+        max_tokens: Optional[int] = None,
+        include_pdf_docs: bool = True,
+    ) -> Dict[str, Any]:
+        """Build Vertex AI Anthropic Claude `rawPredict` JSON request body."""
+        messages: List[Dict[str, Any]] = []
+        for m in (history_messages or []):
+            role = "assistant" if m.get("role") == "assistant" else "user"
+            txt = str(m.get("content", "")).strip()
+            if txt:
+                messages.append({"role": role, "content": txt})
+
+        blocks: List[Dict[str, Any]] = []
+        for mime, b64 in (media or []):
+            if mime.startswith("image/"):
+                blocks.append(
+                    {
+                        "type": "image",
+                        "source": {"type": "base64", "media_type": mime, "data": b64},
+                    }
+                )
+            elif mime == "application/pdf" and include_pdf_docs:
+                blocks.append(
+                    {
+                        "type": "document",
+                        "source": {"type": "base64", "media_type": "application/pdf", "data": b64},
+                    }
+                )
+        blocks.append({"type": "text", "text": prompt})
+        messages.append({"role": "user", "content": blocks if len(blocks) > 1 else prompt})
+
+        body: Dict[str, Any] = {
+            "anthropic_version": VERTEX_ANTHROPIC_VERSION,
+            "max_tokens": int(max_tokens or 4096),
+            "temperature": 0.4,
+            "messages": messages,
+        }
+        if system_prompt and system_prompt.strip():
+            body["system"] = system_prompt.strip()
+        return body
+
+    @staticmethod
+    def _parse_vertex_claude_response(data: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
+        """Parse Vertex AI Anthropic Claude `rawPredict` response text and `usage`."""
+        blocks = data.get("content") if isinstance(data.get("content"), list) else []
+        texts = [
+            str(b.get("text", ""))
+            for b in blocks
+            if isinstance(b, dict) and b.get("type") == "text" and b.get("text")
+        ]
+        text = "\n".join(texts).strip()
+        raw_usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        pt = int(raw_usage.get("input_tokens") or 0)
+        ct = int(raw_usage.get("output_tokens") or 0)
+        usage = {
+            "input_tokens": pt,
+            "output_tokens": ct,
+            "total_tokens": pt + ct,
+        }
+        return text, usage
+
+    async def _call_vertex_ai(
+        self,
+        spec: ComputeNodeSpec,
+        prompt: str,
+        system_prompt: str,
+        settings: KernelSettings,
+        timeout: float,
+        history_messages: Optional[List[Dict[str, str]]] = None,
+        images: Optional[List[Dict[str, str]]] = None,
+        documents: Optional[List[Dict[str, str]]] = None,
+        max_tokens: Optional[int] = None,
+    ) -> NodeCallResult:
+        """Direct httpx caller for Google Vertex AI (Gemini generateContent & Claude rawPredict)."""
+        t0 = time.perf_counter()
+        project = (spec.vertex_project or settings.vertex_project_id or DEFAULT_VERTEX_PROJECT).strip()
+        location = (spec.vertex_location or settings.vertex_location or DEFAULT_VERTEX_LOCATION).strip()
+        publisher = resolve_vertex_publisher(spec)
+        model_id = (spec.model_id or ("claude-sonnet-4-5@20250929" if publisher == "anthropic" else "gemini-helium")).strip()
+        url = build_vertex_endpoint_url(project, location, publisher, model_id)
+        media = self._collect_vertex_media(images=images, documents=documents)
+        history_chars = sum(len(str(m.get("content", ""))) for m in (history_messages or []))
+
+        try:
+            token, _auth_source = await self.vertex_auth.get_token(force_refresh=False)
+        except Exception as exc:
+            err_msg = f"Vertex ADC 鉴权失败: {exc}"
+            try:
+                from kernel.brain_topology import record_node_health
+                record_node_health(spec.id, ok=False, latency_ms=0, error=err_msg)
+            except Exception:
+                pass
+            return NodeCallResult(
+                node_id=spec.id,
+                content="",
+                latency_ms=0,
+                cost_cny=0.0,
+                ok=False,
+                degraded=True,
+                error=err_msg,
+                model_used=model_id,
+            )
+
+        if publisher == "anthropic":
+            payload = self._build_vertex_claude_payload(
+                prompt=prompt,
+                system_prompt=system_prompt,
+                history_messages=history_messages,
+                media=media,
+                max_tokens=max_tokens,
+            )
+        else:
+            payload = self._build_vertex_gemini_payload(
+                prompt=prompt,
+                system_prompt=system_prompt,
+                history_messages=history_messages,
+                media=media,
+                max_tokens=max_tokens,
+            )
+
+        client_kwargs = self._build_vertex_httpx_kwargs(timeout=timeout, settings=settings)
+        try:
+            async with httpx.AsyncClient(**client_kwargs) as client:
+                headers = {
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": "application/json",
+                }
+                resp = await client.post(url, headers=headers, json=payload)
+
+                # Automatic one-shot token refresh retry on HTTP 401
+                if resp.status_code == 401:
+                    token, _auth_source = await self.vertex_auth.get_token(force_refresh=True)
+                    headers["Authorization"] = f"Bearer {token}"
+                    resp = await client.post(url, headers=headers, json=payload)
+
+                # Graceful fallback if Claude rejects PDF document block (keep images + text)
+                if resp.status_code in (400, 422) and publisher == "anthropic" and any(m == "application/pdf" for m, _ in media):
+                    fallback_payload = self._build_vertex_claude_payload(
+                        prompt=prompt,
+                        system_prompt=system_prompt,
+                        history_messages=history_messages,
+                        media=media,
+                        max_tokens=max_tokens,
+                        include_pdf_docs=False,
+                    )
+                    resp = await client.post(url, headers=headers, json=fallback_payload)
+
+                latency = int((time.perf_counter() - t0) * 1000)
+                if resp.status_code != 200:
+                    err_detail = f"Vertex HTTP {resp.status_code} ({model_id}): {resp.text[:220]}"
+                    try:
+                        from kernel.brain_topology import record_node_health
+                        record_node_health(spec.id, ok=False, latency_ms=latency, error=err_detail)
+                    except Exception:
+                        pass
+                    return NodeCallResult(
+                        node_id=spec.id,
+                        content="",
+                        latency_ms=latency,
+                        cost_cny=0.0,
+                        ok=False,
+                        degraded=True,
+                        error=err_detail,
+                        model_used=model_id,
+                    )
+
+                data = resp.json()
+                if publisher == "anthropic":
+                    text, usage = self._parse_vertex_claude_response(data)
+                else:
+                    text, usage = self._parse_vertex_gemini_response(data)
+
+                if not text:
+                    err_detail = f"Vertex 返回空内容 ({model_id})"
+                    return NodeCallResult(
+                        node_id=spec.id,
+                        content="",
+                        latency_ms=latency,
+                        cost_cny=0.0,
+                        ok=False,
+                        degraded=True,
+                        error=err_detail,
+                        model_used=model_id,
+                    )
+
+                tokens, cost = self._compute_usage_cost(
+                    node_id=spec.id,
+                    usage=usage,
+                    prompt_len=len(prompt) + len(system_prompt) + history_chars,
+                    reply_len=len(text),
+                    spec=spec,
+                )
+                try:
+                    from kernel.brain_topology import record_node_health
+                    record_node_health(spec.id, ok=True, latency_ms=latency)
+                except Exception:
+                    pass
+                return NodeCallResult(
+                    node_id=spec.id,
+                    content=text,
+                    latency_ms=latency,
+                    cost_cny=cost,
+                    ok=True,
+                    tokens_est=tokens,
+                    model_used=model_id,
+                )
+        except httpx.TimeoutException:
+            lat = int((time.perf_counter() - t0) * 1000)
+            err_msg = f"Vertex AI 节点超时 (>{timeout:.0f}s, {model_id})"
+            try:
+                from kernel.brain_topology import record_node_health
+                record_node_health(spec.id, ok=False, latency_ms=lat, error=err_msg)
+            except Exception:
+                pass
+            return NodeCallResult(
+                node_id=spec.id,
+                content="",
+                latency_ms=lat,
+                cost_cny=0.0,
+                ok=False,
+                degraded=True,
+                error=err_msg,
+                model_used=model_id,
+            )
+        except Exception as exc:
+            lat = int((time.perf_counter() - t0) * 1000)
+            err_msg = f"Vertex AI 调用异常 ({type(exc).__name__}): {exc}"
+            try:
+                from kernel.brain_topology import record_node_health
+                record_node_health(spec.id, ok=False, latency_ms=lat, error=err_msg)
+            except Exception:
+                pass
+            return NodeCallResult(
+                node_id=spec.id,
+                content="",
+                latency_ms=lat,
+                cost_cny=0.0,
+                ok=False,
+                degraded=True,
+                error=err_msg,
+                model_used=model_id,
+            )
+
     def _compute_usage_cost(
         self,
         node_id: str,
@@ -801,7 +1421,7 @@ class DoctorsAdapter:
             pt = max(1, prompt_len // 2)
             ct = max(1, reply_len // 2)
 
-        if spec and spec.provider_type == "openai_compat" and (pt or ct):
+        if spec and spec.provider_type in ("openai_compat", "vertex_ai") and (pt or ct):
             return tokens, estimate_cost_cny(spec, pt, ct)
 
         cost = round((tokens / 1000.0) * MODEL_PRICE_CNY_PER_1K.get(node_id, 0.002), 6)

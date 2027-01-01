@@ -341,6 +341,14 @@ class SwarmRouter:
         default_nodes: List[str] = rules.get("routing", {}).get("default_swarm_nodes", ["deepseek", "mimo", "kimi"])
         reg_nodes = list_registry_nodes()
         reg_cloud_ids = [n.id for n in reg_nodes if n.provider_type != "mlx_local"]
+        vertex_adc_ready, _ = self.adapter.vertex_auth.has_local_adc_hint()
+        enabled_vertex_ids = [
+            n.id
+            for n in reg_nodes
+            if n.provider_type == "vertex_ai"
+            and settings.enabled_nodes.get(n.id, n.enabled)
+            and n.id not in blocked_nodes
+        ]
         available_local_nodes = [
             n.id
             for n in reg_nodes
@@ -349,14 +357,23 @@ class SwarmRouter:
             and settings.enabled_nodes.get(n.id, n.enabled)
             and n.id not in blocked_nodes
         ]
-        active_cloud_nodes = [
-            n
-            for n in default_nodes
-            if settings.enabled_nodes.get(n, False) and n not in blocked_nodes and n != "local_mlx"
-        ]
+        active_cloud_nodes: List[str] = []
+        # Include ready Vertex AI nodes without crowding out default cloud nodes in planner pool
+        if vertex_adc_ready:
+            for vid in enabled_vertex_ids:
+                if vid not in active_cloud_nodes:
+                    active_cloud_nodes.append(vid)
+        for n in default_nodes:
+            if (
+                n not in active_cloud_nodes
+                and settings.enabled_nodes.get(n, False)
+                and n not in blocked_nodes
+                and n != "local_mlx"
+            ):
+                active_cloud_nodes.append(n)
         for cid in reg_cloud_ids:
             if cid not in active_cloud_nodes and cid not in blocked_nodes and settings.enabled_nodes.get(cid, False):
-                if len(active_cloud_nodes) < 3:
+                if len(active_cloud_nodes) < 6:
                     active_cloud_nodes.append(cid)
         if effective_mode == "chat":
             active_cloud_nodes = active_cloud_nodes[:1]
@@ -414,6 +431,7 @@ class SwarmRouter:
         )
         mm_doc_context = str(mm_ctx.get("doc_context") or "")
         mm_vision_images = list(mm_ctx.get("vision_images") or [])
+        mm_pdf_docs = list(mm_ctx.get("pdf_docs") or [])
         mm_summary_label = str(mm_ctx.get("summary_label") or "")
         mm_history_tag = str(mm_ctx.get("history_tag") or "")
         sensory_notes = list(mm_ctx.get("sensory_notes") or [])
@@ -804,8 +822,10 @@ class SwarmRouter:
 
         yield {"event": "formation_plan", "data": formation_plan}
 
+        final_refined_output = ""
+        formation_steps = list(formation_plan.get("steps", [])[:4])
         try:
-            for step_idx, step in enumerate(formation_plan.get("steps", [])[:4], start=1):
+            for step_idx, step in enumerate(formation_steps, start=1):
                 self.check_budget_fuse(spent_cny, limit_cny)
                 prim = str(step.get("primitive", "BLIND_PARALLEL")).upper()
                 pmode = step.get("parallel_mode")
@@ -818,6 +838,17 @@ class SwarmRouter:
                 step_nodes = list(step.get("nodes") or active_cloud_nodes or available_local_nodes or [conductor_node_id])
                 step_goal = str(step.get("goal") or prim)
                 step_t0 = time.perf_counter()
+
+                remaining_steps = formation_steps[step_idx:]
+                has_online_downstream_distill = any(
+                    str(s.get("primitive", "")).upper() == "LOCAL_DISTILL"
+                    for s in remaining_steps
+                ) and not (local_degraded or bool(brain_topo.get("local_in_cooldown")))
+                is_final_delivery_step = (step_idx == len(formation_steps)) or (
+                    bool(remaining_steps)
+                    and all(str(s.get("primitive", "")).upper() == "LOCAL_DISTILL" for s in remaining_steps)
+                    and not has_online_downstream_distill
+                )
 
                 for nid in step_nodes:
                     yield {
@@ -847,6 +878,7 @@ class SwarmRouter:
                         settings,
                         history_messages=cloud_history_messages or None,
                         images=mm_vision_images or None,
+                        documents=mm_pdf_docs or None,
                     )
                 elif prim == "BLIND_PARALLEL":
                     iso_out = await run_isolated_parallel(
@@ -857,6 +889,7 @@ class SwarmRouter:
                         settings,
                         history_messages=cloud_history_messages or None,
                         images=mm_vision_images or None,
+                        documents=mm_pdf_docs or None,
                     )
                     step_results = iso_out["results"]
                     step_mem_guard = bool(iso_out.get("memory_guard_serialized_local"))
@@ -875,6 +908,8 @@ class SwarmRouter:
                         max_rounds=max_r,
                         budget_checker=_mid_budget_check,
                         images=mm_vision_images or None,
+                        documents=mm_pdf_docs or None,
+                        is_final_delivery=is_final_delivery_step,
                     )
                     step_results = disc_out["results"]
                     step_mem_guard = bool(disc_out.get("memory_guard_serialized_local"))
@@ -892,10 +927,16 @@ class SwarmRouter:
                         settings,
                         history_messages=cloud_history_messages or None,
                         rolling_summary=safe_rolling_summary,
+                        is_final_delivery=is_final_delivery_step,
+                        images=mm_vision_images or None,
+                        documents=mm_pdf_docs or None,
                     )
                     step_results = [critic_res]
-                    if critic_res.ok and critic_res.content:
-                        if brain_topo.get("local_in_cooldown"):
+                    if critic_res.ok and critic_res.content.strip():
+                        if is_final_delivery_step:
+                            # Final step outputs the self-contained repaired deliverable directly to the user
+                            final_refined_output = critic_res.content.strip()
+                        elif brain_topo.get("local_in_cooldown"):
                             lines = [ln.strip() for ln in critic_res.content.splitlines() if ln.strip()]
                             textual_gradient = " / ".join(lines[:2])[:180]
                         else:
@@ -929,6 +970,7 @@ class SwarmRouter:
                         settings,
                         history_messages=cloud_history_messages or None,
                         images=mm_vision_images or None,
+                        documents=mm_pdf_docs or None,
                     )
                     step_results = iso_out["results"]
                     step_mem_guard = bool(iso_out.get("memory_guard_serialized_local"))
@@ -1058,10 +1100,11 @@ class SwarmRouter:
             active_skills=active_skills,
             pitfalls=pitfalls,
             distilled_output=distilled_output,
+            final_refined_output=final_refined_output,
         )
-        if discussion_synthesis:
+        if discussion_synthesis and not final_refined_output:
             final_markdown += f"\n\n#### 💬 共享黑板讨论汇总（本地模型收口）\n> {discussion_synthesis}"
-        if textual_gradient:
+        if textual_gradient and not final_refined_output:
             final_markdown += f"\n\n#### 🔬 对抗挑刺文本梯度\n> {textual_gradient}"
 
         # Persist ONLY (user_message, final_assistant_answer) into SQLite & trigger async compression if >6 turns
@@ -1301,6 +1344,7 @@ class SwarmRouter:
         active_skills: Optional[List[SkillPlasmid]] = None,
         pitfalls: Optional[List[Dict[str, Any]]] = None,
         distilled_output: str = "",
+        final_refined_output: str = "",
     ) -> str:
         """Purify multi-node outputs into ONE clean deliverable."""
         parts: List[str] = []
@@ -1325,6 +1369,9 @@ class SwarmRouter:
                     peer_notes.append(f"- **{label} 上游要点**：{first_line[:140]}")
                 if peer_notes:
                     parts.append("\n#### 多路原始来源摘录\n" + "\n".join(peer_notes))
+        elif final_refined_output and final_refined_output.strip():
+            # Final pipeline node already absorbed & repaired upstream drafts into a standalone deliverable
+            parts.append(final_refined_output.strip())
         elif valid:
             primary = max(valid, key=lambda r: len(r.content))
             if mode == "chat" or len(valid) == 1:

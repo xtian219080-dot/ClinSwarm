@@ -174,6 +174,38 @@ def _estimate_task_complexity(
     return "medium"
 
 
+def _rank_cloud_nodes(
+    available_cloud_nodes: List[str],
+    *,
+    has_attachments: bool = False,
+    has_notebook_sources: bool = False,
+) -> List[str]:
+    """Order cloud nodes so healthy nodes come first and Vertex AI multimodal/long-context nodes are scheduled cleanly."""
+    if not available_cloud_nodes:
+        return []
+    try:
+        from kernel.registry import get_node_spec
+    except Exception:
+        get_node_spec = None  # type: ignore
+
+    def _score(idx_nid: Tuple[int, str]) -> Tuple[int, int, int]:
+        idx, nid = idx_nid
+        in_cd, _ = is_node_in_cooldown(nid)
+        cd_pen = 1 if in_cd else 0
+        priority = 0
+        if get_node_spec is not None and (has_attachments or has_notebook_sources):
+            spec = get_node_spec(nid)
+            if spec and spec.provider_type == "vertex_ai":
+                tags = set(spec.role_tags or [])
+                if has_attachments and ("multimodal" in tags or "gemini" in tags):
+                    priority = -2
+                elif has_notebook_sources and ("long_context" in tags or "vertex" in tags):
+                    priority = -1
+        return (cd_pen, priority, idx)
+
+    return [nid for _, nid in sorted(enumerate(available_cloud_nodes), key=_score)]
+
+
 def plan_brain_topology(
     *,
     prompt: str,
@@ -207,9 +239,14 @@ def plan_brain_topology(
 
     local_cooldown, cooldown_reason = is_node_in_cooldown(conductor_local)
     hands_cooldown, _ = is_node_in_cooldown(hands_local)
+    ranked_cloud = _rank_cloud_nodes(
+        available_cloud_nodes,
+        has_attachments=has_attachments,
+        has_notebook_sources=has_notebook_sources,
+    )
 
     # Forced air-gapped local mode
-    if local_only_locked or requested_brain_mode == "local_offline" or not available_cloud_nodes:
+    if local_only_locked or requested_brain_mode == "local_offline" or not ranked_cloud:
         topo_mode = "local_offline"
         label = "纯本地离线闭环"
         prefrontal_nodes = [conductor_local]
@@ -242,11 +279,11 @@ def plan_brain_topology(
                 prefrontal_nodes = [conductor_local]
                 reason = "遵循核心指令：简单任务走本地快速脑区（¥0）"
             elif local_cooldown:
-                prefrontal_nodes = available_cloud_nodes[:1]
+                prefrontal_nodes = ranked_cloud[:1]
                 failover_used = True
                 reason = f"本地脑区处于冷静期（{cooldown_reason}），自动切云端轻拍"
             else:
-                prefrontal_nodes = available_cloud_nodes[:1] or [conductor_local]
+                prefrontal_nodes = ranked_cloud[:1] or [conductor_local]
                 reason = "轻量任务单核直出，最低延迟"
         elif topo_mode == "council":
             label = "深度协奏委员会（Brain Council）"
@@ -255,7 +292,7 @@ def plan_brain_topology(
                 prefrontal_nodes.append(conductor_local)
             else:
                 failover_used = bool(local_cooldown)
-            for cn in available_cloud_nodes[:2]:
+            for cn in ranked_cloud[:2]:
                 if cn not in prefrontal_nodes:
                     prefrontal_nodes.append(cn)
             reason = (
@@ -267,11 +304,11 @@ def plan_brain_topology(
             topo_mode = "hybrid_dual"
             label = "异构双脑协奏（Fast-Slow）"
             if local_cooldown:
-                prefrontal_nodes = available_cloud_nodes[:2]
+                prefrontal_nodes = ranked_cloud[:2]
                 failover_used = True
                 reason = f"本地主脑刚超时（{cooldown_reason}），已由云端双脑无缝接力，避免再次干等 90s"
             else:
-                prefrontal_nodes = [conductor_local, *available_cloud_nodes[:1]]
+                prefrontal_nodes = [conductor_local, *ranked_cloud[:1]]
                 reason = "本地感知/海马体零成本前置 + 本地/云端异构双脑协同"
 
     sensory_active = list(sensory_notes or [])
