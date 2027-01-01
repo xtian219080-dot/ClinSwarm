@@ -1931,16 +1931,16 @@
         <div class="setting-col">
           <h4>1. 物理保险丝与账单</h4>
           <div class="field-group">
-            <label>单次硬熔断预算：<strong id="setBudgetVal">¥0.050</strong></label>
-            <input type="range" id="setBudgetSlider" min="0.005" max="0.20" step="0.005" value="0.05" />
+            <label>单次硬熔断预算：<strong id="setBudgetVal">¥5.00</strong></label>
+            <input type="range" id="setBudgetSlider" min="0.10" max="100" step="0.10" value="5.00" />
           </div>
           <div class="field-group">
-            <label>单次最大轮数：<strong id="setRoundsVal">3</strong></label>
-            <input type="range" id="setRoundsSlider" min="1" max="8" step="1" value="3" />
+            <label>单次最大轮数：<strong id="setRoundsVal">30</strong></label>
+            <input type="range" id="setRoundsSlider" min="1" max="200" step="1" value="30" />
           </div>
           <div class="field-group">
-            <label>超时自动降级：<strong id="setTimeoutVal">25s</strong></label>
-            <input type="range" id="setTimeoutSlider" min="5" max="60" step="1" value="25" />
+            <label>超时自动降级：<strong id="setTimeoutVal">60s</strong></label>
+            <input type="range" id="setTimeoutSlider" min="10" max="120" step="5" value="60" />
           </div>
           <div id="settingsBillingCard" style="margin-top:auto;padding:10px;border-radius:10px;border:1px solid var(--border);background:rgba(15,23,42,0.32);font-size:11.5px;display:flex;flex-direction:column;gap:6px;">
             <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -2349,7 +2349,7 @@
               <option value="local_funnel">local_funnel（本地漏斗+防休眠）</option>
               <option value="cloud_batch">cloud_batch（导出离线 Batch JSONL）</option>
             </select>
-            <input class="text-input" id="batchBudgetInput" type="number" step="0.01" value="0.05" placeholder="预算上限 ¥" />
+            <input class="text-input" id="batchBudgetInput" type="number" step="0.50" value="5.00" placeholder="预算上限 ¥" />
           </div>
           <textarea class="text-input" id="batchItemsInput" rows="5" style="font-family:inherit;resize:vertical;" placeholder="每行一条文献摘要/条目，例如：&#10;Study A: Randomized controlled trial (N=180) evaluating SGLT2i...&#10;Study B: Retrospective cohort of 420 patients..."></textarea>
           <button class="ghost-btn primary" id="createBatchJobBtn">🚀 提交持久化后台队列</button>
@@ -3008,8 +3008,8 @@
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
 
-      // Advance oscilloscope sweep (calm ~5.8s cycle, gently responsive to BPM)
-      const cycleSec = Math.max(3.6, Math.min(6.4, 5.8 * (64 / Math.max(48, bpm || 64))));
+      // Advance oscilloscope sweep (serene ~9.6s resting cycle, gently responsive to BPM)
+      const cycleSec = Math.max(6.6, Math.min(11.8, 9.6 * (64 / Math.max(48, bpm || 64))));
       if (!reducedMotion) {
         this.wordmarkProgress = (this.wordmarkProgress + dt / cycleSec) % 1.0;
       }
@@ -3154,7 +3154,7 @@
       const hx = tx(headPt[0]), hy = ty(headPt[1]);
       if (!reducedMotion && this.allowSparkles) {
         this.wordmarkSparkAccum += dt;
-        if (this.wordmarkSparkAccum > 0.14) {
+        if (this.wordmarkSparkAccum > 0.22) {
           this.wordmarkSparkAccum = 0;
           const sparkCol = prog > 0.55 ? (isDark ? '#F9A8D4' : '#DB2777') : (isDark ? '#7DD3FC' : '#0284C7');
           this.spawnSparkles(hx, hy, sparkCol, 1);
@@ -4578,7 +4578,8 @@
     if (!state.settings) return;
     const s = state.settings;
     document.getElementById('setBudgetSlider').value = s.budget_limit_cny;
-    document.getElementById('setBudgetVal').textContent = `¥${Number(s.budget_limit_cny).toFixed(3)}`;
+    const bVal = Number(s.budget_limit_cny);
+    document.getElementById('setBudgetVal').textContent = `¥${bVal >= 1 ? bVal.toFixed(2) : bVal.toFixed(3)}`;
     document.getElementById('setRoundsSlider').value = s.max_rounds;
     document.getElementById('setRoundsVal').textContent = s.max_rounds;
     document.getElementById('setTimeoutSlider').value = s.node_timeout_sec;
@@ -5379,8 +5380,10 @@
   document.getElementById('closeSettingsBtn').onclick = () =>
     document.getElementById('settingsModal').classList.remove('open');
 
-  document.getElementById('setBudgetSlider').oninput = e =>
-    document.getElementById('setBudgetVal').textContent = `¥${Number(e.target.value).toFixed(3)}`;
+  document.getElementById('setBudgetSlider').oninput = e => {
+    const v = Number(e.target.value);
+    document.getElementById('setBudgetVal').textContent = `¥${v >= 1 ? v.toFixed(2) : v.toFixed(3)}`;
+  };
   document.getElementById('setRoundsSlider').oninput = e =>
     document.getElementById('setRoundsVal').textContent = e.target.value;
   document.getElementById('setTimeoutSlider').oninput = e =>
@@ -6356,7 +6359,7 @@
     const instruction = document.getElementById('batchInstructionInput').value.trim();
     const hypothesis = document.getElementById('batchHypothesisInput').value.trim();
     const execution_mode = document.getElementById('batchModeSelect').value;
-    const budget_limit_cny = Number(document.getElementById('batchBudgetInput').value || 0.05);
+    const budget_limit_cny = Number(document.getElementById('batchBudgetInput').value || 5.0);
     const items = document.getElementById('batchItemsInput').value.split('\n').map(s => s.trim()).filter(Boolean);
     if (!title || !instruction || !items.length) {
       showToast('请填写任务名称、筛选指令以及至少 1 条输入条目');
