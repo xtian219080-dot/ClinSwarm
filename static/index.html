@@ -3071,9 +3071,9 @@
       miniECG.pendingHeart = true;
     }
 
-    // Collect declarative poetic quotes (--theme-quote-1 .. --theme-quote-8)
+    // Collect declarative poetic quotes (--theme-quote-1 .. --theme-quote-16)
     const quotes = [];
-    for (let i = 1; i <= 8; i++) {
+    for (let i = 1; i <= 16; i++) {
       const q = stripCssQuotes(cs.getPropertyValue(`--theme-quote-${i}`));
       if (q) quotes.push(q);
     }
@@ -3092,7 +3092,7 @@
             THEME_VISUAL_HOOKS.quoteIndex = (THEME_VISUAL_HOOKS.quoteIndex + 1) % THEME_VISUAL_HOOKS.quotes.length;
             renderCurrentHeroQuote(false);
           }
-        }, 8800);
+        }, 7600);
       }
     }
   }
