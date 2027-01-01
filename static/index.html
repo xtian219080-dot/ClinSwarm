@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Helix • Luma — ClinSwarm Studio v0.2.1</title>
+<title>Helix • Luma — ClinSwarm Studio v0.2.3</title>
 <style id="externalThemeStyle"></style>
 <style>
   :root {
@@ -1250,9 +1250,9 @@
 <body>
   <div class="global-drop-overlay" id="globalDropOverlay">
     <div class="global-drop-box">
-      <div style="font-size:32px;margin-bottom:8px;">🧩</div>
-      <div style="font-size:17px;font-weight:600;color:var(--text);">松手即可热装载插件</div>
-      <div style="font-size:12.5px;color:var(--text-muted);margin-top:6px;">支持 .zip / .luma / .json / .css / .md / .jsonl / .py · 含 tool_hook 自动触发安全安检门</div>
+      <div style="font-size:32px;margin-bottom:8px;">📎</div>
+      <div style="font-size:17px;font-weight:600;color:var(--text);">松手添加多模态附件给 Luma</div>
+      <div style="font-size:12.5px;color:var(--text-muted);margin-top:6px;">支持图片（PNG/JPG/WEBP）、文档（PDF/DOCX/PPTX/XLSX/MD/CSV/代码）、视频（MP4/MOV）与音频 · 安装插件请前往「质粒与插件工坊」</div>
     </div>
   </div>
   <div class="ambient-layer"></div>
@@ -1330,20 +1330,25 @@
         <span style="font-size:12px;color:var(--amber);white-space:nowrap;">🩺 我的初判</span>
         <input class="prompt-input" id="humanJudgmentInput" style="font-size:13px;" placeholder="先写下你的临床/科研初步判断，碰撞后自动沉淀至 human_growth_log.md…" />
       </div>
+      <div id="composerAttachmentBar" style="display:none;flex-wrap:wrap;gap:6px;padding:8px 12px 2px;"></div>
       <div class="composer-input-row">
-        <input class="prompt-input" id="promptInput" type="text" placeholder="输入刺激、契约需求或诊断指令…" autocomplete="off" />
+        <input class="prompt-input" id="promptInput" type="text" placeholder="输入刺激、契约需求，或直接拖入 / 粘贴图片、文档、视频…" autocomplete="off" />
       </div>
+      <input type="file" id="chatAttachmentInput" multiple accept="image/*,video/*,audio/*,.pdf,.docx,.pptx,.xlsx,.txt,.md,.csv,.json,.py,.html,.xml,.log" style="display:none;" />
       <div class="composer-toolbar">
-        <!-- Left: [+] Capability Menu + [✦ Compute/Formation Dropdown] -->
+        <!-- Left: [+] Capability Menu + [📎 Multimodal Attach] + [✦ Compute/Formation Dropdown] -->
         <div class="composer-group">
           <button class="composer-btn icon-only" id="plusMenuBtn" type="button" title="挂载质粒 / 外部插件 / 批量实验舱">
             <span>＋</span>
             <span class="composer-dot" id="plusLocalDot"></span>
           </button>
+          <button class="composer-btn icon-only" id="attachFileBtn" type="button" title="上传多模态附件（文档 / 图片 / 视频 / 音频）">
+            <span>📎</span>
+          </button>
           <div class="composer-popover left" id="plusPopover">
             <button class="pop-item" id="openSkillWorkshopBtn" type="button">
               <strong>🧬 质粒与插件工坊</strong>
-              <small>认知质粒 · 外观皮肤 · 外部工具</small>
+              <small>认知质粒 · 拖入安装插件 · 外观皮肤</small>
             </button>
             <button class="pop-item" id="batchLabBtn" type="button">
               <strong>🧪 批量实验舱 (MinionS)</strong>
@@ -1351,7 +1356,7 @@
             </button>
           </div>
 
-          <button class="composer-btn" id="modeMenuBtn" type="button" title="算力与 2×2 动态阵型调度">
+          <button class="composer-btn" id="modeMenuBtn" type="button" title="算力与动态阵型调度">
             <span style="color:var(--emerald);">✦</span>
             <span id="modeMenuLabel">智能</span>
             <span style="font-size:10px;opacity:0.65;">▾</span>
@@ -1472,13 +1477,22 @@
       <ul class="diag-list" id="diagList">
         <li>✅ 等待发起首次刺激，系统将自动进行工作记忆、木桶耗时与预算体检。</li>
       </ul>
-      <div class="order-row">
-        <input class="text-input" id="physicianOrderInput" placeholder="输入人类进化医嘱（生成待审批提案）…" />
-        <button class="ghost-btn primary" id="submitOrderBtn">下达医嘱</button>
+      <div class="order-row" style="flex-wrap:wrap;">
+        <select class="text-input" id="orderScopeSelect" style="width:96px;flex:0 0 auto;font-size:11.5px;padding:6px 8px;" title="选择医嘱作用域">
+          <option value="standing">长期医嘱</option>
+          <option value="session">仅本会话</option>
+        </select>
+        <input class="text-input" id="physicianOrderInput" style="flex:1;min-width:140px;" placeholder="下达医嘱（立即生效，无需自我审批）…" />
+        <button class="ghost-btn primary" id="submitOrderBtn" title="人类主权医嘱立即生效">⚡ 立即生效</button>
+        <button class="ghost-btn" id="openOrderConsultBtn" title="与本地大脑共商组织与协作方式，可选安全请云端参谋">💬 医嘱共商</button>
       </div>
-      <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;">
+      <div id="activeOrdersList" style="display:flex;flex-direction:column;gap:6px;margin-top:8px;font-size:11.5px;color:var(--text-muted);">
+        暂无生效医嘱，下达后立即约束编排起搏器，支持一键停嘱。
+      </div>
+      <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;align-items:center;">
         <button class="ghost-btn" id="harvestCaseBtn">📥 收割为教学病例</button>
         <button class="ghost-btn" id="triggerLoraBtn">🧬 触发 MLX LoRA 规培 (<span id="caseCountSpan">0</span>)</button>
+        <span style="font-size:11px;color:var(--text-muted);" title="本地大脑组织协作特化样本数（data/brain_org_specialization.jsonl）">🧠 大脑特化样本: <strong id="brainSpecCountSpan">0</strong></span>
       </div>
     </div>
 
@@ -1492,7 +1506,7 @@
         </div>
       </div>
       <div id="formationTraceList" style="display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--text-muted);">
-        发起任务后显示 1~3 层微型 DAG、并行模式（隔离 isolated / 讨论 discussion）、16GB 保护与各节点并发耗时。
+        发起任务后显示 1~4 层自由混合 DAG（本地 MLX + 云端 API 混编、隔离/讨论并发、LOCAL_DISTILL 本地蒸馏与各节点并发耗时）。
       </div>
     </div>
 
@@ -1533,10 +1547,10 @@
       </div>
     </div>
 
-    <!-- Human-Sovereign Evolution Proposals -->
+    <!-- Human-Sovereign Evolution Proposals (AI-suggested only, max 4 pending, cleared on action) -->
     <div class="card-block">
       <div class="card-title">
-        <span>进化提案单（必须人类签字生效）</span>
+        <span>AI 进化提案单（最新 ≤4 条 · 处理即清）</span>
         <span style="font-size:11px;color:var(--text-muted);" id="evoModePill">人工审批</span>
       </div>
       <div id="proposalsList">
@@ -1550,7 +1564,7 @@
     <div class="modal-panel">
       <div class="drawer-head">
         <div>
-          <strong style="font-size:16px;">微内核设置 · ClinSwarm v0.2.2</strong>
+          <strong style="font-size:16px;">微内核设置 · ClinSwarm v0.2.3</strong>
           <div style="font-size:12px;color:var(--text-muted);">四栏极简调节卡片 · 通用算力注册表 · 严禁暴露 .env 密钥</div>
         </div>
         <div style="display:flex;gap:8px;">
@@ -1559,9 +1573,9 @@
         </div>
       </div>
       <div class="settings-grid">
-        <!-- Col 1: Physical Fuse -->
+        <!-- Col 1: Physical Fuse & Live Daily/Monthly Bills -->
         <div class="setting-col">
-          <h4>1. 物理保险丝</h4>
+          <h4>1. 物理保险丝与账单</h4>
           <div class="field-group">
             <label>单次硬熔断预算：<strong id="setBudgetVal">¥0.050</strong></label>
             <input type="range" id="setBudgetSlider" min="0.005" max="0.20" step="0.005" value="0.05" />
@@ -1573,6 +1587,25 @@
           <div class="field-group">
             <label>超时自动降级：<strong id="setTimeoutVal">25s</strong></label>
             <input type="range" id="setTimeoutSlider" min="5" max="60" step="1" value="25" />
+          </div>
+          <div id="settingsBillingCard" style="margin-top:auto;padding:10px;border-radius:10px;border:1px solid var(--border);background:rgba(15,23,42,0.32);font-size:11.5px;display:flex;flex-direction:column;gap:6px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <strong style="color:var(--emerald);">💰 实时 ATP 账单</strong>
+              <button class="ghost-btn" id="refreshBillingBtn" type="button" style="padding:1px 7px;font-size:10.5px;">刷新</button>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+              <div style="padding:6px 8px;border-radius:8px;border:1px solid var(--border);background:rgba(52,211,153,0.06);">
+                <div style="color:var(--text-muted);font-size:10.5px;">今日当前账单</div>
+                <div id="billTodayVal" style="font-size:14px;font-weight:700;color:var(--emerald);margin-top:2px;">¥0.0000</div>
+                <div id="billTodaySub" style="font-size:10px;color:var(--text-muted);">0 次调用</div>
+              </div>
+              <div style="padding:6px 8px;border-radius:8px;border:1px solid var(--border);background:rgba(96,165,250,0.06);">
+                <div style="color:var(--text-muted);font-size:10.5px;">本月当前账单</div>
+                <div id="billMonthVal" style="font-size:14px;font-weight:700;color:#93C5FD;margin-top:2px;">¥0.0000</div>
+                <div id="billMonthSub" style="font-size:10px;color:var(--text-muted);">0 次调用</div>
+              </div>
+            </div>
+            <div id="billNodeBreakdown" style="font-size:10.5px;color:var(--text-muted);line-height:1.4;">暂无云端消费记录（本地 MLX 永远 ¥0）</div>
           </div>
         </div>
 
@@ -2009,6 +2042,64 @@
     </div>
   </div>
 
+  <!-- Consultative Physician Order Modal (`医嘱共商` — Model-Agnostic Local Brain + Cloud-Safe Opt-In) -->
+  <div class="modal-backdrop" id="orderConsultModal">
+    <div class="modal-panel" style="max-width:760px;">
+      <div class="drawer-head">
+        <div>
+          <strong style="font-size:15px;">💬 医嘱共商 · 组织与协作讨论室</strong>
+          <div style="font-size:12px;color:var(--text-muted);" id="consultWardSummary">
+            与当前本地 MLX 大脑讨论如何优化阵型、节点分工与本地蒸馏；讨论沉淀自动喂入本地大脑组织特化训练集。
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <span class="skill-chip" id="consultBrainSpecCount" style="font-size:11px;">🧠 特化样本 0</span>
+          <button class="ghost-btn" id="clearConsultChatBtn" style="font-size:11px;">清空讨论</button>
+          <button class="ghost-btn" id="closeOrderConsultBtn">关闭</button>
+        </div>
+      </div>
+
+      <div id="consultChatLog" style="margin-top:12px;max-height:36vh;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:12px;border:1px solid var(--border);background:rgba(15,23,42,0.32);">
+        <div style="font-size:12.5px;color:var(--text-soft);line-height:1.55;">
+          <strong>🧠 本地大脑：</strong>你好主治医师！我最了解当前这批算力节点的实时耗时、历史表现和生效医嘱。你可以直接告诉我你觉得哪类任务太慢、太贵、或者想怎么混编本地模型与云端 API，我们讨论定稿后你一键签发即刻生效。
+        </div>
+      </div>
+
+      <div id="consultSecurityAudit" style="display:none;margin-top:8px;padding:8px 10px;border-radius:10px;border:1px solid rgba(52,211,153,0.35);background:rgba(52,211,153,0.08);font-size:11.5px;color:var(--text-soft);"></div>
+
+      <div id="consultDraftCard" style="display:none;margin-top:10px;padding:10px 12px;border-radius:12px;border:1px solid rgba(96,165,250,0.45);background:rgba(96,165,250,0.08);">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+          <strong style="font-size:12.5px;color:#93C5FD;">📋 可执行医嘱草案（人类点击签发后立即生效）</strong>
+          <span id="consultDraftDirectives" style="font-size:11px;color:var(--text-muted);"></span>
+        </div>
+        <textarea class="text-input" id="consultDraftContent" rows="2" style="width:100%;font-size:12.5px;"></textarea>
+        <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;justify-content:flex-end;">
+          <button class="ghost-btn" id="issueDraftSessionBtn">⏱ 签发为本会话临时医嘱</button>
+          <button class="ghost-btn primary" id="issueDraftStandingBtn">✅ 签发为长期医嘱（立即生效）</button>
+        </div>
+      </div>
+
+      <div style="margin-top:12px;display:flex;flex-direction:column;gap:8px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:6px 10px;border-radius:10px;border:1px solid var(--border);background:rgba(15,23,42,0.22);">
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+            <input type="checkbox" id="consultCloudCheckbox" />
+            <span>🌐 本轮请云端参谋协助（<strong>5 层安全护栏</strong>：默认离线 · 白名单脱敏 · 只读建议）</span>
+          </label>
+          <select class="text-input" id="consultCloudNodeSelect" style="width:130px;font-size:11.5px;padding:4px 8px;">
+            <option value="deepseek">DeepSeek 参谋</option>
+            <option value="mimo">MiMo 参谋</option>
+            <option value="kimi">Kimi 参谋</option>
+            <option value="mistral">Mistral 参谋</option>
+          </select>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <textarea class="text-input" id="consultInput" rows="2" style="flex:1;font-size:12.5px;" placeholder="例：我觉得文献对比任务可以把本地模型拉进并行层，最后让本地做蒸馏收口，你怎么看？"></textarea>
+          <button class="ghost-btn primary" id="sendConsultBtn" style="align-self:stretch;padding:0 16px;">发送讨论</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
 <script>
@@ -2048,6 +2139,14 @@
     rulesHistory: [],
     routingWeights: { edges: {} },
     proposals: [],
+    physicianOrders: [],
+    wardStatus: null,
+    brainSpecCount: 0,
+    liveFormation: null,
+    consultHistory: [],
+    latestDraftOrder: null,
+    pendingAttachments: [],
+    billing: null,
     errorKb: [],
     jobs: [],
     steeringMode: false,
@@ -2292,6 +2391,10 @@
     state.rulesHistory = data.rules_history || [];
     state.routingWeights = data.routing_weights || { edges: {} };
     state.proposals = data.proposals || [];
+    state.physicianOrders = data.physician_orders || [];
+    state.wardStatus = data.ward_status || null;
+    state.brainSpecCount = Number(data.brain_specialization_count || 0);
+    state.billing = data.billing || null;
     state.errorKb = data.error_kb || [];
     state.jobs = data.jobs || [];
     state.teachingCasesCount = data.teaching_cases_count || 0;
@@ -2689,68 +2792,200 @@
     fill.style.background = pct >= 95 ? 'var(--coral)' : pct >= 70 ? 'var(--amber)' : 'var(--emerald)';
   }
 
-  // ---------------- Living Synapse Graph (Organic Bézier SVG) ----------------
+  // ---------------- Living Synapse Graph (v0.2.3 Truly Dynamic Hybrid DAG SVG) ----------------
+  function _nodeDisplayLabel(nid) {
+    const regItem = (state.registry || []).find(n => n.id === nid);
+    if (regItem && regItem.name) {
+      return regItem.name.replace(/\s*\(.*?\)\s*/g, '').slice(0, 12);
+    }
+    const fallback = {
+      local_mlx: 'Gemma 4 本地',
+      medgemma: 'MedGemma 本地',
+      deepseek: 'DeepSeek',
+      mimo: 'MiMo',
+      kimi: 'Kimi',
+      mistral: 'Mistral',
+      minimax: 'MiniMax',
+      contract: '起搏规划',
+      verify: '成品交付'
+    };
+    return fallback[nid] || nid;
+  }
+
+  function _isLocalNodeId(nid) {
+    if (nid === 'local_mlx' || nid === 'medgemma') return true;
+    const regItem = (state.registry || []).find(n => n.id === nid);
+    return Boolean(regItem && regItem.provider_type === 'mlx_local');
+  }
+
+  function _layerBadgeText(step) {
+    const prim = String(step.primitive || '').toUpperCase();
+    if (prim === 'LOCAL_DISTILL') return '⚗️ 本地蒸馏';
+    if (prim === 'DISCUSSION_PARALLEL' || step.parallel_mode === 'discussion') return '💬 讨论并发';
+    if (prim === 'BLIND_PARALLEL' || prim === 'ISOLATED_PARALLEL' || step.parallel_mode === 'isolated') return '🔒 隔离并发';
+    if (prim === 'ADVERSARIAL_CRITIQUE') return '⚔️ 对抗挑刺';
+    if (prim === 'MINIONS_FUNNEL') return '🗜️ 本地脱水';
+    return '➡️ 单兵';
+  }
+
   function renderSynapseGraph() {
     const svg = document.getElementById('synapseSvg');
     const rules = state.rules || { routing: { default_swarm_nodes: ['deepseek', 'mimo', 'kimi'] }, synapse_weights: {}, pruned_nodes: [] };
     const weights = rules.synapse_weights || {};
     const pruned = new Set(rules.pruned_nodes || []);
-    const cloudNodes = ['deepseek', 'mimo', 'kimi', 'mistral'];
-
-    const pos = {
-      local_mlx: { x: 46, y: 105, label: '本地大脑' },
-      contract: { x: 142, y: 105, label: '契约锁定' },
-      deepseek: { x: 256, y: 34, label: 'DeepSeek' },
-      mimo: { x: 256, y: 82, label: 'MiMo' },
-      kimi: { x: 256, y: 130, label: 'Kimi' },
-      mistral: { x: 256, y: 178, label: 'Mistral' },
-      verify: { x: 368, y: 105, label: '客观验收' }
-    };
 
     const bezier = (a, b) => {
       const mx = (a.x + b.x) / 2;
       return `M ${a.x} ${a.y} C ${mx} ${a.y}, ${mx} ${b.y}, ${b.x} ${b.y}`;
     };
 
-    let markup = '';
-    // local -> contract
-    const w0 = weights['local_mlx->contract'] || 0.9;
-    markup += `<path class="synapse-edge" d="${bezier(pos.local_mlx, pos.contract)}" stroke="rgba(52,211,153,0.6)" stroke-width="${(w0 * 3.2).toFixed(1)}" />`;
+    const activeSteps = (Array.isArray(state.liveFormation) && state.liveFormation.length)
+      ? state.liveFormation
+      : ((state.lastRun && Array.isArray(state.lastRun.formation) && state.lastRun.formation.length)
+          ? state.lastRun.formation
+          : null);
 
-    // contract -> cloud nodes -> verify
-    cloudNodes.forEach(nid => {
-      const isPruned = pruned.has(nid);
-      const tel = state.nodeTelemetry[nid] || {};
-      const w = weights[`contract->${nid}`] || 0.7;
-      let stroke = isPruned ? 'rgba(148,163,184,0.22)' : 'rgba(52,211,153,0.58)';
-      if (tel.status === 'slow') stroke = 'rgba(251,191,36,0.85)';
-      if (tel.status === 'error') stroke = 'rgba(251,113,133,0.85)';
-      const sw = isPruned ? 1.2 : Math.max(1.6, w * 3.4);
-      markup += `<path class="synapse-edge" data-node="${nid}" d="${bezier(pos.contract, pos[nid])}" stroke="${stroke}" stroke-width="${sw.toFixed(1)}" stroke-dasharray="${isPruned ? '4 4' : ''}" />`;
-      markup += `<path class="synapse-edge" data-node="${nid}" d="${bezier(pos[nid], pos.verify)}" stroke="${stroke}" stroke-width="${(sw * 0.85).toFixed(1)}" stroke-dasharray="${isPruned ? '4 4' : ''}" />`;
+    // Build dynamic columns: either real executed/planned DAG layers OR resting hybrid pool (local MLX + cloud)
+    const columns = [];
+    if (activeSteps) {
+      columns.push({
+        header: '起搏器',
+        nodes: [{ nid: 'local_mlx', label: '起搏规划', kind: 'brain', latency_ms: 0 }]
+      });
+      activeSteps.slice(0, 4).forEach((step, idx) => {
+        const rawNodes = Array.isArray(step.nodes) ? step.nodes : [];
+        const stepNodes = rawNodes.map(item => {
+          if (typeof item === 'string') {
+            const tel = state.nodeTelemetry[item] || {};
+            return {
+              nid: item,
+              label: _nodeDisplayLabel(item),
+              kind: _isLocalNodeId(item) ? 'local' : 'cloud',
+              latency_ms: tel.latency_ms || 0,
+              status: tel.status || ''
+            };
+          }
+          return {
+            nid: item.node_id,
+            label: _nodeDisplayLabel(item.node_id),
+            kind: (item.is_local || _isLocalNodeId(item.node_id)) ? 'local' : 'cloud',
+            latency_ms: item.latency_ms || 0,
+            status: item.ok === false ? 'error' : (state.nodeTelemetry[item.node_id]?.status || 'ok')
+          };
+        });
+        columns.push({
+          header: `L${idx + 1} ${_layerBadgeText(step)}`,
+          guard: Boolean(step.memory_guard_serialized_local),
+          nodes: stepNodes.length ? stepNodes : [{ nid: 'local_mlx', label: _nodeDisplayLabel('local_mlx'), kind: 'local', latency_ms: 0 }]
+        });
+      });
+      columns.push({
+        header: '交付',
+        nodes: [{ nid: 'verify', label: '成品交付', kind: 'verify', latency_ms: 0 }]
+      });
+    } else {
+      // Resting hybrid pool: show BOTH local MLX workers AND cloud APIs
+      const regLocal = (state.registry || []).filter(n => n.provider_type === 'mlx_local' && n.enabled).map(n => n.id);
+      const regCloud = (state.registry || []).filter(n => n.provider_type !== 'mlx_local' && n.enabled).map(n => n.id);
+      const localPool = regLocal.length ? regLocal : ['local_mlx', 'medgemma'];
+      const cloudPool = regCloud.length ? regCloud.slice(0, 4) : ['deepseek', 'mimo', 'kimi', 'mistral'];
+      const hybridWorkers = [...localPool.slice(0, 2), ...cloudPool.slice(0, 3)];
+      columns.push({
+        header: '本地大脑',
+        nodes: [{ nid: 'local_mlx', label: _nodeDisplayLabel('local_mlx'), kind: 'brain', latency_ms: 0 }]
+      });
+      columns.push({
+        header: '自由混编算力池（本地+云端）',
+        nodes: hybridWorkers.map(nid => ({
+          nid,
+          label: _nodeDisplayLabel(nid),
+          kind: _isLocalNodeId(nid) ? 'local' : 'cloud',
+          latency_ms: state.nodeTelemetry[nid]?.latency_ms || 0,
+          status: state.nodeTelemetry[nid]?.status || ''
+        }))
+      });
+      columns.push({
+        header: '本地蒸馏/验收',
+        nodes: [{ nid: 'verify', label: '蒸馏 / 交付', kind: 'verify', latency_ms: 0 }]
+      });
+    }
+
+    const W = 420;
+    const H = 220;
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    const padX = 44;
+    const colCount = Math.max(2, columns.length);
+    const stepX = (W - padX * 2) / (colCount - 1);
+
+    // Assign coordinates
+    columns.forEach((col, cIdx) => {
+      const x = Math.round(padX + cIdx * stepX);
+      col.x = x;
+      const nCount = col.nodes.length;
+      const topY = 38;
+      const botY = H - 24;
+      col.nodes.forEach((node, nIdx) => {
+        node.x = x;
+        node.y = nCount === 1
+          ? Math.round((topY + botY) / 2)
+          : Math.round(topY + (nIdx * (botY - topY)) / (nCount - 1));
+      });
     });
 
-    // Draw nodes
-    Object.entries(pos).forEach(([nid, p]) => {
-      const isPruned = pruned.has(nid);
-      const tel = state.nodeTelemetry[nid] || {};
-      let fill = isPruned ? '#475569' : '#34D399';
-      if (tel.status === 'slow') fill = '#FBBF24';
-      if (tel.status === 'error') fill = '#FB7185';
-      if (nid === 'contract' || nid === 'verify') fill = '#60A5FA';
+    let markup = '';
+    // Draw column headers
+    columns.forEach(col => {
+      markup += `<text x="${col.x}" y="15" text-anchor="middle" fill="currentColor" font-size="9.5" opacity="0.72">${escapeHtml(col.header)}</text>`;
+      if (col.guard) {
+        markup += `<text x="${col.x}" y="26" text-anchor="middle" fill="#FBBF24" font-size="8.5">🛡️16GB串行</text>`;
+      }
+    });
 
-      markup += `
-        <g class="synapse-node" data-node="${nid}" transform="translate(${p.x}, ${p.y})">
-          <circle r="13" fill="rgba(15,23,42,0.85)" stroke="${fill}" stroke-width="2" />
-          <circle r="4" fill="${fill}" />
-          <text y="25" text-anchor="middle" fill="currentColor" font-size="10.5" opacity="${isPruned ? '0.45' : '0.88'}">${p.label}</text>
-        </g>`;
+    // Draw edges between consecutive columns
+    for (let c = 0; c < columns.length - 1; c++) {
+      const leftNodes = columns[c].nodes;
+      const rightNodes = columns[c + 1].nodes;
+      leftNodes.forEach(a => {
+        rightNodes.forEach(b => {
+          const isPruned = pruned.has(b.nid) || pruned.has(a.nid);
+          let stroke = isPruned ? 'rgba(148,163,184,0.22)' : (b.kind === 'local' ? 'rgba(56,189,248,0.68)' : 'rgba(52,211,153,0.58)');
+          if (b.status === 'slow') stroke = 'rgba(251,191,36,0.88)';
+          if (b.status === 'error') stroke = 'rgba(251,113,133,0.88)';
+          const w = weights[`contract->${b.nid}`] || 0.78;
+          const sw = isPruned ? 1.2 : Math.max(1.5, Math.min(3.2, w * 2.8));
+          markup += `<path class="synapse-edge" data-node="${escapeHtml(b.nid)}" d="${bezier(a, b)}" stroke="${stroke}" stroke-width="${sw.toFixed(1)}" stroke-dasharray="${isPruned ? '4 4' : ''}" />`;
+        });
+      });
+    }
+
+    // Draw nodes
+    columns.forEach(col => {
+      col.nodes.forEach(node => {
+        const isPruned = pruned.has(node.nid);
+        let ring = isPruned ? '#475569' : (node.kind === 'local' || node.kind === 'brain' ? '#38BDF8' : (node.kind === 'verify' ? '#A78BFA' : '#34D399'));
+        if (node.status === 'slow') ring = '#FBBF24';
+        if (node.status === 'error') ring = '#FB7185';
+        const tag = node.kind === 'local' ? '🏠' : (node.kind === 'cloud' ? '☁️' : '');
+        const sub = node.latency_ms ? `${node.latency_ms}ms` : '';
+        markup += `
+          <g class="synapse-node" data-node="${escapeHtml(node.nid)}" transform="translate(${node.x}, ${node.y})">
+            <circle r="11" fill="rgba(15,23,42,0.88)" stroke="${ring}" stroke-width="2" />
+            <circle r="3.6" fill="${ring}" />
+            <text y="21" text-anchor="middle" fill="currentColor" font-size="9.5" opacity="${isPruned ? '0.45' : '0.92'}">${escapeHtml(tag + node.label)}</text>
+            ${sub ? `<text y="31" text-anchor="middle" fill="${ring}" font-size="8.5" opacity="0.85">${escapeHtml(sub)}</text>` : ''}
+          </g>`;
+      });
     });
 
     svg.innerHTML = markup;
     svg.querySelectorAll('[data-node]').forEach(el => {
       el.addEventListener('click', () => openNodeActionPopover(el.getAttribute('data-node')));
     });
+
+    const liveTag = document.getElementById('synapseLiveTag');
+    if (liveTag) {
+      liveTag.textContent = activeSteps ? `实况 ${activeSteps.length} 层混合 DAG` : '待命 · 本地+云端混编池';
+    }
 
     const gen = rules.generation || 1;
     document.getElementById('synapseGenSub').textContent = `当前生效规则：Gen ${gen}`;
@@ -2762,21 +2997,22 @@
   }
 
   function openNodeActionPopover(nid) {
-    if (!['deepseek', 'mimo', 'kimi', 'mistral', 'minimax', 'local_mlx'].includes(nid)) return;
+    if (!nid || nid === 'verify' || nid === 'contract') return;
     const pop = document.getElementById('nodePopover');
     const pruned = new Set(state.rules?.pruned_nodes || []);
     const isPruned = pruned.has(nid);
+    const isLocal = _isLocalNodeId(nid);
     const tel = state.nodeTelemetry[nid] || {};
     pop.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-        <strong>节点：${escapeHtml(nid)}</strong>
+        <strong>${isLocal ? '🏠 本地节点' : '☁️ 云端节点'}：${escapeHtml(_nodeDisplayLabel(nid))} (${escapeHtml(nid)})</strong>
         <span style="color:var(--text-muted);">${tel.latency_ms ? tel.latency_ms + 'ms' : '待命'} · ¥${(tel.cost_cny || 0).toFixed(4)}</span>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         ${nid !== 'local_mlx' ? `
           <button class="ghost-btn" id="popPruneBtn">${isPruned ? '恢复突触连线' : '修剪 / 降级节点'}</button>
-          <button class="ghost-btn" id="popSwapBtn">替换为 Mistral</button>
-        ` : '<span style="color:var(--text-muted);">本地大脑为 0 成本契约核心</span>'}
+          ${!isLocal ? '<button class="ghost-btn" id="popSwapBtn">替换为 Mistral</button>' : ''}
+        ` : '<span style="color:var(--text-muted);">本地主脑为 ¥0 编排/蒸馏核心，可参与并发与收口</span>'}
         <button class="ghost-btn" id="popCloseBtn">关闭</button>
       </div>
     `;
@@ -2825,6 +3061,9 @@
     state.rulesHistory = evo.rules_history || [];
     state.routingWeights = evo.routing_weights || { edges: {} };
     state.proposals = evo.proposals || [];
+    state.physicianOrders = evo.physician_orders || [];
+    state.wardStatus = evo.ward_status || state.wardStatus;
+    state.brainSpecCount = Number(evo.brain_specialization_count ?? state.brainSpecCount ?? 0);
     state.errorKb = evo.error_kb || [];
     state.teachingCasesCount = (evo.teaching_cases || []).length;
     renderSynapseGraph();
@@ -2832,10 +3071,72 @@
     renderSettingsModal();
   }
 
+  function renderActiveOrders() {
+    const el = document.getElementById('activeOrdersList');
+    const specSpan = document.getElementById('brainSpecCountSpan');
+    const modalSpec = document.getElementById('consultBrainSpecCount');
+    if (specSpan) specSpan.textContent = String(state.brainSpecCount || 0);
+    if (modalSpec) modalSpec.textContent = `🧠 特化样本 ${state.brainSpecCount || 0}`;
+    if (!el) return;
+
+    const activeChat = state.chats.find(c => c.id === state.activeChatId);
+    const activeSid = activeChat?.session_id || activeChat?.id || '';
+    const orders = (state.physicianOrders || []).filter(o => {
+      if (o.active === false || o.status === 'stopped') return false;
+      if (o.scope === 'session') return !activeSid || o.session_id === activeSid;
+      return o.project_id === 'global' || o.project_id === state.projectId;
+    });
+
+    if (!orders.length) {
+      el.innerHTML = '暂无生效医嘱，下达后立即约束编排起搏器，支持一键停嘱。';
+      return;
+    }
+
+    el.innerHTML = '';
+    orders.forEach(o => {
+      const div = document.createElement('div');
+      div.style.cssText = 'display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:7px 9px;border-radius:9px;border:1px solid rgba(52,211,153,0.32);background:rgba(52,211,153,0.06);';
+      const scopeTag = o.scope === 'session'
+        ? '<span style="color:#FBBF24;font-size:10.5px;">[临时·本会话]</span>'
+        : '<span style="color:var(--emerald);font-size:10.5px;">[长期生效]</span>';
+      const d = o.directives || {};
+      const dirChips = [];
+      if (d.require_local_distill) dirChips.push('⚗️本地蒸馏');
+      if (d.include_local_in_parallel) dirChips.push('🏠本地入并发');
+      if (d.prefer_local_for_simple) dirChips.push('⚡简单走本地');
+      if (d.prefer_discussion) dirChips.push('💬讨论模式');
+      if (d.prefer_isolated) dirChips.push('🔒隔离盲跑');
+      if (Array.isArray(d.avoid_nodes) && d.avoid_nodes.length) dirChips.push(`🚫避开:${d.avoid_nodes.join(',')}`);
+      div.innerHTML = `
+        <div style="flex:1;min-width:0;">
+          <div style="color:var(--text-main);line-height:1.4;">${scopeTag} ${escapeHtml(o.content)}</div>
+          ${dirChips.length ? `<div style="font-size:10.5px;color:var(--text-muted);margin-top:3px;">执行指令：${escapeHtml(dirChips.join(' · '))}</div>` : ''}
+        </div>
+        <button class="ghost-btn" data-stop-order="${escapeHtml(o.id)}" style="padding:2px 8px;font-size:11px;color:var(--coral);flex:0 0 auto;">停嘱</button>
+      `;
+      el.appendChild(div);
+    });
+
+    el.querySelectorAll('[data-stop-order]').forEach(btn => {
+      btn.onclick = async () => {
+        try {
+          const res = await api(`/api/orders/${btn.getAttribute('data-stop-order')}/stop`, { method: 'POST' });
+          state.physicianOrders = res.orders || [];
+          renderActiveOrders();
+          showToast('已停嘱，编排约束已即时解除');
+        } catch (e) {
+          showToast('停嘱失败: ' + e.message);
+        }
+      };
+    });
+  }
+
   function renderEvolutionPanel() {
     document.getElementById('caseCountSpan').textContent = state.teachingCasesCount;
     document.getElementById('evoModePill').textContent =
       state.settings?.evolution_mode === 'frozen' ? '🔒 已冻结进化' : '✍️ 人工审批';
+
+    renderActiveOrders();
 
     // MetaGen Edge Ledger
     const edgeEl = document.getElementById('edgeLedgerList');
@@ -2880,40 +3181,33 @@
       });
     }
 
-    const pending = state.proposals.filter(p => p.status === 'pending');
+    // v0.2.3 Clean Proposal Queue: ONLY show pending proposals (max 4 newest); processed ones disappear immediately
+    const pending = (state.proposals || []).filter(p => p.status === 'pending').slice(0, 4);
     const badge = document.getElementById('proposalBadge');
     badge.textContent = pending.length;
     badge.classList.toggle('show', pending.length > 0);
 
     const listEl = document.getElementById('proposalsList');
-    if (!state.proposals.length) {
-      listEl.innerHTML = '<div style="font-size:12px;color:var(--text-muted);">暂无提案，rules.json 保持稳态。</div>';
+    if (!pending.length) {
+      listEl.innerHTML = '<div style="font-size:12px;color:var(--text-muted);">暂无待审批建议，rules.json 保持稳态。</div>';
       return;
     }
 
     listEl.innerHTML = '';
-    state.proposals.slice(0, 6).forEach(p => {
+    pending.forEach(p => {
       const div = document.createElement('div');
       div.className = 'proposal-item';
-      const statusBadge = p.status === 'pending'
-        ? '<span style="color:var(--amber);">待审批</span>'
-        : p.status === 'approved'
-          ? '<span style="color:var(--emerald);">已批准上线</span>'
-          : '<span style="color:var(--text-muted);">已驳回</span>';
-
       div.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;">
           <strong>${escapeHtml(p.title)}</strong>
-          ${statusBadge}
+          <span style="color:var(--amber);">待审批</span>
         </div>
         <div style="color:var(--text-muted);margin-top:4px;">${escapeHtml(p.rationale)}</div>
         <div class="diff-box">${escapeHtml(p.diff)}</div>
-        ${p.status === 'pending' ? `
-          <div style="display:flex;gap:8px;margin-top:6px;">
-            <button class="ghost-btn primary" data-approve="${p.id}">✅ 批准上线</button>
-            <button class="ghost-btn" data-reject="${p.id}">驳回</button>
-          </div>
-        ` : ''}
+        <div style="display:flex;gap:8px;margin-top:6px;">
+          <button class="ghost-btn primary" data-approve="${p.id}">✅ 批准上线</button>
+          <button class="ghost-btn" data-reject="${p.id}">驳回</button>
+        </div>
       `;
       listEl.appendChild(div);
     });
@@ -2933,9 +3227,48 @@
       btn.onclick = async () => {
         await api(`/api/evolution/proposals/${btn.getAttribute('data-reject')}/reject`, { method: 'POST' });
         await refreshEvolution();
-        showToast('已驳回该进化提案');
+        showToast('已驳回并移除该提案');
       };
     });
+  }
+
+  // ---------------- Daily & Monthly Billing Summary ----------------
+  function renderBillingSummary() {
+    const b = state.billing || {};
+    const todayVal = document.getElementById('billTodayVal');
+    const todaySub = document.getElementById('billTodaySub');
+    const monthVal = document.getElementById('billMonthVal');
+    const monthSub = document.getElementById('billMonthSub');
+    const breakdown = document.getElementById('billNodeBreakdown');
+    if (todayVal) todayVal.textContent = `¥${Number(b.today_cny || 0).toFixed(4)}`;
+    if (todaySub) {
+      const calls = Number(b.today_calls || 0);
+      const localFree = Number(b.today_local_calls || 0);
+      todaySub.textContent = `${calls} 次调用（含本地 ¥0: ${localFree} 次）`;
+    }
+    if (monthVal) monthVal.textContent = `¥${Number(b.month_cny || 0).toFixed(4)}`;
+    if (monthSub) {
+      const mCalls = Number(b.month_calls || 0);
+      const mLocal = Number(b.month_local_calls || 0);
+      monthSub.textContent = `${b.month_key || '本月'} · ${mCalls} 次（本地 ${mLocal} 次）`;
+    }
+    if (breakdown) {
+      const entries = Object.entries(b.month_by_node || {})
+        .filter(([, v]) => Number(v) > 0)
+        .sort((a, b2) => Number(b2[1]) - Number(a[1]));
+      if (!entries.length) {
+        breakdown.textContent = '本月暂无云端消费记录（本地 MLX 永远 ¥0）';
+      } else {
+        breakdown.textContent = '本月分节点：' + entries.slice(0, 4).map(([k, v]) => `${k} ¥${Number(v).toFixed(4)}`).join(' · ');
+      }
+    }
+  }
+
+  async function refreshBillingSummary() {
+    try {
+      state.billing = await api('/api/billing/summary');
+      renderBillingSummary();
+    } catch {}
   }
 
   // ---------------- Settings & BBB Modals ----------------
@@ -2952,6 +3285,7 @@
     document.getElementById('setEvoMode').value = s.evolution_mode;
     document.getElementById('setTheme').value = s.theme;
     document.getElementById('bbbLabel').textContent = s.bbb_private_locked ? 'BBB 锁定' : 'BBB 警告';
+    renderBillingSummary();
 
     // Live MLX model selector + transparent error hint
     const mlxSel = document.getElementById('mlxModelSelect');
@@ -3105,8 +3439,13 @@
   // ---------------- SSE Task Streaming ----------------
   async function sendTask(opts = null) {
     const input = document.getElementById('promptInput');
-    const prompt = (opts && opts.promptOverride ? opts.promptOverride : input.value).trim();
-    if (!prompt) return;
+    let prompt = (opts && opts.promptOverride ? opts.promptOverride : input.value).trim();
+    const attachedNow = Array.isArray(state.pendingAttachments) ? [...state.pendingAttachments] : [];
+    const attachmentIds = attachedNow.map(a => a.id).filter(Boolean);
+    if (!prompt && !attachmentIds.length) return;
+    if (!prompt && attachmentIds.length) {
+      prompt = `请全面分析我上传的 ${attachmentIds.length} 个附件内容，提炼核心要点与结论。`;
+    }
     if (!opts || !opts.promptOverride) input.value = '';
 
     const activeChat = getActiveChat();
@@ -3140,6 +3479,12 @@
       return;
     }
 
+    // Consume pending attachments for this run
+    if (attachmentIds.length) {
+      state.pendingAttachments = [];
+      if (typeof renderPendingAttachments === 'function') renderPendingAttachments();
+    }
+
     if (activeChat && !activeChat.customTitle && !activeChat.titledByPrompt) {
       activeChat.title = generateShortTitle(prompt);
       activeChat.titledByPrompt = true;
@@ -3151,11 +3496,18 @@
     state.nodeTelemetry = {};
     state.ecg = { bpm: 90, amplitude: 1.3, color: 'emerald', label: '蜂群激发中' };
 
+    const attChipsHtml = attachedNow.length
+      ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;">${attachedNow.map(a => {
+          const icon = a.kind === 'image' ? '🖼️' : (a.kind === 'video' ? '🎬' : (a.kind === 'audio' ? '🎵' : '📄'));
+          return `<span class="skill-chip" style="font-size:11px;">${icon} ${escapeHtml(a.filename)}</span>`;
+        }).join('')}</div>`
+      : '';
+
     const container = document.getElementById('slideContainer');
     const priorTurnsHtml = renderHistoryTurnsHtml(activeChat.turns);
     container.innerHTML = `
       ${priorTurnsHtml}
-      <div class="stimulus-chip">${escapeHtml(prompt)}</div>
+      <div class="stimulus-chip">${attChipsHtml}${escapeHtml(prompt)}</div>
       <div class="glass-slide" id="activeSlide">
         <div class="slide-header">
           <div class="slide-meta">
@@ -3174,7 +3526,7 @@
         <div class="slide-body" id="slideBody">
           <div class="live-status-strip">
             <span class="spinner-dot"></span>
-            <span id="liveStepText">本地大脑正在加载工作记忆、拆解契约并执行 BBB 脱敏校验…</span>
+            <span id="liveStepText">本地大脑正在加载工作记忆、多模态附件与 BBB 脱敏校验…</span>
           </div>
         </div>
       </div>
@@ -3202,6 +3554,7 @@
           project_id: state.projectId,
           plugin_id: state.pluginId || null,
           skill_ids: state.mountedSkillIds,
+          attachment_ids: attachmentIds,
           human_hypothesis: opts?.hypothesis || '',
           approved_contract: opts?.contract || '',
           human_initial_judgment: humanJudgment
@@ -3238,6 +3591,7 @@
       document.getElementById('slideBody').innerHTML = `<blockquote>⚠️ 请求失败：${escapeHtml(err.message)}</blockquote>`;
     } finally {
       sendBtn.disabled = false;
+      refreshBillingSummary();
     }
   }
 
@@ -3294,14 +3648,20 @@
       refreshEvolution();
       showToast('检测到慢节点，已生成待审批进化提案');
     } else if (ev === 'formation_plan') {
+      if (Array.isArray(data.steps) && data.steps.length) {
+        state.liveFormation = data.steps;
+        renderSynapseGraph();
+      }
       const tag = document.getElementById('formationSourceTag');
       if (tag) tag.textContent = (data.source || '动态 DAG') + (data.exploration_forced ? ' · 🎲探索抽检' : '');
       const el = document.getElementById('formationTraceList');
       if (el && data.steps) {
         el.innerHTML = data.steps.map((s, idx) => {
-          const pm = s.parallel_mode === 'discussion'
-            ? '💬 讨论并行 (discussion)'
-            : (s.parallel_mode === 'isolated' ? '🔒 隔离并行 (isolated)' : '➡️ 串行');
+          const pm = s.primitive === 'LOCAL_DISTILL'
+            ? '⚗️ 本地蒸馏'
+            : (s.parallel_mode === 'discussion'
+              ? '💬 讨论并行 (discussion)'
+              : (s.parallel_mode === 'isolated' ? '🔒 隔离并行 (isolated)' : '➡️ 串行'));
           return `
             <div style="padding:6px 8px;border-radius:8px;border:1px solid var(--border);">
               <div style="display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;">
@@ -3335,12 +3695,16 @@
         list.appendChild(li);
       });
       if (data.formation_trace && data.formation_trace.length) {
+        state.liveFormation = data.formation_trace;
+        renderSynapseGraph();
         const el = document.getElementById('formationTraceList');
         if (el) {
           el.innerHTML = data.formation_trace.map(st => {
-            const pmBadge = st.parallel_mode === 'discussion'
-              ? `💬 讨论并行 (${st.rounds_executed || 1}轮)`
-              : (st.parallel_mode === 'isolated' ? '🔒 隔离并行' : '➡️ 串行');
+            const pmBadge = st.primitive === 'LOCAL_DISTILL'
+              ? '⚗️ 本地蒸馏'
+              : (st.parallel_mode === 'discussion'
+                ? `💬 讨论并行 (${st.rounds_executed || 1}轮)`
+                : (st.parallel_mode === 'isolated' ? '🔒 隔离并行' : '➡️ 串行'));
             const memBadge = st.memory_guard_serialized_local
               ? ' <span class="skill-chip" style="color:var(--amber);">🛡️ 16GB排队保护</span>'
               : '';
@@ -3522,12 +3886,15 @@
     });
     state.activeChatId = sid;
     state.lastRun = null;
+    state.liveFormation = null;
     setWorkingMemoryBadge('已载入历史记忆：0 轮');
     const diagList = document.getElementById('diagList');
     if (diagList) {
       diagList.innerHTML = '<li>✅ 已开启新对话（已载入历史记忆：0 轮），等待发起首次刺激。</li>';
     }
     renderProjectsAndChats();
+    renderSynapseGraph();
+    renderActiveOrders();
     resetToHero();
     showToast('已新建对话（全新 session_id 与工作记忆）');
   };
@@ -3576,17 +3943,36 @@
     } catch (e) { showToast(e.message); }
   };
 
-  // Physician Order & Teaching Casebook & LoRA
+  // Physician Order (v0.2.3 Immediate Sovereignty — ZERO self-approval queue!) & Teaching Casebook & LoRA
   document.getElementById('submitOrderBtn').onclick = async () => {
     const inp = document.getElementById('physicianOrderInput');
+    const scopeSel = document.getElementById('orderScopeSelect');
     const order = inp.value.trim();
     if (!order) return;
-    inp.value = '';
-    await createHumanProposal(
-      `医师进化医嘱：${order.slice(0, 24)}`,
-      order,
-      { physician_order: order }
-    );
+    const scope = scopeSel ? scopeSel.value : 'standing';
+    const activeChat = state.chats.find(c => c.id === state.activeChatId);
+    const activeSid = activeChat?.session_id || activeChat?.id || null;
+    try {
+      const res = await api('/api/orders', {
+        method: 'POST',
+        body: JSON.stringify({
+          content: order,
+          scope,
+          project_id: state.projectId,
+          session_id: scope === 'session' ? activeSid : null,
+          source: 'direct_order'
+        })
+      });
+      inp.value = '';
+      state.physicianOrders = res.orders || [];
+      if (typeof res.brain_specialization_count === 'number') {
+        state.brainSpecCount = res.brain_specialization_count;
+      }
+      renderActiveOrders();
+      showToast(scope === 'session' ? '⚡ 临时医嘱已在本会话立即生效！' : '⚡ 长期医嘱已立即生效（直达编排起搏器，无需自我审批）！');
+    } catch (e) {
+      showToast('下达医嘱失败: ' + e.message);
+    }
   };
 
   document.getElementById('harvestCaseBtn').onclick = async () => {
@@ -4014,11 +4400,107 @@
     } catch (e) { showToast('挂载失败: ' + e.message); }
   };
 
-  // Global Window + Modal Drag-and-Drop bindings
+  // ---------------- v0.2.3 Multimodal Chat Attachments + Isolated Plugin Drop Zone ----------------
+  function renderPendingAttachments() {
+    const bar = document.getElementById('composerAttachmentBar');
+    if (!bar) return;
+    const items = state.pendingAttachments || [];
+    if (!items.length) {
+      bar.style.display = 'none';
+      bar.innerHTML = '';
+      return;
+    }
+    bar.style.display = 'flex';
+    bar.innerHTML = '';
+    items.forEach(att => {
+      const chip = document.createElement('div');
+      chip.style.cssText = 'display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border-radius:10px;border:1px solid var(--border);background:var(--bg-pill);font-size:11.5px;max-width:240px;';
+      const icon = att.kind === 'image' ? '🖼️' : (att.kind === 'video' ? '🎬' : (att.kind === 'audio' ? '🎵' : '📄'));
+      const thumb = att.preview_data_url
+        ? `<img src="${att.preview_data_url}" alt="" style="width:22px;height:22px;object-fit:cover;border-radius:5px;flex:0 0 auto;" />`
+        : `<span>${icon}</span>`;
+      const metaText = att.kind === 'document' && att.meta?.extracted_chars
+        ? `(${att.meta.extracted_chars}字)`
+        : (att.kind === 'video' && att.meta?.keyframes_extracted ? `(${att.meta.keyframes_extracted}帧)` : '');
+      chip.innerHTML = `
+        ${thumb}
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(att.filename)} ${escapeHtml(metaText)}</span>
+        <button type="button" data-rm-att="${escapeHtml(att.id)}" style="background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:13px;line-height:1;padding:0 2px;">×</button>
+      `;
+      bar.appendChild(chip);
+    });
+    bar.querySelectorAll('[data-rm-att]').forEach(btn => {
+      btn.onclick = async () => {
+        const aid = btn.getAttribute('data-rm-att');
+        state.pendingAttachments = (state.pendingAttachments || []).filter(x => x.id !== aid);
+        renderPendingAttachments();
+        await api(`/api/attachments/${encodeURIComponent(aid)}`, { method: 'DELETE' }).catch(() => {});
+      };
+    });
+  }
+
+  async function handleAttachFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    for (const file of files) {
+      const form = new FormData();
+      form.append('file', file, file.name || 'pasted_file.png');
+      try {
+        const resp = await fetch('/api/attachments', { method: 'POST', body: form });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          showToast(`附件上传失败 (${file.name}): ${data?.detail || resp.statusText}`);
+          continue;
+        }
+        state.pendingAttachments.push(data);
+        renderPendingAttachments();
+        const kindMap = { image: '图片', document: '文档', video: '视频', audio: '音频' };
+        showToast(`📎 已添加${kindMap[data.kind] || '附件'}：${data.filename}`);
+      } catch (err) {
+        showToast('附件上传异常: ' + err.message);
+      }
+    }
+  }
+
+  const attachFileBtn = document.getElementById('attachFileBtn');
+  const chatAttachmentInput = document.getElementById('chatAttachmentInput');
+  if (attachFileBtn && chatAttachmentInput) {
+    attachFileBtn.onclick = () => chatAttachmentInput.click();
+    chatAttachmentInput.onchange = () => {
+      if (chatAttachmentInput.files?.length) {
+        handleAttachFiles(chatAttachmentInput.files);
+        chatAttachmentInput.value = '';
+      }
+    };
+  }
+
+  // Allow Ctrl+V / Cmd+V pasting screenshots or files directly into chat composer
+  const promptInputForPaste = document.getElementById('promptInput');
+  if (promptInputForPaste) {
+    promptInputForPaste.addEventListener('paste', e => {
+      const items = Array.from(e.clipboardData?.items || []);
+      const pastedFiles = items
+        .filter(it => it.kind === 'file')
+        .map(it => it.getAsFile())
+        .filter(Boolean);
+      if (pastedFiles.length) {
+        e.preventDefault();
+        handleAttachFiles(pastedFiles);
+      }
+    });
+  }
+
+  // Strict Separation of Drag-and-Drop:
+  // - Inside Plugin Workshop Modal (#skillWorkshopModal / #modDropZone): installs plugins ONLY.
+  // - Main Chat Window (when Plugin Workshop is closed): attaches multimodal files for Luma ONLY.
   let _dragDepth = 0;
   const globalOverlay = document.getElementById('globalDropOverlay');
+  const workshopModalEl = document.getElementById('skillWorkshopModal');
+  const isPluginWorkshopOpen = () => Boolean(workshopModalEl && workshopModalEl.classList.contains('open'));
+
   window.addEventListener('dragenter', e => {
     if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
+    if (isPluginWorkshopOpen()) return;
     e.preventDefault();
     _dragDepth += 1;
     if (globalOverlay) globalOverlay.classList.add('show');
@@ -4029,6 +4511,7 @@
   });
   window.addEventListener('dragleave', e => {
     if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
+    if (isPluginWorkshopOpen()) return;
     _dragDepth = Math.max(0, _dragDepth - 1);
     if (_dragDepth === 0 && globalOverlay) globalOverlay.classList.remove('show');
   });
@@ -4037,7 +4520,11 @@
     e.preventDefault();
     _dragDepth = 0;
     if (globalOverlay) globalOverlay.classList.remove('show');
-    handleDroppedModFiles(e.dataTransfer.files);
+    if (isPluginWorkshopOpen()) {
+      handleDroppedModFiles(e.dataTransfer.files);
+    } else {
+      handleAttachFiles(e.dataTransfer.files);
+    }
   });
 
   const modDropZone = document.getElementById('modDropZone');
@@ -4059,6 +4546,14 @@
         handleDroppedModFiles(modFilePicker.files);
         modFilePicker.value = '';
       }
+    };
+  }
+
+  const refreshBillingBtn = document.getElementById('refreshBillingBtn');
+  if (refreshBillingBtn) {
+    refreshBillingBtn.onclick = async () => {
+      await refreshBillingSummary();
+      showToast('💰 今日与本月实时账单已刷新');
     };
   }
 
@@ -4426,6 +4921,217 @@
       setTimeout(refreshBatchJobs, 1500);
     } catch (e) { showToast(e.message); }
   };
+
+  // ---------------- v0.2.3 Consultative Physician Order Dialog (`医嘱共商`) ----------------
+  function renderConsultLog() {
+    const logEl = document.getElementById('consultChatLog');
+    if (!logEl) return;
+    if (!state.consultHistory.length) {
+      logEl.innerHTML = `
+        <div style="font-size:12.5px;color:var(--text-soft);line-height:1.55;">
+          <strong>🧠 本地大脑：</strong>你好主治医师！我最了解当前这批算力节点的实时耗时、历史表现和生效医嘱。你可以直接告诉我你觉得哪类任务太慢、太贵、或者想怎么混编本地模型与云端 API，我们讨论定稿后你一键签发即刻生效。
+        </div>
+      `;
+      return;
+    }
+    logEl.innerHTML = state.consultHistory.map(m => {
+      const isUser = m.role === 'user';
+      return `
+        <div style="padding:8px 10px;border-radius:10px;border:1px solid ${isUser ? 'rgba(96,165,250,0.35)' : 'var(--border)'};background:${isUser ? 'rgba(96,165,250,0.08)' : 'rgba(15,23,42,0.45)'};font-size:12.5px;line-height:1.55;white-space:pre-wrap;">
+          <strong>${isUser ? '👨‍⚕️ 主治医师' : '🧠 本地大脑'}${m.cloudUsed ? ' · 🌐已融合云端参谋' : ''}：</strong>
+          <div style="margin-top:4px;color:var(--text-main);">${escapeHtml(m.content || '')}</div>
+        </div>
+      `;
+    }).join('');
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  function renderConsultDraft(draft) {
+    const card = document.getElementById('consultDraftCard');
+    const txt = document.getElementById('consultDraftContent');
+    const dirSpan = document.getElementById('consultDraftDirectives');
+    state.latestDraftOrder = draft || null;
+    if (!card || !txt) return;
+    if (!draft || !draft.content) {
+      card.style.display = 'none';
+      return;
+    }
+    card.style.display = 'block';
+    txt.value = draft.content;
+    const d = draft.directives || {};
+    const tags = [];
+    if (d.require_local_distill) tags.push('⚗️本地蒸馏');
+    if (d.include_local_in_parallel) tags.push('🏠本地入并发');
+    if (d.prefer_local_for_simple) tags.push('⚡简单走本地');
+    if (d.prefer_discussion) tags.push('💬讨论并行');
+    if (d.prefer_isolated) tags.push('🔒隔离盲跑');
+    if (Array.isArray(d.avoid_nodes) && d.avoid_nodes.length) tags.push(`🚫避开:${d.avoid_nodes.join(',')}`);
+    if (dirSpan) dirSpan.textContent = tags.length ? tags.join(' · ') : '自然语言行为约束';
+  }
+
+  function renderConsultSecurityAudit(audit) {
+    const el = document.getElementById('consultSecurityAudit');
+    if (!el) return;
+    const consulted = Boolean(audit && (audit.cloud_consulted || audit.sent));
+    const blocked = Boolean(audit && (audit.blocked_by_local_only || audit.blocked_reason));
+    if (!audit || (!consulted && !blocked)) {
+      el.style.display = 'none';
+      return;
+    }
+    el.style.display = 'block';
+    if (blocked) {
+      el.style.borderColor = 'rgba(251,191,36,0.45)';
+      el.style.background = 'rgba(251,191,36,0.08)';
+      el.innerHTML = `<strong>🔒 云端参谋已被安全护栏拦截：</strong>${escapeHtml(audit.note || audit.blocked_reason || 'local_only 物理断网保护已生效')}（本次保持 100% 本地离线讨论）`;
+      return;
+    }
+    el.style.borderColor = 'rgba(52,211,153,0.4)';
+    el.style.background = 'rgba(52,211,153,0.08)';
+    const redactionsTotal = Number(audit.total_redactions ?? audit.redactions_total ?? 0);
+    const charsOut = Number(audit.outbound_chars ?? audit.payload_chars ?? 0);
+    const costCny = Number(audit.cost_cny || 0);
+    el.innerHTML = `
+      <strong>🛡️ 云端参谋安全审计回执：</strong>
+      节点 <code>${escapeHtml(audit.advisor_node || '')}</code> · 只读建议模式（无写权限） ·
+      白名单出境：节点聚合性能 + 脱敏诉求 ·
+      脱敏拦截：<strong>${redactionsTotal}</strong> 处 ·
+      出境字数：${charsOut} 字符 · 本次耗费 ¥${costCny.toFixed(4)} ·
+      私密记忆 / 密钥 / 本地路径 / 对话原文：<strong>0 出境</strong>
+    `;
+  }
+
+  function openOrderConsultModal() {
+    const modal = document.getElementById('orderConsultModal');
+    if (!modal) return;
+    const sel = document.getElementById('consultCloudNodeSelect');
+    if (sel && Array.isArray(state.registry) && state.registry.length) {
+      const clouds = state.registry.filter(n => n.provider_type !== 'mlx_local' && n.enabled);
+      if (clouds.length) {
+        sel.innerHTML = clouds.map(n => `<option value="${escapeHtml(n.id)}">${escapeHtml(n.name)} 参谋</option>`).join('');
+      }
+    }
+    const wardEl = document.getElementById('consultWardSummary');
+    if (wardEl && state.wardStatus && state.wardStatus.summary_text) {
+      const firstLine = state.wardStatus.summary_text.split('\n').slice(0, 2).join(' · ');
+      wardEl.textContent = firstLine;
+    }
+    renderActiveOrders();
+    renderConsultLog();
+    modal.classList.add('open');
+  }
+
+  async function sendConsultMessage() {
+    const inp = document.getElementById('consultInput');
+    const btn = document.getElementById('sendConsultBtn');
+    const cloudCb = document.getElementById('consultCloudCheckbox');
+    const cloudSel = document.getElementById('consultCloudNodeSelect');
+    const msg = (inp?.value || '').trim();
+    if (!msg) return;
+
+    const activeChat = state.chats.find(c => c.id === state.activeChatId);
+    const activeSid = activeChat?.session_id || activeChat?.id || null;
+    const consultCloud = Boolean(cloudCb && cloudCb.checked);
+    const cloudAdvisorNode = cloudSel ? cloudSel.value : 'deepseek';
+
+    state.consultHistory.push({ role: 'user', content: msg });
+    inp.value = '';
+    renderConsultLog();
+    btn.disabled = true;
+    btn.textContent = consultCloud ? '本地+安全云端共商中…' : '本地大脑思考中…';
+
+    try {
+      const res = await api('/api/orders/consult', {
+        method: 'POST',
+        body: JSON.stringify({
+          message: msg,
+          conversation: state.consultHistory.slice(0, -1).map(m => ({ role: m.role, content: m.content })),
+          project_id: state.projectId,
+          session_id: activeSid,
+          consult_cloud: consultCloud,
+          cloud_advisor_node: cloudAdvisorNode,
+          skill_ids: state.mountedSkillIds || []
+        })
+      });
+      state.consultHistory.push({
+        role: 'assistant',
+        content: res.reply || '已收到你的想法，可继续细化或直接签发下方医嘱草案。',
+        cloudUsed: Boolean(res.cloud_security_audit && (res.cloud_security_audit.cloud_consulted || res.cloud_security_audit.sent))
+      });
+      renderConsultLog();
+      renderConsultSecurityAudit(res.cloud_security_audit);
+      renderConsultDraft(res.draft_order);
+      if (res.ward_status) state.wardStatus = res.ward_status;
+      if (typeof res.brain_specialization_count === 'number') {
+        state.brainSpecCount = res.brain_specialization_count;
+        renderActiveOrders();
+      }
+      if (consultCloud) refreshBillingSummary();
+      // Always uncheck cloud opt-in after each round so next turn defaults back to 100% local offline
+      if (cloudCb) cloudCb.checked = false;
+    } catch (e) {
+      showToast('医嘱共商失败: ' + e.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '发送讨论';
+    }
+  }
+
+  async function issueDraftOrder(scope) {
+    const txt = document.getElementById('consultDraftContent');
+    const content = (txt?.value || '').trim();
+    if (!content) {
+      showToast('医嘱草案为空');
+      return;
+    }
+    const activeChat = state.chats.find(c => c.id === state.activeChatId);
+    const activeSid = activeChat?.session_id || activeChat?.id || null;
+    try {
+      const res = await api('/api/orders', {
+        method: 'POST',
+        body: JSON.stringify({
+          content,
+          scope,
+          project_id: state.projectId,
+          session_id: scope === 'session' ? activeSid : null,
+          directives_override: state.latestDraftOrder?.directives || null,
+          source: 'consultative_order',
+          consultation_context: {
+            last_user_message: (state.consultHistory.filter(m => m.role === 'user').slice(-1)[0] || {}).content || '',
+            last_brain_reply: (state.consultHistory.filter(m => m.role === 'assistant').slice(-1)[0] || {}).content || ''
+          }
+        })
+      });
+      state.physicianOrders = res.orders || [];
+      if (typeof res.brain_specialization_count === 'number') {
+        state.brainSpecCount = res.brain_specialization_count;
+      }
+      renderActiveOrders();
+      showToast(scope === 'session'
+        ? '⏱ 临时医嘱已签发生效，并沉淀入本地大脑特化训练集！'
+        : '✅ 长期医嘱已签发生效，并沉淀入本地大脑特化训练集！');
+    } catch (e) {
+      showToast('签发医嘱失败: ' + e.message);
+    }
+  }
+
+  const openOrderConsultBtn = document.getElementById('openOrderConsultBtn');
+  if (openOrderConsultBtn) openOrderConsultBtn.onclick = openOrderConsultModal;
+  const closeOrderConsultBtn = document.getElementById('closeOrderConsultBtn');
+  if (closeOrderConsultBtn) closeOrderConsultBtn.onclick = () =>
+    document.getElementById('orderConsultModal').classList.remove('open');
+  const clearConsultChatBtn = document.getElementById('clearConsultChatBtn');
+  if (clearConsultChatBtn) clearConsultChatBtn.onclick = () => {
+    state.consultHistory = [];
+    renderConsultLog();
+    renderConsultDraft(null);
+    renderConsultSecurityAudit(null);
+  };
+  const sendConsultBtn = document.getElementById('sendConsultBtn');
+  if (sendConsultBtn) sendConsultBtn.onclick = sendConsultMessage;
+  const issueDraftStandingBtn = document.getElementById('issueDraftStandingBtn');
+  if (issueDraftStandingBtn) issueDraftStandingBtn.onclick = () => issueDraftOrder('standing');
+  const issueDraftSessionBtn = document.getElementById('issueDraftSessionBtn');
+  if (issueDraftSessionBtn) issueDraftSessionBtn.onclick = () => issueDraftOrder('session');
 
   // Close modals on backdrop click
   document.querySelectorAll('.modal-backdrop').forEach(bd => {

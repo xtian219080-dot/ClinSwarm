@@ -3,8 +3,8 @@ set -euo pipefail
 
 APP_NAME="Helix Luma"
 BUNDLE_ID="com.clinswarm.helixluma"
-VERSION="0.2.2"
-DMG_NAME="Helix-Luma-v0.1-macOS.dmg"
+VERSION="0.2.3"
+DMG_NAME="Helix-Luma-v0.2.3-macOS.dmg"
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 DIST_DIR="$ROOT_DIR/dist"
@@ -41,6 +41,8 @@ cp "$ROOT_DIR/requirements.txt" "$APP_SRC_DIR/"
 cp -R "$ROOT_DIR/kernel" "$APP_SRC_DIR/"
 cp -R "$ROOT_DIR/plugins" "$APP_SRC_DIR/"
 cp -R "$ROOT_DIR/static" "$APP_SRC_DIR/"
+mkdir -p "$APP_SRC_DIR/scripts"
+cp "$ROOT_DIR/scripts/export_pacemaker_dpo.py" "$APP_SRC_DIR/scripts/"
 find "$APP_SRC_DIR" -name "__pycache__" -type d -exec rm -rf {} +
 
 echo "==> Writing Info.plist..."
@@ -68,7 +70,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
   <key>CFBundleShortVersionString</key>
   <string>${VERSION}</string>
   <key>CFBundleVersion</key>
-  <string>1</string>
+  <string>23</string>
   <key>LSMinimumSystemVersion</key>
   <string>12.0</string>
   <key>NSHighResolutionCapable</key>

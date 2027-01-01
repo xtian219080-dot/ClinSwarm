@@ -431,7 +431,7 @@ def test_v022_frontend_html_contains_all_required_controls():
         "expertOverrideModal",
         "pacemakerApprovalModal",
         "workingMemoryBadge",
-        "ClinSwarm v0.2.2",
+        "ClinSwarm v0.2.",
     ):
         assert token in html, f"Missing expected v0.2.2 UI token: {token}"
     # Forced category tabs removed in MC Creative Mode

@@ -338,6 +338,7 @@ class DoctorsAdapter:
         max_tokens: int = 1024,
         node_id: str = "local_mlx",
         history_messages: Optional[List[Dict[str, str]]] = None,
+        images: Optional[List[Dict[str, str]]] = None,
     ) -> NodeCallResult:
         t0 = time.perf_counter()
         spec = get_node_spec(node_id) or get_node_spec("local_mlx")
@@ -380,14 +381,24 @@ class DoctorsAdapter:
         else:
             active_model = settings.mlx_model
 
-        messages: List[Dict[str, str]] = [{"role": "system", "content": system_prompt}]
+        base_messages: List[Dict[str, Any]] = [{"role": "system", "content": system_prompt}]
         if history_messages:
             for msg in history_messages:
                 role = str(msg.get("role", "")).strip()
                 content = str(msg.get("content", "")).strip()
                 if role in ("user", "assistant") and content:
-                    messages.append({"role": role, "content": content})
-        messages.append({"role": "user", "content": prompt})
+                    base_messages.append({"role": role, "content": content})
+
+        valid_images = [
+            img for img in (images or []) if isinstance(img, dict) and str(img.get("data_url", "")).startswith("data:image/")
+        ]
+        if valid_images:
+            content_parts: List[Dict[str, Any]] = [{"type": "text", "text": prompt}]
+            for img in valid_images[:4]:
+                content_parts.append({"type": "image_url", "image_url": {"url": img["data_url"]}})
+            messages = base_messages + [{"role": "user", "content": content_parts}]
+        else:
+            messages = base_messages + [{"role": "user", "content": prompt}]
 
         payload = {
             "model": active_model,
@@ -399,6 +410,12 @@ class DoctorsAdapter:
             # 90s timeout + trust_env=False to prevent system proxy 503 on 127.0.0.1
             async with httpx.AsyncClient(timeout=timeout_sec or 90.0, trust_env=False) as client:
                 resp = await client.post(url, json=payload)
+                # Graceful fallback to text-only if local MLX server is running a text-only checkpoint
+                if resp.status_code in (400, 422) and valid_images:
+                    logger.info("Local MLX model %s rejected multimodal payload (%s); falling back to text-only", active_model, resp.status_code)
+                    text_only_payload = dict(payload)
+                    text_only_payload["messages"] = base_messages + [{"role": "user", "content": prompt}]
+                    resp = await client.post(url, json=text_only_payload)
                 if resp.status_code != 200:
                     err_detail = f"MLX HTTP {resp.status_code} (model={active_model}): {resp.text[:200]}"
                     logger.error(err_detail)

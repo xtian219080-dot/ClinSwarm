@@ -18,6 +18,7 @@ import time
 import uuid
 from typing import Any, AsyncGenerator, Dict, List, Optional
 
+from kernel.billing import record_billing_entry
 from kernel.config import KernelSettings, load_settings
 from kernel.doctors_adapter import DoctorsAdapter, NodeCallResult
 from kernel.evolution import (
@@ -31,6 +32,7 @@ from kernel.evolution import (
 )
 from kernel.extensions import ExtensionBus
 from kernel.memory import build_cloud_context, sanitize_for_cloud
+from kernel.multimodal import prepare_multimodal_context
 from kernel.orchestrator import (
     plan_dynamic_formation,
     propagate_backward_gradient,
@@ -39,9 +41,11 @@ from kernel.orchestrator import (
     run_blind_parallel,
     run_discussion_parallel,
     run_isolated_parallel,
+    run_local_distill,
     run_minions_funnel_step,
     run_solo,
 )
+from kernel.orders import build_local_ward_status_summary, merge_active_order_directives
 from kernel.pacemaker_rl import maybe_apply_epsilon_exploration, record_pacemaker_episode
 from kernel.plugin_loader import PluginRegistry
 from kernel.registry import is_local_mlx_node, list_registry_nodes
@@ -235,6 +239,7 @@ class SwarmRouter:
         human_initial_judgment: str = "",
         settings_override: Optional[KernelSettings] = None,
         session_id: Optional[str] = None,
+        attachment_ids: Optional[List[str]] = None,
     ) -> AsyncGenerator[Dict[str, Any], None]:
         """Execute a Chat or Swarm task and yield real-time SSE telemetry events."""
         settings = settings_override or load_settings()
@@ -242,6 +247,8 @@ class SwarmRouter:
         effective_mode = self._resolve_effective_mode(
             prompt, mode, plugin_id, skill_ids, human_hypothesis, human_initial_judgment
         )
+        if attachment_ids and mode == "auto":
+            effective_mode = "swarm"
         run_id = f"run-{uuid.uuid4().hex[:8]}"
         t_start = time.perf_counter()
         spent_cny = 0.0
@@ -307,12 +314,33 @@ class SwarmRouter:
         # Hard BBB local_only gate: if ANY active skill declares local_only, block ALL cloud API calls!
         local_only_locked = self.skills.requires_local_only(active_skills)
 
+        # Multimodal Attachment Ingestion (docs / images / video keyframes / audio)
+        mm_ctx = await prepare_multimodal_context(
+            attachment_ids=attachment_ids,
+            adapter=self.adapter,
+            settings=settings,
+            local_only_locked=local_only_locked,
+            will_use_cloud=not local_only_locked,
+        )
+        mm_doc_context = str(mm_ctx.get("doc_context") or "")
+        mm_vision_images = list(mm_ctx.get("vision_images") or [])
+        mm_summary_label = str(mm_ctx.get("summary_label") or "")
+        mm_history_tag = str(mm_ctx.get("history_tag") or "")
+        prompt_for_memory = f"{mm_history_tag} {prompt}".strip() if mm_history_tag else prompt
+
+        # Physician Orders (immediate standing & session orders — executable directives + prompt constraint)
+        active_orders, order_directives, orders_block = merge_active_order_directives(
+            project_id=project_id,
+            session_id=persistent_session_id or None,
+        )
+
         # Active Dual-RAG: retrieve top 1~2 relevant historical pitfalls from error_kb.jsonl
         pitfalls = retrieve_pitfall_warnings(prompt, k=2) if effective_mode == "swarm" else []
 
-        # BBB sanitization of user prompt before any cloud usage
+        # BBB sanitization of user prompt + multimodal extracted text before any cloud usage
         safe_user_prompt, prompt_redactions = sanitize_for_cloud(prompt, strict_reject=False)
-        redactions = prompt_redactions + history_redactions + summary_redactions
+        safe_mm_context, mm_redactions = sanitize_for_cloud(mm_doc_context, strict_reject=False)
+        redactions = prompt_redactions + history_redactions + summary_redactions + mm_redactions
         shared_ctx = build_cloud_context(project_id=project_id)
 
         yield {
@@ -332,6 +360,9 @@ class SwarmRouter:
                 "total_history_turns": total_history_turns,
                 "has_rolling_summary": has_rolling_summary,
                 "working_memory_label": working_memory_label,
+                "active_orders_count": len(active_orders),
+                "attachments_count": int(mm_ctx.get("count") or 0),
+                "multimodal_label": mm_summary_label,
             },
         }
         if active_skills:
@@ -359,8 +390,10 @@ class SwarmRouter:
             },
         }
 
-        # Build Skill + Active Dual-RAG + Human Hypothesis blackboard context
+        # Build Skill + Active Dual-RAG + Physician Orders + Human Hypothesis blackboard context
         blackboard_parts: List[str] = []
+        if orders_block:
+            blackboard_parts.append(orders_block)
         if active_skills:
             sk_lines = [f"- [{s.name} ({s.bbb_scope})]: {s.principle}" for s in active_skills]
             blackboard_parts.append("【已唤醒 Skill 质粒策略】\n" + "\n".join(sk_lines))
@@ -383,13 +416,16 @@ class SwarmRouter:
                 "event": "node_update",
                 "data": {"node_id": "local_mlx", "status": "running", "stage": "local_only_closed_loop", "latency_ms": 0, "cost_cny": 0.0},
             }
-            local_prompt = f"{blackboard_text}\n\n【人类任务（物理断网本地执行）】\n{prompt}"
+            mm_part = f"\n\n【本地多模态附件内容】\n{mm_doc_context}" if mm_doc_context else ""
+            local_prompt = f"{blackboard_text}{mm_part}\n\n【人类任务（物理断网本地执行）】\n{prompt}"
             local_sys = "你是 Helix • Luma 本地大脑。当前处于 BBB local_only 物理断网闭环，请直接输出严谨、高提纯的最终答案。"
             if rolling_summary:
                 local_sys += f"\n\n【更早对话滚动摘要】\n{rolling_summary}"
             local_kwargs: Dict[str, Any] = {}
             if local_history_messages:
                 local_kwargs["history_messages"] = local_history_messages
+            if mm_vision_images:
+                local_kwargs["images"] = mm_vision_images
             local_res = await self.adapter.call_local_mlx(
                 prompt=local_prompt,
                 system_prompt=local_sys,
@@ -424,7 +460,7 @@ class SwarmRouter:
             if persistent_session_id and local_res.ok:
                 self.sessions.append_turn(
                     session_id=persistent_session_id,
-                    user_message=prompt,
+                    user_message=prompt_for_memory,
                     assistant_answer=final_md,
                     mode="local_only",
                     project_id=project_id,
@@ -436,6 +472,13 @@ class SwarmRouter:
                     window_turns=SLIDING_WINDOW_TURNS,
                 )
             total_ms = int((time.perf_counter() - t_start) * 1000)
+            local_strengths = [
+                working_memory_label,
+                "🔒 BBB `local_only` 硬拦截生效：100% 物理断网闭环，零云端 API 请求。",
+                "ATP 预算消耗 ¥0.0000。",
+            ]
+            if mm_summary_label:
+                local_strengths.insert(1, f"📎 {mm_summary_label}（纯本地解析）")
             yield {
                 "event": "diagnostic",
                 "data": {
@@ -446,16 +489,14 @@ class SwarmRouter:
                     "limit_cny": limit_cny,
                     "ok_nodes": 1 if local_res.ok else 0,
                     "total_nodes": 1,
+                    "active_orders_count": len(active_orders),
+                    "attachments_count": int(mm_ctx.get("count") or 0),
                     "history_turns_loaded": history_turns_loaded,
                     "total_history_turns": total_history_turns,
                     "has_rolling_summary": has_rolling_summary,
                     "rolling_summary_chars": len(rolling_summary),
                     "working_memory_label": working_memory_label,
-                    "strengths": [
-                        working_memory_label,
-                        "🔒 BBB `local_only` 硬拦截生效：100% 物理断网闭环，零云端 API 请求。",
-                        "ATP 预算消耗 ¥0.0000。",
-                    ],
+                    "strengths": local_strengths,
                     "weaknesses": [f"本地 MLX 报错：{local_error_detail}"] if local_error_detail else [],
                 },
             }
@@ -470,6 +511,7 @@ class SwarmRouter:
                     "contract": contract_text,
                     "disagreements": [],
                     "active_skill_ids": [s.id for s in active_skills],
+                    "active_orders_count": len(active_orders),
                     "edges_used": [{"edge": "local_mlx->local_only", "latency_ms": local_res.latency_ms, "cost_cny": 0.0}],
                     "nodes_used": ["local_mlx"],
                     "history_turns_loaded": history_turns_loaded,
@@ -559,8 +601,10 @@ class SwarmRouter:
             except Exception as exc:
                 yield {"event": "plugin_result", "data": {"plugin_id": plugin_id, "error": str(exc)}}
 
-        # Select target cloud & local worker nodes from Universal Compute Registry + settings + rules
+        # Select target cloud & local worker nodes from Universal Compute Registry + settings + rules + orders
         pruned = set(rules.get("pruned_nodes", []))
+        avoid_from_orders = set(order_directives.get("avoid_nodes") or [])
+        blocked_nodes = pruned | avoid_from_orders
         default_nodes: List[str] = rules.get("routing", {}).get("default_swarm_nodes", ["deepseek", "mimo", "kimi"])
         reg_nodes = list_registry_nodes()
         reg_cloud_ids = [n.id for n in reg_nodes if n.provider_type != "mlx_local"]
@@ -570,21 +614,25 @@ class SwarmRouter:
             if n.provider_type == "mlx_local"
             and n.enabled
             and settings.enabled_nodes.get(n.id, n.enabled)
-            and n.id not in pruned
+            and n.id not in blocked_nodes
         ]
 
         active_cloud_nodes = [
             n
             for n in default_nodes
-            if settings.enabled_nodes.get(n, False) and n not in pruned and n != "local_mlx"
+            if settings.enabled_nodes.get(n, False) and n not in blocked_nodes and n != "local_mlx"
         ]
         for cid in reg_cloud_ids:
-            if cid not in active_cloud_nodes and cid not in pruned and settings.enabled_nodes.get(cid, False):
+            if cid not in active_cloud_nodes and cid not in blocked_nodes and settings.enabled_nodes.get(cid, False):
                 if len(active_cloud_nodes) < 3:
                     active_cloud_nodes.append(cid)
 
         if effective_mode == "chat":
             active_cloud_nodes = active_cloud_nodes[:1]
+        if not active_cloud_nodes:
+            active_cloud_nodes = [
+                n for n, on in settings.enabled_nodes.items() if on and n != "local_mlx" and n not in blocked_nodes
+            ][: (1 if effective_mode == "chat" else 3)]
         if not active_cloud_nodes:
             active_cloud_nodes = [
                 n for n, on in settings.enabled_nodes.items() if on and n != "local_mlx" and n not in pruned
@@ -595,20 +643,27 @@ class SwarmRouter:
         if evo_hooks_ctx:
             blackboard_text = (blackboard_text + "\n\n" if blackboard_text else "") + f"【热挂载进化插件策略】\n{evo_hooks_ctx}"
 
-        # Stage 2: Dynamic Serial/Parallel Hybrid DAG + 16GB Guard + Hard Budget Fuse
+        # Stage 2: Dynamic Serial/Parallel Hybrid DAG (1~4 layers) + 16GB Guard + Hard Budget Fuse
         cloud_results: List[NodeCallResult] = []
         edges_used: List[Dict[str, Any]] = []
         formation_trace: List[Dict[str, Any]] = []
         textual_gradient = ""
         discussion_synthesis = ""
+        distilled_output = ""
         memory_guard_any = False
         fuse_tripped_msg: Optional[str] = None
         slow_nodes: List[str] = []
-        slow_threshold = int(rules.get("routing", {}).get("slow_node_threshold_ms", 4500))
+        slow_threshold = int(rules.get("routing", {}).get("slow_node_threshold_ms", 15000))
 
         # Clean cloud prompts (ZERO internal architecture jargon)
         safe_blackboard, _ = sanitize_for_cloud(blackboard_text, strict_reject=False)
         compressed_blackboard = await propagate_forward_compress(safe_blackboard, self.adapter, settings)
+        compressed_mm = (
+            await propagate_forward_compress(safe_mm_context, self.adapter, settings, threshold_chars=4800)
+            if safe_mm_context
+            else ""
+        )
+        mm_prompt_block = f"【多模态附件解析内容】\n{compressed_mm}\n\n" if compressed_mm else ""
         summary_block = f"\n【更早对话滚动摘要】\n{safe_rolling_summary}" if safe_rolling_summary else ""
         if effective_mode == "chat":
             cloud_system = (
@@ -617,11 +672,17 @@ class SwarmRouter:
                 + summary_block
                 + (f"\n{compressed_blackboard}" if compressed_blackboard else "")
             )
-            cloud_prompt = safe_user_prompt
+            cloud_prompt = f"{mm_prompt_block}{safe_user_prompt}"
+            if order_directives.get("prefer_local_for_simple") and available_local_nodes:
+                chat_target = [available_local_nodes[0]]
+                chat_rationale = "遵循医师医嘱：轻量对话直连本地 MLX（¥0）"
+            else:
+                chat_target = active_cloud_nodes[:1] or available_local_nodes[:1]
+                chat_rationale = "轻量对话直连单节点"
             formation_plan = {
                 "source": "chat_direct",
-                "rationale": "轻量对话直连单节点",
-                "steps": [{"layer": 1, "primitive": "SOLO", "nodes": active_cloud_nodes[:1], "goal": "自然语言直接回复"}],
+                "rationale": chat_rationale,
+                "steps": [{"layer": 1, "primitive": "SOLO", "nodes": chat_target, "goal": "自然语言直接回复"}],
             }
         else:
             cloud_system = (
@@ -632,9 +693,17 @@ class SwarmRouter:
                 + (f"\n{compressed_blackboard}" if compressed_blackboard else "")
             )
             safe_contract, _ = sanitize_for_cloud(contract_text, strict_reject=False)
-            cloud_prompt = (f"{safe_contract}\n\n" if safe_contract else "") + safe_user_prompt
+            cloud_prompt = (
+                (f"{safe_contract}\n\n" if safe_contract else "")
+                + mm_prompt_block
+                + safe_user_prompt
+            )
 
             playbook_hints = retrieve_playbook_hints(prompt, k=2)
+            ward_summary = build_local_ward_status_summary(
+                project_id=project_id,
+                session_id=persistent_session_id or None,
+            )
             formation_plan = await plan_dynamic_formation(
                 prompt=prompt,
                 available_cloud_nodes=active_cloud_nodes,
@@ -645,6 +714,9 @@ class SwarmRouter:
                 recent_turns=recent_turns,
                 available_local_nodes=available_local_nodes,
                 evolution_hooks_context=evo_hooks_ctx,
+                physician_orders_block=orders_block,
+                order_directives=order_directives,
+                ward_telemetry_hint=ward_summary.get("summary_text", ""),
             )
             formation_plan = maybe_apply_epsilon_exploration(
                 prompt=prompt,
@@ -656,17 +728,17 @@ class SwarmRouter:
         yield {"event": "formation_plan", "data": formation_plan}
 
         try:
-            for step_idx, step in enumerate(formation_plan.get("steps", [])[:3], start=1):
+            for step_idx, step in enumerate(formation_plan.get("steps", [])[:4], start=1):
                 self.check_budget_fuse(spent_cny, limit_cny)
                 prim = str(step.get("primitive", "BLIND_PARALLEL")).upper()
                 pmode = step.get("parallel_mode")
                 if prim == "DISCUSSION_PARALLEL" or pmode == "discussion":
                     prim = "DISCUSSION_PARALLEL"
                     pmode = "discussion"
-                elif prim in ("BLIND_PARALLEL", "PARALLEL"):
+                elif prim in ("BLIND_PARALLEL", "ISOLATED_PARALLEL", "PARALLEL"):
                     prim = "BLIND_PARALLEL"
                     pmode = "isolated"
-                step_nodes = list(step.get("nodes") or active_cloud_nodes)
+                step_nodes = list(step.get("nodes") or active_cloud_nodes or available_local_nodes or ["local_mlx"])
                 step_goal = str(step.get("goal") or prim)
                 step_t0 = time.perf_counter()
 
@@ -744,10 +816,24 @@ class SwarmRouter:
                     step_results = [critic_res]
                     if critic_res.ok and critic_res.content:
                         textual_gradient = await propagate_backward_gradient(critic_res.content, self.adapter, settings)
+                elif prim == "LOCAL_DISTILL":
+                    distill_res = await run_local_distill(
+                        node_id=step_nodes[0] if step_nodes else "local_mlx",
+                        original_prompt=safe_user_prompt,
+                        upstream_results=cloud_results,
+                        adapter=self.adapter,
+                        settings=settings,
+                        history_messages=local_history_messages or None,
+                        rolling_summary=rolling_summary,
+                        physician_orders_block=orders_block,
+                    )
+                    step_results = [distill_res]
+                    if distill_res.ok and distill_res.content.strip():
+                        distilled_output = distill_res.content.strip()
                 elif prim == "MINIONS_FUNNEL":
                     funnel_res = await run_minions_funnel_step(safe_user_prompt, self.adapter, settings)
                     if funnel_res.ok and funnel_res.content:
-                        cloud_prompt = f"前向脱水要点：\n{funnel_res.content}\n\n原始问题：\n{safe_user_prompt}"
+                        cloud_prompt = f"前向脱水要点：\n{funnel_res.content}\n\n{mm_prompt_block}原始问题：\n{safe_user_prompt}"
                     step_results = [funnel_res]
                 else:
                     iso_out = await run_isolated_parallel(
@@ -766,16 +852,27 @@ class SwarmRouter:
 
                 step_node_timings: List[Dict[str, Any]] = []
                 for res in step_results:
-                    if prim != "MINIONS_FUNNEL":
+                    if prim not in ("MINIONS_FUNNEL", "LOCAL_DISTILL"):
+                        cloud_results.append(res)
+                    elif prim == "LOCAL_DISTILL" and not cloud_results:
                         cloud_results.append(res)
                     spent_cny = round(spent_cny + res.cost_cny, 6)
+                    node_is_local = is_local_mlx_node(res.node_id)
+                    record_billing_entry(
+                        node_id=res.node_id,
+                        cost_cny=res.cost_cny,
+                        tokens_est=res.tokens_est,
+                        source=f"swarm:{prim.lower()}",
+                        run_id=run_id,
+                        is_local=node_is_local,
+                    )
                     step_node_timings.append(
                         {
                             "node_id": res.node_id,
                             "latency_ms": res.latency_ms,
                             "ok": res.ok,
                             "cost_cny": res.cost_cny,
-                            "is_local": is_local_mlx_node(res.node_id),
+                            "is_local": node_is_local,
                         }
                     )
 
@@ -874,9 +971,10 @@ class SwarmRouter:
             local_error_detail=local_error_detail,
             active_skills=active_skills,
             pitfalls=pitfalls,
+            distilled_output=distilled_output,
         )
         if discussion_synthesis:
-            final_markdown += f"\n\n#### 💬 共享黑板讨论汇总（本地 Gemma 4 收口）\n> {discussion_synthesis}"
+            final_markdown += f"\n\n#### 💬 共享黑板讨论汇总（本地模型收口）\n> {discussion_synthesis}"
         if textual_gradient:
             final_markdown += f"\n\n#### 🔬 对抗挑刺文本梯度\n> {textual_gradient}"
 
@@ -884,7 +982,7 @@ class SwarmRouter:
         if persistent_session_id:
             self.sessions.append_turn(
                 session_id=persistent_session_id,
-                user_message=prompt,
+                user_message=prompt_for_memory,
                 assistant_answer=final_markdown,
                 mode=effective_mode,
                 project_id=project_id,
@@ -934,6 +1032,10 @@ class SwarmRouter:
         # Stage 4: Diagnostic Health Checkup
         strengths: List[str] = [working_memory_label]
         weaknesses: List[str] = []
+        if mm_summary_label:
+            strengths.append(f"📎 {mm_summary_label}（已安全注入分析链路）。")
+        if active_orders:
+            strengths.append(f"🩺 已实时执行 {len(active_orders)} 条生效医嘱（直达编排起搏器与路由约束）。")
         if redactions > 0:
             strengths.append(f"血脑屏障（BBB）成功脱敏拦截 {redactions} 处私密指纹，零私密数据出境。")
         else:
@@ -945,6 +1047,8 @@ class SwarmRouter:
                 tag = f"[{pm}]" if pm and pm != "serial" else ""
                 chain_parts.append(f"L{s['step']}:{s['primitive']}{tag}({s['wall_ms']}ms)")
             strengths.append(f"动态串并融合 DAG：{' → '.join(chain_parts)}。")
+        if distilled_output:
+            strengths.append("⚗️ 本地模型蒸馏收口完成（¥0 融合前序多路结论）。")
         if memory_guard_any:
             strengths.append("🛡️ 16GB 统一内存保护生效：检测到 ≥2 个本地 MLX 模型，本地分支已自动串行排队防 Swap。")
         if formation_plan.get("exploration_forced"):
@@ -970,7 +1074,7 @@ class SwarmRouter:
             slowest = slow_nodes[0]
             proposal_created = create_proposal(
                 title=f"修剪慢节点 {self.adapter.get_display_name(slowest)}",
-                rationale=f"在任务 {run_id} 中节点 {slowest} 响应偏慢成为木桶短板，建议降低其突触权重并移出默认并发组。",
+                rationale=f"在任务 {run_id} 中节点 {slowest} 响应偏慢（阈值 {slow_threshold}ms）成为木桶短板，建议降低其突触权重并移出默认并发组。",
                 patch={"prune_node": slowest},
                 source="system_diagnostic",
                 project_id=project_id,
@@ -991,6 +1095,7 @@ class SwarmRouter:
                 "limit_cny": limit_cny,
                 "ok_nodes": ok_count,
                 "total_nodes": len(active_cloud_nodes),
+                "active_orders_count": len(active_orders),
                 "history_turns_loaded": history_turns_loaded,
                 "total_history_turns": total_history_turns,
                 "has_rolling_summary": has_rolling_summary,
@@ -1020,6 +1125,7 @@ class SwarmRouter:
                 "formation_plan": formation_plan,
                 "textual_gradient": textual_gradient,
                 "active_skill_ids": [s.id for s in active_skills],
+                "active_orders_count": len(active_orders),
                 "pitfall_warnings": pitfalls,
                 "edges_used": edges_used,
                 "nodes_used": [r.node_id for r in cloud_results],
@@ -1051,6 +1157,7 @@ class SwarmRouter:
         local_error_detail: Optional[str] = None,
         active_skills: Optional[List[SkillPlasmid]] = None,
         pitfalls: Optional[List[Dict[str, Any]]] = None,
+        distilled_output: str = "",
     ) -> str:
         """Purify multi-node outputs into ONE clean deliverable."""
         parts: List[str] = []
@@ -1062,7 +1169,20 @@ class SwarmRouter:
             parts.append(str(plugin_payload["slide_markdown"]))
 
         valid = [r for r in cloud_results if r.ok and r.content.strip()]
-        if valid:
+        if distilled_output and distilled_output.strip():
+            parts.append(f"### ⚗️ 本地蒸馏提纯交付\n\n{distilled_output.strip()}")
+            if len(valid) >= 2:
+                peer_notes = []
+                for peer in valid[:4]:
+                    first_line = next(
+                        (ln.strip() for ln in peer.content.splitlines() if ln.strip() and not ln.startswith("[")),
+                        peer.content.strip()[:120],
+                    )
+                    label = self.adapter.get_display_name(peer.node_id)
+                    peer_notes.append(f"- **{label} 上游要点**：{first_line[:140]}")
+                if peer_notes:
+                    parts.append("\n#### 多路原始来源摘录\n" + "\n".join(peer_notes))
+        elif valid:
             primary = max(valid, key=lambda r: len(r.content))
             if mode == "chat" or len(valid) == 1:
                 parts.append(primary.content.strip())

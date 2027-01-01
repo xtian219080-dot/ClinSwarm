@@ -29,6 +29,8 @@ PROPOSALS_PATH = DATA_DIR / "proposals.json"
 DISTILL_PATH = DATA_DIR / "distill_samples.jsonl"
 LORA_DIR = BASE_DIR / "lora_adapters"
 
+MAX_PENDING_PROPOSALS = 4
+
 DEFAULT_RULES: Dict[str, Any] = {
     "generation": 1,
     "updated_at": 0,
@@ -37,7 +39,7 @@ DEFAULT_RULES: Dict[str, Any] = {
         "default_swarm_nodes": ["deepseek", "mimo", "kimi"],
         "contract_lock_node": "local_mlx",
         "synthesis_strategy": "purified_single_slide",
-        "slow_node_threshold_ms": 4500,
+        "slow_node_threshold_ms": 15000,
     },
     "synapse_weights": {
         "local_mlx->contract": 0.92,
@@ -108,7 +110,10 @@ def list_proposals(status: Optional[str] = None) -> List[Dict[str, Any]]:
     ensure_evolution_files()
     items = _read_json(PROPOSALS_PATH, [])
     if status:
-        return [p for p in items if p.get("status") == status]
+        filtered = [p for p in items if p.get("status") == status]
+        if status == "pending":
+            return filtered[:MAX_PENDING_PROPOSALS]
+        return filtered
     return items
 
 
@@ -172,6 +177,13 @@ def _compute_diff(before: Dict[str, Any], after: Dict[str, Any]) -> str:
     return "".join(diff) or "(无结构变化)"
 
 
+def _patch_fingerprint(patch: Dict[str, Any]) -> str:
+    try:
+        return json.dumps(patch or {}, ensure_ascii=False, sort_keys=True)
+    except Exception:
+        return str(patch)
+
+
 def create_proposal(
     title: str,
     rationale: str,
@@ -179,27 +191,66 @@ def create_proposal(
     source: str = "system_diagnostic",
     project_id: str = "global",
 ) -> Dict[str, Any]:
-    """Create a pending Evolution Proposal WITHOUT touching `rules.json`."""
+    """Create a pending Evolution Proposal WITHOUT touching `rules.json`.
+
+    v0.2.3 queue hygiene:
+    - Deduplicates identical pending patches in-place (refreshes rationale & timestamp).
+    - Keeps at most `MAX_PENDING_PROPOSALS` (4) newest pending proposals; older excess
+      pending items are automatically marked `superseded` so the queue never floods.
+    """
     ensure_evolution_files()
     current = get_rules()
     preview = _apply_patch_preview(current, patch)
     diff_text = _compute_diff(current, preview)
 
-    proposal = {
-        "id": f"prop-{uuid.uuid4().hex[:8]}",
-        "title": title,
-        "rationale": rationale,
-        "source": source,
-        "project_id": project_id,
-        "patch": patch,
-        "diff": diff_text,
-        "status": "pending",
-        "created_at": time.time(),
-        "decided_at": None,
-        "decided_by": None,
-    }
     proposals = _read_json(PROPOSALS_PATH, [])
-    proposals.insert(0, proposal)
+    fp = _patch_fingerprint(patch)
+    now_ts = time.time()
+
+    # Deduplicate existing pending proposal with identical patch
+    existing_idx = next(
+        (
+            i
+            for i, p in enumerate(proposals)
+            if p.get("status") == "pending" and _patch_fingerprint(p.get("patch") or {}) == fp
+        ),
+        None,
+    )
+    if existing_idx is not None:
+        proposal = proposals.pop(existing_idx)
+        proposal["title"] = title
+        proposal["rationale"] = rationale
+        proposal["source"] = source
+        proposal["project_id"] = project_id
+        proposal["diff"] = diff_text
+        proposal["created_at"] = now_ts
+        proposals.insert(0, proposal)
+    else:
+        proposal = {
+            "id": f"prop-{uuid.uuid4().hex[:8]}",
+            "title": title,
+            "rationale": rationale,
+            "source": source,
+            "project_id": project_id,
+            "patch": patch,
+            "diff": diff_text,
+            "status": "pending",
+            "created_at": now_ts,
+            "decided_at": None,
+            "decided_by": None,
+        }
+        proposals.insert(0, proposal)
+
+    # Enforce hard cap of MAX_PENDING_PROPOSALS (4) newest pending items
+    pending_seen = 0
+    for item in proposals:
+        if item.get("status") == "pending":
+            pending_seen += 1
+            if pending_seen > MAX_PENDING_PROPOSALS:
+                item["status"] = "superseded"
+                item["decided_at"] = now_ts
+                item["decided_by"] = "auto_queue_cap"
+
     _write_json(PROPOSALS_PATH, proposals[:100])
     return proposal
 

@@ -17,6 +17,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, Response, Streami
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from kernel.billing import ensure_billing_file, get_billing_summary
 from kernel.config import BASE_DIR, DATA_DIR, KernelSettings, load_settings, save_settings
 from kernel.doctors_adapter import DoctorsAdapter
 from kernel.evolution import (
@@ -54,6 +55,23 @@ from kernel.memory import (
     ensure_memory_files,
     list_private_memory,
     list_shared_memory,
+)
+from kernel.multimodal import (
+    delete_attachment,
+    ensure_uploads_dir,
+    get_attachment_record,
+    ingest_attachment,
+)
+from kernel.orders import (
+    build_local_ward_status_summary,
+    consult_on_physician_order,
+    count_brain_specialization_samples,
+    delete_physician_order,
+    ensure_order_files,
+    issue_physician_order,
+    list_brain_specialization_samples,
+    list_physician_orders,
+    stop_physician_order,
 )
 from kernel.pacemaker_rl import (
     PAIN_TAG_LABELS,
@@ -147,6 +165,9 @@ async def lifespan(_app: FastAPI):
     ensure_evolution_files()
     ensure_registry_file()
     ensure_pacemaker_files()
+    ensure_order_files()
+    ensure_uploads_dir()
+    ensure_billing_file()
     _ensure_projects()
     # Auto-resume unfinished SQLite MinionS batch jobs after restart/sleep
     if os.environ.get("HELIX_LUMA_SKIP_AUTO_RESUME", "0") != "1":
@@ -157,7 +178,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Helix • Luma (ClinSwarm Studio v0.2.2)", version="0.2.2", lifespan=lifespan)
+app = FastAPI(title="Helix • Luma (ClinSwarm Studio v0.2.3)", version="0.2.3", lifespan=lifespan)
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
@@ -177,6 +198,7 @@ class StreamTaskRequest(BaseModel):
     project_id: str = Field(default="global")
     plugin_id: Optional[str] = None
     skill_ids: List[str] = Field(default_factory=list)
+    attachment_ids: List[str] = Field(default_factory=list)
     human_hypothesis: str = Field(default="")
     approved_contract: str = Field(default="")
     human_initial_judgment: str = Field(default="")
@@ -280,7 +302,7 @@ async def api_bootstrap() -> Dict[str, Any]:
     pm_preview = preview_pacemaker_rule_update()
     return {
         "app": "Helix • Luma",
-        "version": "ClinSwarm Studio v0.2.2",
+        "version": "ClinSwarm Studio v0.2.3",
         "settings": settings.model_dump(),
         "nodes_status": nodes,
         "registry": [n.model_dump() for n in list_registry_nodes()],
@@ -293,7 +315,11 @@ async def api_bootstrap() -> Dict[str, Any]:
         "rules": get_rules(),
         "rules_history": get_rules_history(),
         "routing_weights": get_routing_weights(),
-        "proposals": list_proposals(),
+        "proposals": list_proposals(status="pending"),
+        "physician_orders": list_physician_orders(active_only=True),
+        "ward_status": build_local_ward_status_summary(),
+        "brain_specialization_count": count_brain_specialization_samples(),
+        "billing": get_billing_summary(),
         "error_kb": list_error_kb(limit=20),
         "playbook_count": len(list_playbook(limit=500)),
         "dpo_count": len(list_dpo_preferences(limit=500)),
@@ -334,6 +360,7 @@ async def api_stream(req: StreamTaskRequest) -> StreamingResponse:
                 approved_contract=req.approved_contract,
                 human_initial_judgment=req.human_initial_judgment,
                 session_id=req.session_id,
+                attachment_ids=req.attachment_ids,
             ):
                 event_name = ev.get("event", "message")
                 payload = json.dumps(ev.get("data", {}), ensure_ascii=False)
@@ -540,7 +567,10 @@ async def api_evolution_state() -> Dict[str, Any]:
         "rules": get_rules(),
         "rules_history": get_rules_history(),
         "routing_weights": get_routing_weights(),
-        "proposals": list_proposals(),
+        "proposals": list_proposals(status="pending"),
+        "physician_orders": list_physician_orders(active_only=True),
+        "ward_status": build_local_ward_status_summary(),
+        "brain_specialization_count": count_brain_specialization_samples(),
         "error_kb": list_error_kb(limit=30),
         "evolution_dataset_count": len(list_evolution_dataset(limit=500)),
         "teaching_cases": list_teaching_cases(limit=30),
@@ -1124,5 +1154,194 @@ async def api_rename_session(session_id: str, req: SessionRenameRequest) -> Dict
 async def api_delete_session(session_id: str) -> Dict[str, Any]:
     deleted = session_store.delete_session(session_id)
     return {"deleted": deleted, "session_id": session_id}
+
+
+# --- Physician Orders (Immediate Sovereignty) + Consultative Order Dialog (`/api/orders`) ---
+
+class PhysicianOrderIssueRequest(BaseModel):
+    content: str = Field(..., min_length=1, max_length=2000)
+    scope: Literal["standing", "session"] = "standing"
+    project_id: str = Field(default="global")
+    session_id: Optional[str] = None
+    directives_override: Optional[Dict[str, Any]] = None
+    source: str = Field(default="direct_order")
+    consultation_context: Optional[Dict[str, Any]] = None
+
+
+class PhysicianOrderConsultRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=4000)
+    conversation: List[Dict[str, str]] = Field(default_factory=list)
+    project_id: str = Field(default="global")
+    session_id: Optional[str] = None
+    consult_cloud: bool = Field(default=False)
+    cloud_advisor_node: str = Field(default="deepseek")
+    skill_ids: List[str] = Field(default_factory=list)
+
+
+@app.get("/api/orders")
+async def api_list_orders(
+    project_id: Optional[str] = None,
+    session_id: Optional[str] = None,
+    active_only: bool = True,
+) -> Dict[str, Any]:
+    return {
+        "orders": list_physician_orders(
+            active_only=active_only,
+            project_id=project_id,
+            session_id=session_id,
+        ),
+        "ward_status": build_local_ward_status_summary(
+            project_id=project_id or "global",
+            session_id=session_id,
+        ),
+        "brain_specialization_count": count_brain_specialization_samples(),
+    }
+
+
+@app.post("/api/orders")
+async def api_issue_order(req: PhysicianOrderIssueRequest) -> Dict[str, Any]:
+    """Issue a physician order that takes effect IMMEDIATELY (zero self-approval queue)."""
+    try:
+        order = issue_physician_order(
+            content=req.content,
+            scope=req.scope,
+            project_id=req.project_id,
+            session_id=req.session_id,
+            directives_override=req.directives_override,
+            source=req.source,
+            consultation_context=req.consultation_context,
+        )
+        return {
+            "order": order,
+            "orders": list_physician_orders(active_only=True),
+            "brain_specialization_count": count_brain_specialization_samples(),
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/orders/{order_id}/stop")
+async def api_stop_order(order_id: str) -> Dict[str, Any]:
+    """1-click 停嘱: immediately deactivate a physician order."""
+    try:
+        stopped = stop_physician_order(order_id)
+        return {
+            "order": stopped,
+            "orders": list_physician_orders(active_only=True),
+        }
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.delete("/api/orders/{order_id}")
+async def api_delete_order(order_id: str) -> Dict[str, Any]:
+    deleted = delete_physician_order(order_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="未找到该医嘱")
+    return {"deleted": True, "id": order_id, "orders": list_physician_orders(active_only=True)}
+
+
+@app.post("/api/orders/consult")
+async def api_consult_order(req: PhysicianOrderConsultRequest) -> Dict[str, Any]:
+    """Consultative Order Dialog (`医嘱共商`) with model-agnostic local MLX brain
+    + optional cloud advisor guarded by 5-layer BBB & allowlist security redlines.
+    """
+    settings = load_settings()
+    active_skills = skills_workshop.select_for_task(
+        req.message,
+        explicit_ids=req.skill_ids,
+        top_k_specialist=2,
+    )
+    local_only_locked = skills_workshop.requires_local_only(active_skills)
+    return await consult_on_physician_order(
+        message=req.message,
+        conversation=req.conversation,
+        adapter=adapter,
+        settings=settings,
+        project_id=req.project_id,
+        session_id=req.session_id,
+        consult_cloud=req.consult_cloud,
+        cloud_advisor_node=req.cloud_advisor_node,
+        local_only_locked=local_only_locked,
+    )
+
+
+@app.get("/api/brain/specialization")
+async def api_brain_specialization(limit: int = 50) -> Dict[str, Any]:
+    return {
+        "count": count_brain_specialization_samples(),
+        "samples": list_brain_specialization_samples(limit=limit),
+    }
+
+
+# --- Multimodal Attachments (`/api/attachments`) ---
+
+@app.post("/api/attachments")
+async def api_upload_attachment(request: Request) -> Dict[str, Any]:
+    """Upload a multimodal attachment (image, document, video, or audio) for Luma chat/swarm."""
+    ctype = (request.headers.get("content-type") or "").lower()
+    filename = ""
+    raw_bytes = b""
+    mime_type = ""
+
+    if "multipart/form-data" in ctype:
+        form = await request.form()
+        upload = form.get("file")
+        if upload is None or not hasattr(upload, "read"):
+            raise HTTPException(status_code=400, detail="请选择或拖入附件文件 (`file`)")
+        filename = str(getattr(upload, "filename", "") or "attachment.bin")
+        mime_type = str(getattr(upload, "content_type", "") or "")
+        raw_bytes = await upload.read()
+    else:
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"请求体解析失败: {exc}")
+        filename = str(body.get("filename") or "").strip()
+        mime_type = str(body.get("mime_type") or "").strip()
+        if not filename:
+            raise HTTPException(status_code=400, detail="缺少 filename 字段")
+        if body.get("content_b64") is not None:
+            try:
+                raw_bytes = base64.b64decode(str(body["content_b64"]))
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=f"Base64 解码失败: {exc}")
+        elif body.get("content") is not None:
+            raw_bytes = str(body["content"]).encode("utf-8")
+        else:
+            raise HTTPException(status_code=400, detail="缺少 content_b64 或 content")
+
+    try:
+        return ingest_attachment(filename=filename, raw_bytes=raw_bytes, mime_type=mime_type)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/attachments/{att_id}")
+async def api_get_attachment(att_id: str) -> Dict[str, Any]:
+    rec = get_attachment_record(att_id)
+    if not rec:
+        raise HTTPException(status_code=404, detail="未找到该附件")
+    pub = dict(rec)
+    pub.pop("stored_path", None)
+    pub.pop("keyframe_paths", None)
+    return pub
+
+
+@app.delete("/api/attachments/{att_id}")
+async def api_delete_attachment(att_id: str) -> Dict[str, Any]:
+    ok = delete_attachment(att_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="未找到该附件")
+    return {"deleted": True, "id": att_id}
+
+
+# --- Daily & Monthly Billing Summary (`/api/billing/summary`) ---
+
+@app.get("/api/billing/summary")
+async def api_billing_summary() -> Dict[str, Any]:
+    return get_billing_summary()
+
+
 
 

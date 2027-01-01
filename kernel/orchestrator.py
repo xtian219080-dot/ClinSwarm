@@ -34,17 +34,20 @@ PrimitiveName = Literal[
     "DISCUSSION_PARALLEL",
     "ADVERSARIAL_CRITIQUE",
     "MINIONS_FUNNEL",
+    "LOCAL_DISTILL",
 ]
 ParallelMode = Literal["isolated", "discussion"]
 VALID_PRIMITIVES = {
     "SOLO",
     "BLIND_PARALLEL",
+    "ISOLATED_PARALLEL",
     "DISCUSSION_PARALLEL",
     "PARALLEL",
     "ADVERSARIAL_CRITIQUE",
     "MINIONS_FUNNEL",
+    "LOCAL_DISTILL",
 }
-MAX_FORMATION_STEPS = 3
+MAX_FORMATION_STEPS = 4
 MAX_DISCUSSION_ROUNDS = 2
 
 
@@ -60,19 +63,71 @@ def _extract_json_any(raw: str) -> Optional[Any]:
         return None
 
 
-def _default_blind_parallel_plan(cloud_nodes: List[str], reason: str = "默认盲跑真并发") -> Dict[str, Any]:
+def _default_blind_parallel_plan(
+    cloud_nodes: List[str],
+    reason: str = "默认盲跑真并发",
+    local_nodes: Optional[List[str]] = None,
+    order_directives: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    directives = order_directives or {}
+    avoid = set(directives.get("avoid_nodes") or [])
+    prefer = [n for n in (directives.get("prefer_nodes") or []) if n not in avoid]
+    avail_cloud = [n for n in cloud_nodes if n not in avoid]
+    avail_local = [n for n in (local_nodes or []) if n not in avoid]
+
+    pmode = directives.get("prefer_parallel_mode") or "isolated"
+    prim = "DISCUSSION_PARALLEL" if pmode == "discussion" else "BLIND_PARALLEL"
+
+    # Build a hybrid local + cloud layer when local nodes are available & requested or preferred
+    picked: List[str] = []
+    for n in prefer:
+        if (n in avail_cloud or n in avail_local) and n not in picked:
+            picked.append(n)
+    if (directives.get("force_hybrid_local_cloud") or avail_local) and avail_local:
+        if not any(is_local_mlx_node(n) for n in picked) and directives.get("force_hybrid_local_cloud"):
+            picked.insert(0, avail_local[0])
+    for n in avail_cloud:
+        if n not in picked and len(picked) < 3:
+            picked.append(n)
+    if not picked:
+        picked = avail_cloud[:3] or avail_local[:1] or ["deepseek", "mimo", "kimi"]
+
+    step1: Dict[str, Any] = {
+        "layer": 1,
+        "primitive": prim,
+        "parallel_mode": pmode,
+        "nodes": picked,
+        "goal": "视野隔离真并发独立求解" if pmode == "isolated" else "共享黑板最多2轮讨论互补",
+    }
+    if pmode == "discussion":
+        step1["max_rounds"] = MAX_DISCUSSION_ROUNDS
+
+    steps: List[Dict[str, Any]] = [step1]
+    if directives.get("require_critique") and avail_cloud:
+        critic = next((n for n in avail_cloud if n not in picked), avail_cloud[-1])
+        steps.append(
+            {
+                "layer": len(steps) + 1,
+                "primitive": "ADVERSARIAL_CRITIQUE",
+                "nodes": [critic],
+                "goal": "对抗挑刺审查证据与偏倚",
+            }
+        )
+    if directives.get("require_local_distill"):
+        distill_node = avail_local[0] if avail_local else "local_mlx"
+        steps.append(
+            {
+                "layer": len(steps) + 1,
+                "primitive": "LOCAL_DISTILL",
+                "nodes": [distill_node],
+                "goal": "本地模型零成本蒸馏提纯收口",
+            }
+        )
+
     return {
         "source": "fallback",
         "rationale": reason,
-        "steps": [
-            {
-                "layer": 1,
-                "primitive": "BLIND_PARALLEL",
-                "parallel_mode": "isolated",
-                "nodes": cloud_nodes[:3] or ["deepseek", "mimo", "kimi"],
-                "goal": "视野隔离真并发独立求解",
-            }
-        ],
+        "steps": steps[:MAX_FORMATION_STEPS],
     }
 
 
@@ -239,13 +294,19 @@ async def plan_dynamic_formation(
     recent_turns: Optional[List[Dict[str, Any]]] = None,
     available_local_nodes: Optional[List[str]] = None,
     evolution_hooks_context: str = "",
+    physician_orders_block: str = "",
+    order_directives: Optional[Dict[str, Any]] = None,
+    ward_telemetry_hint: str = "",
 ) -> Dict[str, Any]:
-    """Use local `orchestrator` node (Gemma 4) to dynamically plan a 1~3 layer hybrid DAG."""
+    """Use local `orchestrator` node (model-agnostic MLX brain) to plan a 1~4 layer hybrid DAG."""
     orch_nodes = find_nodes_by_role("orchestrator", enabled_only=True)
     orch_id = orch_nodes[0].id if orch_nodes else "local_mlx"
 
-    local_pool = list(dict.fromkeys(available_local_nodes or []))
-    all_allowed = list(dict.fromkeys(available_cloud_nodes + local_pool))
+    directives = order_directives or {}
+    avoid_set = set(directives.get("avoid_nodes") or [])
+    filtered_cloud = [n for n in available_cloud_nodes if n not in avoid_set] or list(available_cloud_nodes)
+    local_pool = [n for n in dict.fromkeys(available_local_nodes or []) if n not in avoid_set]
+    all_allowed = list(dict.fromkeys(filtered_cloud + local_pool))
 
     hints_block = ""
     if playbook_hints:
@@ -255,6 +316,8 @@ async def plan_dynamic_formation(
         ]
         hints_block = "\n【历史编排避坑策略】\n" + "\n".join(lines)
 
+    orders_section = f"\n{physician_orders_block.strip()}\n" if physician_orders_block and physician_orders_block.strip() else ""
+    ward_section = f"\n【实时节点表现画像】\n{ward_telemetry_hint.strip()[:600]}\n" if ward_telemetry_hint and ward_telemetry_hint.strip() else ""
     evo_hook_block = ""
     if evolution_hooks_context and evolution_hooks_context.strip():
         evo_hook_block = f"\n【热挂载进化插件规则】\n{evolution_hooks_context.strip()[:1200]}\n"
@@ -272,35 +335,47 @@ async def plan_dynamic_formation(
             memory_parts.append("【近期对话上下文（最近6轮滑动窗口）】\n" + "\n".join(turn_lines))
     memory_block = ("\n" + "\n".join(memory_parts) + "\n") if memory_parts else ""
 
-    local_desc = f"\n可用本地节点（免费，可与云端混编）：{local_pool}" if local_pool else ""
+    local_desc = (
+        f"\n可用本地 MLX 节点（0 成本，强烈鼓励与云端 API 自由混编入并行层或作为蒸馏收口层）：{local_pool}"
+        if local_pool
+        else ""
+    )
     planner_prompt = (
-        f"可用云端节点：{available_cloud_nodes}{local_desc}\n"
-        f"可选原语：SOLO, BLIND_PARALLEL (parallel_mode='isolated'), DISCUSSION_PARALLEL (parallel_mode='discussion'), ADVERSARIAL_CRITIQUE, MINIONS_FUNNEL\n"
-        f"规则：输出 1~3 层微型串并融合 DAG；并行层必须标明 parallel_mode ('isolated' 视野隔离防锚定 或 'discussion' 共享黑板最多2轮辩论)。\n"
+        f"可用云端节点：{filtered_cloud}{local_desc}\n"
+        f"可选原语：SOLO, BLIND_PARALLEL (parallel_mode='isolated'), DISCUSSION_PARALLEL (parallel_mode='discussion'), ADVERSARIAL_CRITIQUE, MINIONS_FUNNEL, LOCAL_DISTILL (本地模型零成本蒸馏提纯前序多路结果)\n"
+        f"编排自由度：可自由组合 1~4 层串并行混合 DAG（支持本地+云端混合并发、多云端并发→本地蒸馏、先并发→挑刺→本地蒸馏）；并行层必须标明 parallel_mode ('isolated' 或 'discussion')。\n"
+        f"{orders_section}"
+        f"{ward_section}"
         f"{hints_block}"
         f"{evo_hook_block}"
         f"{memory_block}\n"
         f"用户任务：{prompt[:600]}\n\n"
-        '请输出合法 JSON，严格格式：{"rationale": "一句理由", "steps": [{"primitive": "BLIND_PARALLEL", "parallel_mode": "isolated", "nodes": ["deepseek", "mimo"], "goal": "步骤目标"}]}'
+        '请只输出合法 JSON，示例：{"rationale": "本地+云端混合盲跑后本地蒸馏", "steps": ['
+        '{"primitive": "BLIND_PARALLEL", "parallel_mode": "isolated", "nodes": ["local_mlx", "deepseek"], "goal": "本地与云端真并发独立求解"}, '
+        '{"primitive": "LOCAL_DISTILL", "nodes": ["local_mlx"], "goal": "本地模型蒸馏融合要点"}]}'
     )
     res = await adapter.call_local_mlx(
         prompt=planner_prompt,
-        system_prompt="你是多智能体动态编排指挥官（DAG 起搏器），只输出合法 JSON，最多 3 层。",
+        system_prompt="你是多智能体动态编排指挥官（DAG 起搏器），专精组织与关联协作，只输出合法 JSON，最多 4 层。",
         settings=settings,
-        max_tokens=420,
+        max_tokens=480,
         node_id=orch_id,
     )
     if not res.ok:
         return _default_blind_parallel_plan(
-            available_cloud_nodes,
-            reason=f"起搏器离线/降级（{res.error or 'unavailable'}），自动启用 BLIND_PARALLEL(isolated) 真并发",
+            filtered_cloud,
+            reason=f"起搏器离线/降级（{res.error or 'unavailable'}），自动启用默认并发阵型",
+            local_nodes=local_pool,
+            order_directives=directives,
         )
 
     parsed = _extract_json_any(res.content)
     if not isinstance(parsed, dict) or not isinstance(parsed.get("steps"), list) or not parsed["steps"]:
         return _default_blind_parallel_plan(
-            available_cloud_nodes,
-            reason="阵型 JSON 解析异常，已优雅降级为 BLIND_PARALLEL(isolated)",
+            filtered_cloud,
+            reason="阵型 JSON 解析异常，已优雅降级为默认并发阵型",
+            local_nodes=local_pool,
+            order_directives=directives,
         )
 
     valid_steps: List[Dict[str, Any]] = []
@@ -315,10 +390,9 @@ async def plan_dynamic_formation(
         raw_pmode = str(st.get("parallel_mode") or "").strip().lower()
         if prim == "DISCUSSION_PARALLEL":
             pmode: Optional[str] = "discussion"
-        elif prim == "BLIND_PARALLEL":
+        elif prim in ("BLIND_PARALLEL", "ISOLATED_PARALLEL"):
             pmode = "discussion" if raw_pmode == "discussion" else "isolated"
-            if pmode == "discussion":
-                prim = "DISCUSSION_PARALLEL"
+            prim = "DISCUSSION_PARALLEL" if pmode == "discussion" else "BLIND_PARALLEL"
         elif prim == "PARALLEL":
             pmode = "discussion" if raw_pmode == "discussion" else "isolated"
             prim = "DISCUSSION_PARALLEL" if pmode == "discussion" else "BLIND_PARALLEL"
@@ -328,10 +402,12 @@ async def plan_dynamic_formation(
         raw_nodes = st.get("nodes") if isinstance(st.get("nodes"), list) else []
         picked = [str(n) for n in raw_nodes if str(n) in avail_set]
         if not picked:
-            fallback_pool = available_cloud_nodes or local_pool
-            picked = fallback_pool[: (1 if prim in ("SOLO", "ADVERSARIAL_CRITIQUE") else 3)]
+            if prim == "LOCAL_DISTILL":
+                picked = [local_pool[0]] if local_pool else ["local_mlx"]
+            else:
+                fallback_pool = filtered_cloud or local_pool
+                picked = fallback_pool[: (1 if prim in ("SOLO", "ADVERSARIAL_CRITIQUE") else 3)]
 
-        # If a step has multiple nodes on a non-parallel primitive, promote to parallel explicitly
         if len(picked) > 1 and pmode is None and prim == "SOLO":
             prim = "DISCUSSION_PARALLEL" if raw_pmode == "discussion" else "BLIND_PARALLEL"
             pmode = "discussion" if prim == "DISCUSSION_PARALLEL" else "isolated"
@@ -354,9 +430,23 @@ async def plan_dynamic_formation(
 
     if not valid_steps:
         return _default_blind_parallel_plan(
-            available_cloud_nodes,
-            reason="无合法阵型步骤，已降级为 BLIND_PARALLEL(isolated)",
+            filtered_cloud,
+            reason="无合法阵型步骤，已降级为默认并发阵型",
+            local_nodes=local_pool,
+            order_directives=directives,
         )
+
+    # Honor explicit standing/session order directive for local distillation if planner omitted it
+    if directives.get("require_local_distill") and len(valid_steps) < MAX_FORMATION_STEPS:
+        if not any(s.get("primitive") == "LOCAL_DISTILL" for s in valid_steps):
+            valid_steps.append(
+                {
+                    "layer": len(valid_steps) + 1,
+                    "primitive": "LOCAL_DISTILL",
+                    "nodes": [local_pool[0] if local_pool else "local_mlx"],
+                    "goal": "遵循医师医嘱：本地模型零成本蒸馏提纯收口",
+                }
+            )
 
     return {
         "source": f"orchestrator:{orch_id}",
@@ -606,6 +696,81 @@ async def run_minions_funnel_step(
         settings=settings,
         max_tokens=512,
         node_id=nid,
+    )
+
+
+async def run_local_distill(
+    node_id: str,
+    original_prompt: str,
+    upstream_results: List[NodeCallResult],
+    adapter: DoctorsAdapter,
+    settings: KernelSettings,
+    history_messages: Optional[List[Dict[str, str]]] = None,
+    rolling_summary: str = "",
+    physician_orders_block: str = "",
+) -> NodeCallResult:
+    """Primitive 5: LOCAL_DISTILL — zero-cost local MLX distillation & synthesis of upstream outputs."""
+    valid_upstream = [r for r in upstream_results if r.ok and r.content.strip()]
+    if not valid_upstream:
+        return await _dispatch_any_node(
+            adapter=adapter,
+            node_id=node_id or "local_mlx",
+            prompt=original_prompt,
+            system_prompt="你是本地高精度蒸馏综合助手，请直接给出结构清晰、严谨且可执行的回答。",
+            settings=settings,
+            history_messages=history_messages,
+        )
+
+    sources_dump = "\n\n".join(
+        f"### 来源节点 [{r.node_id}]（耗时 {r.latency_ms}ms）\n{r.content[:1800]}"
+        for r in valid_upstream[:6]
+    )
+    sys_parts = [
+        "你是本地零成本知识蒸馏与综合收口大脑（LOCAL_DISTILL）。",
+        "你的任务是吸收前序多个节点（云端 API 与/或本地专科模型）的并行或挑刺输出：",
+        "1) 去除重复与水词，保留全部关键证据、数据、边界条件与反例；",
+        "2) 若节点间存在分歧，明确列出分歧点与更可信的一方及原因；",
+        "3) 输出一份高密度、结构化、可直接交付的最终答案。",
+    ]
+    if rolling_summary and rolling_summary.strip():
+        sys_parts.append(f"【更早对话滚动摘要】\n{rolling_summary.strip()[:200]}")
+    if physician_orders_block and physician_orders_block.strip():
+        sys_parts.append(physician_orders_block.strip()[:600])
+
+    distill_prompt = (
+        f"【用户原始问题】\n{original_prompt[:1000]}\n\n"
+        f"【前序各节点原始产出（共 {len(valid_upstream)} 路）】\n{sources_dump[:5200]}\n\n"
+        "请完成本地蒸馏融合，输出精炼、权威且结构化的最终回答："
+    )
+    target_id = node_id if is_local_mlx_node(node_id) else "local_mlx"
+    call_kwargs: Dict[str, Any] = {}
+    if history_messages:
+        call_kwargs["history_messages"] = history_messages
+    res = await adapter.call_local_mlx(
+        prompt=distill_prompt,
+        system_prompt="\n".join(sys_parts),
+        settings=settings,
+        max_tokens=1024,
+        node_id=target_id,
+        **call_kwargs,
+    )
+    if res.ok and res.content.strip():
+        return res
+
+    # Deterministic graceful fallback if local MLX is temporarily offline
+    best = max(valid_upstream, key=lambda r: len(r.content))
+    fallback_text = (
+        f"{best.content}\n\n"
+        f"---\n*（本地蒸馏节点 `{target_id}` 暂离线，已保留最完整上游节点 `{best.node_id}` 输出）*"
+    )
+    return NodeCallResult(
+        node_id=target_id,
+        content=fallback_text,
+        latency_ms=res.latency_ms,
+        cost_cny=0.0,
+        ok=True,
+        degraded=True,
+        error=res.error or "local_distill_fallback",
     )
 
 
