@@ -131,11 +131,11 @@ class DoctorsAdapter:
         return NODE_LABELS.get(node_id, {}).get("name", node_id)
 
     async def probe_mlx(self, base_url: str) -> Dict[str, Any]:
-        """Probe local Apple MLX server and surface transparent connection/HTTP errors."""
+        """Probe local Apple MLX server with trust_env=False (bypass proxy) and transparent errors."""
         url = base_url.rstrip("/") + "/models"
         t0 = time.perf_counter()
         try:
-            async with httpx.AsyncClient(timeout=2.0) as client:
+            async with httpx.AsyncClient(timeout=3.0, trust_env=False) as client:
                 resp = await client.get(url)
                 latency = int((time.perf_counter() - t0) * 1000)
                 if resp.status_code == 200:
@@ -171,7 +171,7 @@ class DoctorsAdapter:
                 "message": "本地 MLX 未启动（连接 127.0.0.1:8080 被拒绝）",
             }
         except httpx.TimeoutException as exc:
-            detail = f"探测超时 (>2s, {url}): {exc}"
+            detail = f"探测超时 (>3s, {url}): {exc}"
             logger.warning("MLX probe timeout: %s", detail)
             return {
                 "online": False,
@@ -179,7 +179,7 @@ class DoctorsAdapter:
                 "models": [],
                 "active_model": "",
                 "error_detail": detail,
-                "message": "本地 MLX 响应超时 (>2s)",
+                "message": "本地 MLX 响应超时 (>3s)",
             }
         except Exception as exc:
             detail = f"{type(exc).__name__}: {exc}"
@@ -336,19 +336,20 @@ class DoctorsAdapter:
         settings: KernelSettings,
         timeout_sec: Optional[float] = None,
         max_tokens: int = 1024,
+        node_id: str = "local_mlx",
     ) -> NodeCallResult:
         t0 = time.perf_counter()
-        spec = get_node_spec("local_mlx")
+        spec = get_node_spec(node_id) or get_node_spec("local_mlx")
         base = (spec.base_url if spec and spec.base_url else settings.mlx_base_url).rstrip("/")
         url = base + "/chat/completions"
 
-        # Auto-discover live models from /v1/models (e.g., MedGemma)
+        # Auto-discover live models from /v1/models with trust_env=False
         mlx_probe = await self.probe_mlx(base)
         if not mlx_probe.get("online"):
             err_detail = mlx_probe.get("error_detail") or mlx_probe.get("message") or "本地 MLX 离线"
             fallback_text = f"【本地 MLX 离线平滑降级】{err_detail}"
             return NodeCallResult(
-                node_id="local_mlx",
+                node_id=node_id,
                 content=fallback_text,
                 latency_ms=0,
                 cost_cny=0.0,
@@ -362,15 +363,19 @@ class DoctorsAdapter:
         preferred = (spec.model_id if spec and spec.model_id else "").strip()
         if preferred and (not live_models or preferred in live_models):
             active_model = preferred
-        elif live_models:
-            active_model = str(live_models[0])
-            if preferred and preferred not in live_models:
+        elif preferred and live_models:
+            # Fuzzy match (e.g., "medgemma" matching "mlx-community/medgemma-4b-it-4bit")
+            fuzzy = next((m for m in live_models if preferred.lower() in m.lower()), None)
+            active_model = fuzzy or str(live_models[0])
+            if not fuzzy:
                 logger.warning(
                     "Configured MLX model '%s' not found in live models %s; auto-switching to '%s'",
                     preferred,
                     live_models,
                     active_model,
                 )
+        elif live_models:
+            active_model = str(live_models[0])
         else:
             active_model = settings.mlx_model
 
@@ -384,13 +389,14 @@ class DoctorsAdapter:
             "max_tokens": max_tokens,
         }
         try:
-            async with httpx.AsyncClient(timeout=timeout_sec or min(settings.node_timeout_sec, 30.0)) as client:
+            # 90s timeout + trust_env=False to prevent system proxy 503 on 127.0.0.1
+            async with httpx.AsyncClient(timeout=timeout_sec or 90.0, trust_env=False) as client:
                 resp = await client.post(url, json=payload)
                 if resp.status_code != 200:
                     err_detail = f"MLX HTTP {resp.status_code} (model={active_model}): {resp.text[:200]}"
                     logger.error(err_detail)
                     return NodeCallResult(
-                        node_id="local_mlx",
+                        node_id=node_id,
                         content="",
                         latency_ms=int((time.perf_counter() - t0) * 1000),
                         cost_cny=0.0,
@@ -406,7 +412,7 @@ class DoctorsAdapter:
                 usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
                 tokens = int(usage.get("total_tokens") or max(1, (len(prompt) + len(text)) // 3))
                 return NodeCallResult(
-                    node_id="local_mlx",
+                    node_id=node_id,
                     content=str(text).strip(),
                     latency_ms=latency,
                     cost_cny=0.0,
@@ -415,10 +421,10 @@ class DoctorsAdapter:
                     model_used=active_model,
                 )
         except httpx.TimeoutException as exc:
-            err_detail = f"本地 MLX 推理超时 (model={active_model}): {exc}"
+            err_detail = f"本地 MLX 推理超时 (>90s, model={active_model}): {exc}"
             logger.error(err_detail)
             return NodeCallResult(
-                node_id="local_mlx",
+                node_id=node_id,
                 content="",
                 latency_ms=int((time.perf_counter() - t0) * 1000),
                 cost_cny=0.0,
@@ -432,7 +438,7 @@ class DoctorsAdapter:
             err_detail = f"本地 MLX 调用异常 ({type(exc).__name__}, model={active_model}): {exc}"
             logger.error(err_detail)
             return NodeCallResult(
-                node_id="local_mlx",
+                node_id=node_id,
                 content="",
                 latency_ms=0,
                 cost_cny=0.0,

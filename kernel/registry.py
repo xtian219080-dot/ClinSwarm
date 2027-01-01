@@ -35,15 +35,27 @@ class ComputeNodeSpec(BaseModel):
 DEFAULT_REGISTRY: List[Dict[str, Any]] = [
     {
         "id": "local_mlx",
-        "display_name": "本地大脑 MLX",
+        "display_name": "本地主脑 MLX (Gemma 4)",
         "provider_type": "mlx_local",
         "base_url": "http://127.0.0.1:8080/v1",
-        "model_id": "",
+        "model_id": "gemma-4-12B-it-4bit",
         "api_key_env": "",
         "price_in_per_1m": 0.0,
         "price_out_per_1m": 0.0,
         "enabled": True,
-        "role_tags": ["local", "contract", "private", "medgemma"],
+        "role_tags": ["orchestrator", "propagator", "worker"],
+    },
+    {
+        "id": "medgemma",
+        "display_name": "医学专科 MLX (MedGemma)",
+        "provider_type": "mlx_local",
+        "base_url": "http://127.0.0.1:8080/v1",
+        "model_id": "medgemma",
+        "api_key_env": "",
+        "price_in_per_1m": 0.0,
+        "price_out_per_1m": 0.0,
+        "enabled": True,
+        "role_tags": ["medical_worker", "worker"],
     },
     {
         "id": "deepseek",
@@ -55,7 +67,7 @@ DEFAULT_REGISTRY: List[Dict[str, Any]] = [
         "price_in_per_1m": 2.0,
         "price_out_per_1m": 8.0,
         "enabled": True,
-        "role_tags": ["coder", "reasoning", "general"],
+        "role_tags": ["coder", "reasoning", "worker"],
     },
     {
         "id": "mimo",
@@ -192,6 +204,18 @@ def resolve_api_key(env_var_name: str) -> Optional[str]:
         return None
     val = os.environ.get(env_var_name.strip())
     return val.strip() if val else None
+
+
+def find_nodes_by_role(role: str, enabled_only: bool = True) -> List[ComputeNodeSpec]:
+    """Return registry nodes carrying a specific role tag (e.g., orchestrator, propagator, worker, medical_worker)."""
+    out: List[ComputeNodeSpec] = []
+    for n in list_registry_nodes():
+        tags = set(n.role_tags or [])
+        if n.provider_type == "mlx_local":
+            tags.add("worker")
+        if role in tags and (not enabled_only or n.enabled):
+            out.append(n)
+    return out
 
 
 def estimate_cost_cny(

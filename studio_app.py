@@ -29,18 +29,22 @@ from kernel.evolution import (
     get_rules,
     get_rules_history,
     harvest_teaching_case,
+    list_dpo_preferences,
     list_error_kb,
     list_evolution_dataset,
+    list_playbook,
     list_proposals,
     list_teaching_cases,
     propose_topology_evolution,
     read_human_growth_log,
     record_negative_feedback,
+    record_pain_feedback,
     record_positive_feedback,
     reject_proposal,
     rollback_generation,
     trigger_mlx_lora_training,
 )
+from kernel.extensions import ExtensionBus, PermissionApprovalRequired
 from kernel.jobs import BatchJobManager
 from kernel.memory import (
     add_memory,
@@ -55,6 +59,7 @@ from kernel.registry import (
     ComputeNodeSpec,
     delete_registry_node,
     ensure_registry_file,
+    find_nodes_by_role,
     list_registry_nodes,
     upsert_registry_node,
 )
@@ -80,6 +85,7 @@ STATIC_DIR = BASE_DIR / "static"
 adapter = DoctorsAdapter()
 plugins = PluginRegistry()
 skills_workshop = SkillPlasmidWorkshop()
+extension_bus = ExtensionBus()
 router_engine = SwarmRouter(adapter=adapter, plugins=plugins, skills=skills_workshop)
 job_manager = BatchJobManager(adapter=adapter)
 
@@ -250,18 +256,22 @@ async def api_bootstrap() -> Dict[str, Any]:
     nodes = await adapter.get_nodes_status(settings)
     return {
         "app": "Helix • Luma",
-        "version": "ClinSwarm Studio v0.2",
+        "version": "ClinSwarm Studio v0.2.1",
         "settings": settings.model_dump(),
         "nodes_status": nodes,
         "registry": [n.model_dump() for n in list_registry_nodes()],
         "plugins": plugins.list_plugins(),
         "skills": skills_workshop.list_skills(),
+        "extensions": extension_bus.list_extensions(),
+        "active_theme_css": extension_bus.get_active_theme_css(),
         "projects": _ensure_projects(),
         "rules": get_rules(),
         "rules_history": get_rules_history(),
         "routing_weights": get_routing_weights(),
         "proposals": list_proposals(),
         "error_kb": list_error_kb(limit=20),
+        "playbook_count": len(list_playbook(limit=500)),
+        "dpo_count": len(list_dpo_preferences(limit=500)),
         "evolution_dataset_count": len(list_evolution_dataset(limit=500)),
         "teaching_cases_count": len(list_teaching_cases(limit=500)),
         "jobs": job_manager.list_jobs(limit=20),
@@ -707,3 +717,148 @@ async def api_export_job_jsonl(job_id: str, model: str = "deepseek-chat") -> Pla
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+
+
+# --- v0.2.1 Pain-Driven Preference Evolution Endpoints ---
+
+class PainFeedbackRequest(BaseModel):
+    prompt: str = Field(..., min_length=1)
+    rejected_output: str = Field(..., min_length=1)
+    pain_reason: str = Field(..., min_length=1, max_length=1000)
+    formation: List[Dict[str, Any]] = Field(default_factory=list)
+    project_id: str = Field(default="global")
+    skill_ids: List[str] = Field(default_factory=list)
+    edges: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+@app.post("/api/evolution/pain-feedback")
+async def api_pain_feedback(req: PainFeedbackRequest) -> Dict[str, Any]:
+    """10-second micro-correction card: propagator distills -> Playbook (fast) + DPO (slow)."""
+    settings = load_settings()
+    prop_nodes = find_nodes_by_role("propagator", enabled_only=True)
+    prop_id = prop_nodes[0].id if prop_nodes else "local_mlx"
+
+    distilled_strategy = ""
+    prop_res = await adapter.call_local_mlx(
+        prompt=(
+            f"用户问题：{req.prompt[:300]}\n"
+            f"用户不满意原因：{req.pain_reason}\n"
+            "请用一句话（60字内）提炼下次同类任务的「改进策略」，防止再犯同样错误："
+        ),
+        system_prompt="你是偏好蒸馏传播子，输出精炼的一句话改进策略。",
+        settings=settings,
+        max_tokens=160,
+        node_id=prop_id,
+    )
+    if prop_res.ok and prop_res.content:
+        distilled_strategy = prop_res.content.strip()
+
+    saved = record_pain_feedback(
+        prompt=req.prompt,
+        rejected_output=req.rejected_output,
+        pain_reason=req.pain_reason,
+        formation=req.formation,
+        distilled_strategy=distilled_strategy,
+        project_id=req.project_id,
+        edges=req.edges,
+    )
+    if req.skill_ids:
+        skills_workshop.record_outcome(req.skill_ids, "rejected")
+    return {
+        "saved": True,
+        "distilled_by": prop_res.model_used if prop_res.ok else "deterministic_fallback",
+        **saved,
+        "playbook_count": len(list_playbook(limit=500)),
+        "dpo_count": len(list_dpo_preferences(limit=500)),
+    }
+
+
+@app.get("/api/evolution/playbook")
+async def api_list_playbook() -> List[Dict[str, Any]]:
+    return list_playbook(limit=50)
+
+
+@app.get("/api/evolution/dpo")
+async def api_list_dpo() -> List[Dict[str, Any]]:
+    return list_dpo_preferences(limit=50)
+
+
+# --- v0.2.1 Dual-Track Extension Bus (Track B: ui_theme & external_tool) ---
+
+class ExtensionImportRequest(BaseModel):
+    manifest: Dict[str, Any]
+    entry_content: Optional[str] = None
+
+
+class ExtensionToggleRequest(BaseModel):
+    enabled: bool
+
+
+class ExtensionRunRequest(BaseModel):
+    payload: Dict[str, Any] = Field(default_factory=dict)
+    human_approved: bool = False
+
+
+@app.get("/api/extensions")
+async def api_list_extensions() -> List[Dict[str, Any]]:
+    return extension_bus.list_extensions()
+
+
+@app.post("/api/extensions/reload")
+async def api_reload_extensions() -> List[Dict[str, Any]]:
+    return extension_bus.reload()
+
+
+@app.post("/api/extensions/import")
+async def api_import_extension(req: ExtensionImportRequest) -> Dict[str, Any]:
+    try:
+        return extension_bus.import_extension(req.manifest, req.entry_content)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/extensions/{ext_id}/toggle")
+async def api_toggle_extension(ext_id: str, req: ExtensionToggleRequest) -> Dict[str, Any]:
+    try:
+        updated = extension_bus.set_enabled(ext_id, req.enabled)
+        return {"extension": updated, "active_theme_css": extension_bus.get_active_theme_css()}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.delete("/api/extensions/{ext_id}")
+async def api_delete_extension(ext_id: str) -> Dict[str, Any]:
+    ok = extension_bus.delete_extension(ext_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="未找到该外部插件")
+    return {"deleted": True, "id": ext_id, "active_theme_css": extension_bus.get_active_theme_css()}
+
+
+@app.get("/api/extensions/theme.css", response_class=PlainTextResponse)
+async def api_active_theme_css() -> PlainTextResponse:
+    return PlainTextResponse(extension_bus.get_active_theme_css(), media_type="text/css; charset=utf-8")
+
+
+@app.post("/api/extensions/{ext_id}/run")
+async def api_run_extension(ext_id: str, req: ExtensionRunRequest) -> Dict[str, Any]:
+    try:
+        return await extension_bus.execute_external_tool(
+            ext_id=ext_id,
+            payload=req.payload,
+            human_approved=req.human_approved,
+        )
+    except PermissionApprovalRequired as exc:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "requires_approval": True,
+                "ext_id": exc.ext_id,
+                "permissions": exc.permissions,
+                "message": str(exc),
+            },
+        )
+    except (KeyError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+

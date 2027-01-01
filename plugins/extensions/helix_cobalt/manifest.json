@@ -1,0 +1,10 @@
+{
+  "id": "helix_cobalt",
+  "name": "Helix 极光钴蓝皮肤",
+  "type": "ui_theme",
+  "entry": "theme.css",
+  "permissions": ["ui_css"],
+  "enabled": false,
+  "description": "深海钴蓝荧光显微配色主题，突出冷蓝光学质感与高对比度心电图波形。",
+  "protocol": "css"
+}

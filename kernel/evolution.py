@@ -706,3 +706,123 @@ def read_human_growth_log(max_chars: int = 8000) -> str:
     text = HUMAN_GROWTH_LOG_PATH.read_text(encoding="utf-8")
     return text[-max_chars:]
 
+
+# ==============================================================================
+# v0.2.1 Pain-Driven Preference Evolution (Fast Playbook RAG + Slow DPO Dataset)
+# ==============================================================================
+
+PLAYBOOK_PATH = DATA_DIR / "orchestration_playbook.jsonl"
+DPO_PREFS_PATH = DATA_DIR / "dpo_preferences.jsonl"
+
+
+def _ensure_v021_files() -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    for p in (PLAYBOOK_PATH, DPO_PREFS_PATH):
+        if not p.exists():
+            p.write_text("", encoding="utf-8")
+
+
+def record_pain_feedback(
+    prompt: str,
+    rejected_output: str,
+    pain_reason: str,
+    formation: Optional[List[Dict[str, Any]]] = None,
+    distilled_strategy: str = "",
+    project_id: str = "global",
+    edges: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """10-second micro-correction card -> write fast Playbook + slow DPO preference pair."""
+    _ensure_v021_files()
+    clean_reason = pain_reason.strip() or "输出未满足预期，需加强验证与精简表达"
+    topic = prompt.strip().replace("\n", " ")[:36]
+    strategy = distilled_strategy.strip() or (
+        f"针对同类任务，先显式核查「{clean_reason}」，并在并发求解后引入对抗式挑刺校验。"
+    )
+    now = time.time()
+
+    playbook_entry = {
+        "id": f"pb-{uuid.uuid4().hex[:8]}",
+        "timestamp": now,
+        "project_id": project_id,
+        "topic": topic,
+        "formation": formation or [],
+        "failure_reason": clean_reason,
+        "improved_strategy": strategy,
+    }
+    with PLAYBOOK_PATH.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(playbook_entry, ensure_ascii=False) + "\n")
+
+    dpo_entry = {
+        "id": f"dpo-{uuid.uuid4().hex[:8]}",
+        "timestamp": now,
+        "project_id": project_id,
+        "prompt": prompt,
+        "rejected": rejected_output[:2400],
+        "critique_and_expected": f"用户痛点：{clean_reason}\n期望改进策略：{strategy}",
+    }
+    with DPO_PREFS_PATH.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(dpo_entry, ensure_ascii=False) + "\n")
+
+    # Also mirror into error_kb.jsonl & MetaGen negative reward
+    record_negative_feedback(
+        prompt=prompt,
+        bad_output=rejected_output,
+        root_cause=clean_reason,
+        project_id=project_id,
+        edges=edges,
+    )
+    return {"playbook": playbook_entry, "dpo": dpo_entry}
+
+
+def list_playbook(limit: int = 50) -> List[Dict[str, Any]]:
+    _ensure_v021_files()
+    out: List[Dict[str, Any]] = []
+    for line in PLAYBOOK_PATH.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            out.append(json.loads(line))
+        except Exception:
+            continue
+    return list(reversed(out))[:limit]
+
+
+def list_dpo_preferences(limit: int = 50) -> List[Dict[str, Any]]:
+    _ensure_v021_files()
+    out: List[Dict[str, Any]] = []
+    for line in DPO_PREFS_PATH.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            out.append(json.loads(line))
+        except Exception:
+            continue
+    return list(reversed(out))[:limit]
+
+
+def retrieve_playbook_hints(query: str, k: int = 2) -> List[Dict[str, Any]]:
+    """Active Playbook RAG: retrieve top 1~2 historical orchestration lessons before planning."""
+    items = list_playbook(limit=200)
+    if not items or not query.strip():
+        return []
+    q_toks = _tokenize_overlap(query)
+    if not q_toks:
+        return []
+
+    scored: List[tuple[float, Dict[str, Any]]] = []
+    for it in items:
+        ref = f"{it.get('topic', '')} {it.get('failure_reason', '')} {it.get('improved_strategy', '')}"
+        r_toks = _tokenize_overlap(ref)
+        if not r_toks:
+            continue
+        inter = len(q_toks & r_toks)
+        score = inter / max(1.0, (len(q_toks) ** 0.5) * (len(r_toks) ** 0.5))
+        if inter >= 2 and score >= 0.08:
+            scored.append((score, it))
+
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    return [item for _, item in scored[:k]]
+
+

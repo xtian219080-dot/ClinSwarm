@@ -3,7 +3,8 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Helix • Luma — ClinSwarm Studio v0.2</title>
+<title>Helix • Luma — ClinSwarm Studio v0.2.1</title>
+<style id="externalThemeStyle"></style>
 <style>
   :root {
     --bg: #0A0D12;
@@ -1057,6 +1058,158 @@
   .job-progress-fill {
     height: 100%; background: var(--emerald); transition: width 0.3s ease;
   }
+
+  /* Antigravity-Style Unified Two-Row Glass Composer */
+  .composer-card {
+    width: min(740px, 100%);
+    border-radius: 22px;
+    background: var(--bg-pill);
+    border: 1px solid var(--border-strong);
+    backdrop-filter: blur(26px);
+    -webkit-backdrop-filter: blur(26px);
+    box-shadow: var(--shadow-lg);
+    padding: 10px 14px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    position: relative;
+  }
+  .composer-teaching-row {
+    display: none;
+    align-items: center;
+    gap: 8px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .composer-teaching-row.show { display: flex; }
+  .composer-input-row {
+    display: flex;
+    align-items: center;
+  }
+  .composer-input-row .prompt-input {
+    width: 100%;
+    padding: 4px 4px 2px;
+    font-size: 15px;
+  }
+  .composer-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 2px;
+  }
+  .composer-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    position: relative;
+  }
+  .composer-btn {
+    height: 30px;
+    padding: 0 10px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-soft);
+    font-size: 12.5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    transition: all 0.18s ease;
+    position: relative;
+  }
+  .composer-btn:hover {
+    background: var(--bg-card);
+    border-color: var(--border);
+    color: var(--text);
+  }
+  .composer-btn.icon-only {
+    width: 30px;
+    padding: 0;
+    justify-content: center;
+    font-size: 15px;
+  }
+  .composer-btn.active {
+    background: var(--amber-dim);
+    border-color: rgba(251, 191, 36, 0.40);
+    color: var(--amber);
+  }
+  .composer-dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--amber);
+    display: none;
+  }
+  .composer-dot.show { display: inline-block; }
+  .composer-popover {
+    position: absolute;
+    bottom: 38px;
+    min-width: 196px;
+    padding: 6px;
+    border-radius: 14px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    backdrop-filter: blur(26px);
+    box-shadow: var(--shadow-lg);
+    display: none;
+    flex-direction: column;
+    gap: 2px;
+    z-index: 55;
+  }
+  .composer-popover.left { left: 0; }
+  .composer-popover.right { right: 0; }
+  .composer-popover.open { display: flex; }
+  .pop-item {
+    border: none;
+    background: transparent;
+    color: var(--text-soft);
+    text-align: left;
+    padding: 8px 10px;
+    border-radius: 9px;
+    font-size: 12.5px;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .pop-item:hover { background: var(--bg-card); color: var(--text); }
+  .pop-item.active { background: var(--emerald-dim); color: var(--emerald); }
+  .pop-item small { font-size: 10.5px; color: var(--text-muted); }
+  .pain-chip {
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--bg-card);
+    color: var(--text-soft);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .pain-chip:hover, .pain-chip.active {
+    border-color: rgba(251, 113, 133, 0.45);
+    background: var(--coral-dim);
+    color: var(--coral);
+  }
+  .tab-pills {
+    display: inline-flex;
+    gap: 4px;
+    padding: 3px;
+    border-radius: 999px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+  }
+  .tab-pill {
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    padding: 4px 12px;
+    border-radius: 999px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .tab-pill.active {
+    background: var(--emerald-dim);
+    color: var(--emerald);
+  }
 </style>
 </head>
 <body>
@@ -1075,13 +1228,10 @@
         <span class="brand-dot"></span>
         <span>Helix • Luma</span>
       </div>
-      <div class="plugin-pill" id="activePluginBadge" style="cursor:pointer;" title="点击打开 Skill 质粒工坊">
+      <div class="plugin-pill" id="activePluginBadge" style="cursor:pointer;" title="点击打开双轨质粒与插件工坊">
         <span class="dot"></span>
         <span id="activePluginLabel">质粒自动唤醒</span>
       </div>
-      <button class="plugin-pill" id="batchLabBtn" style="cursor:pointer;" title="MinionS 持久化后台批量实验舱">
-        <span>🧪 批量实验舱</span>
-      </button>
     </div>
 
     <!-- Vital Pill (Docked ECG + ATP Fuse) -->
@@ -1130,30 +1280,82 @@
     <div class="slide-container" id="slideContainer"></div>
   </main>
 
-  <!-- Bottom Floating Input Dock -->
+  <!-- Bottom Floating Unified Antigravity-Style Composer -->
   <div class="dock-wrap">
-    <div class="teaching-bar" id="teachingBar">
-      <span style="font-size:12px;color:var(--amber);white-space:nowrap;">🩺 我的初判</span>
-      <input class="prompt-input" id="humanJudgmentInput" style="font-size:13px;" placeholder="先写下你的临床/科研初步判断，碰撞后将自动沉淀至 human_growth_log.md…" />
-    </div>
-    <div class="dock-controls-row">
-      <div class="mode-switch">
-        <button class="mode-btn active" data-mode="auto" id="modeAutoBtn" title="自动识别：日常寒暄走极简对话，复杂任务自动拉起蜂群">智能</button>
-        <button class="mode-btn" data-mode="chat" id="modeChatBtn">对话</button>
-        <button class="mode-btn" data-mode="swarm" id="modeSwarmBtn">蜂群</button>
+    <div class="composer-card">
+      <div class="composer-teaching-row" id="teachingBar">
+        <span style="font-size:12px;color:var(--amber);white-space:nowrap;">🩺 我的初判</span>
+        <input class="prompt-input" id="humanJudgmentInput" style="font-size:13px;" placeholder="先写下你的临床/科研初步判断，碰撞后自动沉淀至 human_growth_log.md…" />
       </div>
-      <button class="micro-toggle" id="steeringToggleBtn" title="术中可叫停：先展示拆解契约并允许注入你的假设，再放行并发">🧭 先确认契约</button>
-      <button class="micro-toggle" id="teachingToggleBtn" title="教学查房模式：先写下你的初步判断再与蜂群碰撞，沉淀双向认知成长档案">🩺 教学查房</button>
-    </div>
-    <div class="input-pill">
-      <button class="plugin-select" id="openSkillWorkshopBtn" type="button" title="打开 Skill 质粒工坊（热刷新 / 新建 / 编辑 / 挂载）">🧬 质粒工坊</button>
-      <input class="prompt-input" id="promptInput" type="text" placeholder="输入刺激、契约需求或诊断指令…" autocomplete="off" />
-      <button class="send-btn" id="sendBtn" title="发起刺激">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-          <line x1="12" y1="19" x2="12" y2="5"></line>
-          <polyline points="5 12 12 5 19 12"></polyline>
-        </svg>
-      </button>
+      <div class="composer-input-row">
+        <input class="prompt-input" id="promptInput" type="text" placeholder="输入刺激、契约需求或诊断指令…" autocomplete="off" />
+      </div>
+      <div class="composer-toolbar">
+        <!-- Left: [+] Capability Menu + [✦ Compute/Formation Dropdown] -->
+        <div class="composer-group">
+          <button class="composer-btn icon-only" id="plusMenuBtn" type="button" title="挂载质粒 / 外部插件 / 批量实验舱">
+            <span>＋</span>
+            <span class="composer-dot" id="plusLocalDot"></span>
+          </button>
+          <div class="composer-popover left" id="plusPopover">
+            <button class="pop-item" id="openSkillWorkshopBtn" type="button">
+              <strong>🧬 质粒与插件工坊</strong>
+              <small>认知质粒 · 外观皮肤 · 外部工具</small>
+            </button>
+            <button class="pop-item" id="batchLabBtn" type="button">
+              <strong>🧪 批量实验舱 (MinionS)</strong>
+              <small>SQLite 断点续传 · 防休眠漏斗</small>
+            </button>
+          </div>
+
+          <button class="composer-btn" id="modeMenuBtn" type="button" title="算力与 2×2 动态阵型调度">
+            <span style="color:var(--emerald);">✦</span>
+            <span id="modeMenuLabel">智能</span>
+            <span style="font-size:10px;opacity:0.65;">▾</span>
+          </button>
+          <div class="composer-popover left" id="modePopover" style="left:36px;">
+            <button class="pop-item active" data-mode="auto" id="modeAutoBtn" type="button">
+              <strong>✦ 智能（动态编排）</strong>
+              <small>日常走单兵，复杂任务自动规划 2×2 阵型</small>
+            </button>
+            <button class="pop-item" data-mode="chat" id="modeChatBtn" type="button">
+              <strong>💬 对话（SOLO）</strong>
+              <small>单节点直出，最快最省</small>
+            </button>
+            <button class="pop-item" data-mode="swarm" id="modeSwarmBtn" type="button">
+              <strong>🐝 蜂群（并发盲跑）</strong>
+              <small>多节点视野隔离并发 + 交叉验证</small>
+            </button>
+          </div>
+        </div>
+
+        <!-- Right: [🧭 Execution Policy Dropdown] + [🩺 Teaching Rounds] + [↑ Send] -->
+        <div class="composer-group">
+          <button class="composer-btn" id="policyMenuBtn" type="button" title="执行审批策略">
+            <span>🧭</span>
+            <span id="policyMenuLabel">极速</span>
+            <span style="font-size:10px;opacity:0.65;">▾</span>
+          </button>
+          <div class="composer-popover right" id="policyPopover" style="right:76px;">
+            <button class="pop-item active" data-policy="fast" id="policyFastBtn" type="button">
+              <strong>⚡ 极速直出</strong>
+              <small>发送后直接执行</small>
+            </button>
+            <button class="pop-item" data-policy="steer" id="policySteerBtn" type="button">
+              <strong>🧭 先审契约</strong>
+              <small>先拆解计划并注入我的假设再并发</small>
+            </button>
+          </div>
+
+          <button class="composer-btn icon-only" id="teachingToggleBtn" type="button" title="教学查房模式：先写下你的初步判断再碰撞">🩺</button>
+          <button class="send-btn" id="sendBtn" type="button" title="发起刺激" style="width:32px;height:32px;">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="12" y1="19" x2="12" y2="5"></line>
+              <polyline points="5 12 12 5 19 12"></polyline>
+            </svg>
+          </button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -1236,6 +1438,17 @@
       </div>
     </div>
 
+    <!-- Dynamic 2x2 Formation Timeline -->
+    <div class="card-block">
+      <div class="card-title">
+        <span>动态 2×2 阵型与并发耗时</span>
+        <span id="formationSourceTag" style="font-size:11px;color:var(--emerald);">待命</span>
+      </div>
+      <div id="formationTraceList" style="display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--text-muted);">
+        发起任务后显示动态阵型步骤（SOLO / BLIND_PARALLEL / ADVERSARIAL_CRITIQUE / MINIONS_FUNNEL）。
+      </div>
+    </div>
+
     <!-- MetaGen Edge-Level Topology Ledger -->
     <div class="card-block">
       <div class="card-title">
@@ -1275,7 +1488,7 @@
     <div class="modal-panel">
       <div class="drawer-head">
         <div>
-          <strong style="font-size:16px;">微内核设置 · ClinSwarm v0.2</strong>
+          <strong style="font-size:16px;">微内核设置 · ClinSwarm v0.2.1</strong>
           <div style="font-size:12px;color:var(--text-muted);">四栏极简调节卡片 · 通用算力注册表 · 严禁暴露 .env 密钥</div>
         </div>
         <div style="display:flex;gap:8px;">
@@ -1438,26 +1651,32 @@
     </div>
   </div>
 
-  <!-- SkillRL Plasmid Workshop Modal -->
+  <!-- Dual-Track Plasmid & Extension Workshop Modal -->
   <div class="modal-backdrop" id="skillWorkshopModal">
     <div class="modal-panel">
       <div class="drawer-head">
         <div>
-          <strong style="font-size:16px;">🧬 Skill 质粒工坊（SkillRL 按需唤醒 · 热插拔）</strong>
-          <div style="font-size:12px;color:var(--text-muted);">5 字段标准质粒 · 挂载 local_only 质粒时自动触发物理断网纯本地 MLX 闭环</div>
+          <strong style="font-size:16px;">🧬 双轨质粒与插件工坊</strong>
+          <div style="font-size:12px;color:var(--text-muted);">轨道 A 认知质粒（SkillRL · local_only 硬隔离） · 轨道 B 外部外观皮肤与工具总线</div>
         </div>
-        <div style="display:flex;gap:8px;">
-          <button class="ghost-btn" id="reloadSkillsBtn">🔄 热刷新目录</button>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <div class="tab-pills">
+            <button class="tab-pill active" id="tabTrackABtn" type="button">轨道 A · 认知质粒</button>
+            <button class="tab-pill" id="tabTrackBBtn" type="button">轨道 B · 外部插件与外观</button>
+          </div>
+          <button class="ghost-btn" id="reloadSkillsBtn">🔄 热刷新</button>
           <button class="ghost-btn" id="closeSkillWorkshopBtn">关闭</button>
         </div>
       </div>
-      <div style="display:grid;grid-template-columns:1.25fr 1fr;gap:16px;margin-top:16px;">
+
+      <!-- Track A: Cognitive Plasmids -->
+      <div id="workshopTrackA" style="display:grid;grid-template-columns:1.25fr 1fr;gap:16px;margin-top:16px;">
         <div class="card-block" style="max-height:420px;overflow-y:auto;">
-          <div class="card-title"><span>已注册 Skill 质粒</span><span id="mountedSkillsCount" style="font-size:11px;color:var(--emerald);">自动 Top-K 唤醒</span></div>
+          <div class="card-title"><span>已注册认知质粒</span><span id="mountedSkillsCount" style="font-size:11px;color:var(--emerald);">自动 Top-K 唤醒</span></div>
           <div id="skillsWorkshopList" style="display:flex;flex-direction:column;gap:10px;"></div>
         </div>
         <div class="card-block">
-          <div class="card-title"><span id="skillFormTitle">＋ 新建 / 编辑 Skill 质粒</span><button class="ghost-btn" id="resetSkillFormBtn" style="padding:2px 8px;font-size:11px;">清空</button></div>
+          <div class="card-title"><span id="skillFormTitle">＋ 新建 / 编辑认知质粒</span><button class="ghost-btn" id="resetSkillFormBtn" style="padding:2px 8px;font-size:11px;">清空</button></div>
           <div style="display:flex;flex-direction:column;gap:10px;">
             <input type="hidden" id="skillEditId" />
             <input class="text-input" id="skillNameInput" placeholder="质粒名称（如：临床文献筛选与量化）" />
@@ -1476,6 +1695,78 @@
             <button class="ghost-btn primary" id="saveSkillBtn">保存质粒并立即热加载</button>
           </div>
         </div>
+      </div>
+
+      <!-- Track B: External Themes & Tools Bus -->
+      <div id="workshopTrackB" style="display:none;grid-template-columns:1.2fr 1fr;gap:16px;margin-top:16px;">
+        <div class="card-block" style="max-height:420px;overflow-y:auto;">
+          <div class="card-title"><span>已导入外部插件（外观皮肤 / MCP & 本地工具）</span></div>
+          <div id="extensionsList" style="display:flex;flex-direction:column;gap:10px;"></div>
+        </div>
+        <div class="card-block">
+          <div class="card-title"><span>＋ 导入外部插件包（manifest.json）</span></div>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <input class="text-input" id="extIdInput" placeholder="插件 ID（如：my_skin）" />
+              <input class="text-input" id="extNameInput" placeholder="显示名称" />
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <select class="text-input" id="extTypeInput">
+                <option value="ui_theme">🎨 ui_theme（外观皮肤 CSS）</option>
+                <option value="external_tool">🔌 external_tool（外部程序/MCP）</option>
+              </select>
+              <input class="text-input" id="extEntryInput" placeholder="入口文件（如 theme.css / tool.py）" value="theme.css" />
+            </div>
+            <input class="text-input" id="extPermsInput" placeholder="权限列表（逗号分隔，如 ui_css 或 system_control,file_write）" value="ui_css" />
+            <textarea class="text-input" id="extEntryContentInput" rows="4" style="font-family:ui-monospace,monospace;font-size:11.5px;" placeholder="粘贴 CSS 皮肤代码或 Python 工具脚本内容…"></textarea>
+            <button class="ghost-btn primary" id="importExtBtn">导入并注册到双轨总线</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 10-Second Pain Micro-Correction Card Modal -->
+  <div class="modal-backdrop" id="painCardModal">
+    <div class="modal-panel narrow">
+      <div class="drawer-head">
+        <div>
+          <strong style="font-size:15px;">👎 10 秒微创纠偏卡（痛觉进化双轨闭环）</strong>
+          <div style="font-size:12px;color:var(--text-muted);">提交后由传播子自动蒸馏 → 快检索 Playbook + 慢训练 DPO 偏好集</div>
+        </div>
+        <button class="ghost-btn" id="closePainCardBtn">取消</button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:12px;margin-top:14px;">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;" id="painChipsRow">
+          <button class="pain-chip" type="button" data-pain="机制因果说反了">机制因果说反了</button>
+          <button class="pain-chip" type="button" data-pain="没抓核心考点">没抓核心考点</button>
+          <button class="pain-chip" type="button" data-pain="太啰嗦不够精炼">太啰嗦不够精炼</button>
+          <button class="pain-chip" type="button" data-pain="存在事实幻觉或臆造数据">存在事实幻觉</button>
+          <button class="pain-chip" type="button" data-pain="遗漏关键混杂偏倚或边界条件">遗漏偏倚/边界</button>
+        </div>
+        <input class="text-input" id="painReasonInput" placeholder="一句话指出哪里不满意（可直接点上方快捷标签或自定义输入）…" />
+        <div style="display:flex;justify-content:flex-end;gap:8px;">
+          <button class="ghost-btn" id="cancelPainCardBtn">取消</button>
+          <button class="ghost-btn primary" id="submitPainCardBtn">🧬 提交纠偏并写入双轨进化池</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Sensitive External Tool Permission Approval Modal -->
+  <div class="modal-backdrop" id="permApprovalModal">
+    <div class="modal-panel narrow">
+      <div class="drawer-head">
+        <div>
+          <strong style="font-size:15px;color:var(--amber);">🛡️ 外部工具敏感权限放行确认</strong>
+          <div style="font-size:12px;color:var(--text-muted);">严禁静默接管系统控制或文件写入权限</div>
+        </div>
+        <button class="ghost-btn" id="closePermModalBtn">拒绝</button>
+      </div>
+      <div id="permApprovalBody" style="margin:14px 0;font-size:13px;line-height:1.6;color:var(--text-soft);"></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button class="ghost-btn" id="rejectPermBtn">拒绝执行</button>
+        <button class="ghost-btn primary" id="confirmPermBtn">✅ 人工确认放行本次执行</button>
       </div>
     </div>
   </div>
@@ -1838,6 +2129,11 @@
     return res.json();
   }
 
+  function applyExternalThemeCSS(cssText) {
+    const el = document.getElementById('externalThemeStyle');
+    if (el) el.textContent = cssText || '';
+  }
+
   // ---------------- Bootstrap & Rendering ----------------
   async function bootstrap() {
     const data = await api('/api/bootstrap');
@@ -1846,6 +2142,7 @@
     state.registry = data.registry || [];
     state.plugins = data.plugins || [];
     state.skills = data.skills || [];
+    state.extensions = data.extensions || [];
     state.projects = data.projects || [];
     state.rules = data.rules;
     state.rulesHistory = data.rules_history || [];
@@ -1856,6 +2153,7 @@
     state.teachingCasesCount = data.teaching_cases_count || 0;
 
     applyTheme(state.settings.theme);
+    applyExternalThemeCSS(data.active_theme_css || '');
     renderPlugins();
     renderProjectsAndChats();
     renderBudget(0, state.settings.budget_limit_cny);
@@ -1870,16 +2168,15 @@
   }
 
   function renderPlugins() {
-    const btn = document.getElementById('openSkillWorkshopBtn');
     const mounted = state.skills.filter(s => state.mountedSkillIds.includes(s.id));
     const hasLocalOnly = mounted.some(s => s.bbb_scope === 'local_only');
+    const dot = document.getElementById('plusLocalDot');
+    if (dot) dot.classList.toggle('show', hasLocalOnly);
     if (mounted.length > 0) {
       const label = (hasLocalOnly ? '🔒 ' : '🧬 ') + mounted.map(s => s.name).join(' + ');
       document.getElementById('activePluginLabel').textContent = label.slice(0, 26);
-      if (btn) btn.textContent = `${hasLocalOnly ? '🔒' : '🧬'} 已挂 ${mounted.length} 质粒`;
     } else {
       document.getElementById('activePluginLabel').textContent = '质粒自动唤醒 (SkillRL)';
-      if (btn) btn.textContent = '🧬 质粒工坊';
     }
   }
 
@@ -2682,6 +2979,18 @@
     } else if (ev === 'proposal_created') {
       refreshEvolution();
       showToast('检测到慢节点，已生成待审批进化提案');
+    } else if (ev === 'formation_plan') {
+      const tag = document.getElementById('formationSourceTag');
+      if (tag) tag.textContent = data.source || '动态规划';
+      const el = document.getElementById('formationTraceList');
+      if (el && data.steps) {
+        el.innerHTML = data.steps.map((s, idx) => `
+          <div style="padding:5px 8px;border-radius:8px;border:1px solid var(--border);">
+            <strong>Step ${idx + 1} · ${escapeHtml(s.primitive)}</strong>
+            <div style="font-size:11px;color:var(--text-muted);">${escapeHtml((s.nodes || []).join(', '))} · ${escapeHtml(s.goal || '')}</div>
+          </div>
+        `).join('');
+      }
     } else if (ev === 'diagnostic') {
       const list = document.getElementById('diagList');
       list.innerHTML = '';
@@ -2696,6 +3005,23 @@
         li.textContent = `⚠️ ${w}`;
         list.appendChild(li);
       });
+      if (data.formation_trace && data.formation_trace.length) {
+        const el = document.getElementById('formationTraceList');
+        if (el) {
+          el.innerHTML = data.formation_trace.map(st => {
+            const nodeStr = (st.nodes || []).map(n => `${n.node_id}:${n.latency_ms}ms`).join(' · ');
+            return `
+              <div style="padding:6px 8px;border-radius:8px;border:1px solid var(--border);">
+                <div style="display:flex;justify-content:space-between;">
+                  <strong>Step ${st.step} · ${escapeHtml(st.primitive)}</strong>
+                  <span style="color:var(--emerald);">${st.wall_ms}ms</span>
+                </div>
+                <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">${escapeHtml(nodeStr || st.goal || '')}</div>
+              </div>
+            `;
+          }).join('');
+        }
+      }
       document.getElementById('synapseSummaryText').textContent =
         `${data.ok_nodes || 0} 节点咬合 · ¥${Number(data.spent_cny || 0).toFixed(4)}`;
     } else if (ev === 'final_artifact') {
@@ -2707,6 +3033,7 @@
         markdown: data.markdown,
         contract: data.contract,
         disagreements: data.disagreements || [],
+        formation: data.formation || [],
         active_skill_ids: data.active_skill_ids || [],
         edges_used: data.edges_used || [],
         nodes_used: data.nodes_used || [],
@@ -2750,54 +3077,64 @@
       };
     }
     if (down) {
-      down.onclick = async () => {
+      down.onclick = () => {
         if (!state.lastRun) return;
-        const cause = window.prompt('请输入一句错因归因（将自动注入后续 Active Dual-RAG 避坑警示）：', '存在事实幻觉或未遵循契约边界');
-        if (cause === null) return;
-        try {
-          await api('/api/evolution/feedback/negative', {
-            method: 'POST',
-            body: JSON.stringify({
-              prompt: state.lastRun.prompt,
-              bad_output: state.lastRun.markdown,
-              root_cause: cause,
-              project_id: state.projectId,
-              skill_ids: state.lastRun.active_skill_ids || [],
-              nodes_used: state.lastRun.nodes_used || [],
-              edges: state.lastRun.edges_used || []
-            })
-          });
-          down.textContent = '👎 已记错题';
-          down.disabled = true;
-          await refreshEvolution();
-          showToast('已记入 error_kb.jsonl，可在突触抽屉一键蒸馏为 Skill 草稿');
-        } catch (e) { showToast(e.message); }
+        document.getElementById('painReasonInput').value = '';
+        document.querySelectorAll('#painChipsRow .pain-chip').forEach(c => c.classList.remove('active'));
+        document.getElementById('painCardModal').classList.add('open');
       };
     }
   }
 
-  // ---------------- Event Bindings ----------------
+  // ---------------- Event Bindings (Antigravity Unified Composer) ----------------
   document.getElementById('sendBtn').onclick = () => sendTask();
   document.getElementById('promptInput').addEventListener('keydown', e => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendTask(); }
   });
 
+  function closeAllComposerPopovers() {
+    ['plusPopover', 'modePopover', 'policyPopover'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.classList.remove('open');
+    });
+  }
+  function togglePopover(id, e) {
+    e.stopPropagation();
+    const el = document.getElementById(id);
+    const wasOpen = el.classList.contains('open');
+    closeAllComposerPopovers();
+    if (!wasOpen) el.classList.add('open');
+  }
+  document.getElementById('plusMenuBtn').onclick = (e) => togglePopover('plusPopover', e);
+  document.getElementById('modeMenuBtn').onclick = (e) => togglePopover('modePopover', e);
+  document.getElementById('policyMenuBtn').onclick = (e) => togglePopover('policyPopover', e);
+  document.addEventListener('click', closeAllComposerPopovers);
+
+  const MODE_LABEL_MAP = { auto: '智能', chat: '对话', swarm: '蜂群' };
   function setMode(m) {
     state.mode = m;
+    document.getElementById('modeMenuLabel').textContent = MODE_LABEL_MAP[m] || '智能';
     ['modeAutoBtn', 'modeChatBtn', 'modeSwarmBtn'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.classList.toggle('active', el.getAttribute('data-mode') === m);
     });
+    closeAllComposerPopovers();
   }
   document.getElementById('modeAutoBtn').onclick = () => setMode('auto');
   document.getElementById('modeChatBtn').onclick = () => setMode('chat');
   document.getElementById('modeSwarmBtn').onclick = () => setMode('swarm');
 
-  document.getElementById('steeringToggleBtn').onclick = () => {
-    state.steeringMode = !state.steeringMode;
-    document.getElementById('steeringToggleBtn').classList.toggle('active', state.steeringMode);
-    showToast(state.steeringMode ? '已开启术前契约确认与假设注入' : '已关闭术前确认');
-  };
+  function setPolicy(p) {
+    state.steeringMode = (p === 'steer');
+    document.getElementById('policyMenuLabel').textContent = state.steeringMode ? '先审契约' : '极速';
+    document.getElementById('policyMenuBtn').classList.toggle('active', state.steeringMode);
+    document.getElementById('policyFastBtn').classList.toggle('active', !state.steeringMode);
+    document.getElementById('policySteerBtn').classList.toggle('active', state.steeringMode);
+    closeAllComposerPopovers();
+  }
+  document.getElementById('policyFastBtn').onclick = () => setPolicy('fast');
+  document.getElementById('policySteerBtn').onclick = () => setPolicy('steer');
+
   document.getElementById('teachingToggleBtn').onclick = () => {
     state.teachingMode = !state.teachingMode;
     document.getElementById('teachingToggleBtn').classList.toggle('active', state.teachingMode);
@@ -3072,8 +3409,11 @@
   }
 
   const openWorkshop = async () => {
+    closeAllComposerPopovers();
     state.skills = await api('/api/skills');
+    state.extensions = await api('/api/extensions');
     renderSkillWorkshop();
+    renderExtensions();
     document.getElementById('skillWorkshopModal').classList.add('open');
   };
   document.getElementById('openSkillWorkshopBtn').onclick = openWorkshop;
@@ -3082,9 +3422,13 @@
     document.getElementById('skillWorkshopModal').classList.remove('open');
   document.getElementById('reloadSkillsBtn').onclick = async () => {
     state.skills = await api('/api/skills/reload', { method: 'POST' });
+    state.extensions = await api('/api/extensions/reload', { method: 'POST' });
+    const cssText = await fetch('/api/extensions/theme.css').then(r => r.ok ? r.text() : '').catch(() => '');
+    applyExternalThemeCSS(cssText);
     renderSkillWorkshop();
+    renderExtensions();
     renderPlugins();
-    showToast(`已热刷新 ${state.skills.length} 颗 Skill 质粒`);
+    showToast(`已热刷新 ${state.skills.length} 颗认知质粒 · ${state.extensions.length} 个外部插件`);
   };
   document.getElementById('resetSkillFormBtn').onclick = () => fillSkillForm({});
   document.getElementById('saveSkillBtn').onclick = async () => {
@@ -3107,6 +3451,202 @@
     renderSkillWorkshop();
     renderPlugins();
     showToast('Skill 质粒已保存并热加载');
+  };
+
+  // ---------------- v0.2.1 Dual-Track Workshop Tabs & Track B Extension Bus ----------------
+  function switchWorkshopTrack(track) {
+    const isA = track === 'A';
+    document.getElementById('tabTrackABtn').classList.toggle('active', isA);
+    document.getElementById('tabTrackBBtn').classList.toggle('active', !isA);
+    document.getElementById('workshopTrackA').style.display = isA ? 'grid' : 'none';
+    document.getElementById('workshopTrackB').style.display = isA ? 'none' : 'grid';
+  }
+  document.getElementById('tabTrackABtn').onclick = () => switchWorkshopTrack('A');
+  document.getElementById('tabTrackBBtn').onclick = () => { switchWorkshopTrack('B'); renderExtensions(); };
+
+  let pendingPermRun = null;
+
+  async function runExternalTool(extId, humanApproved = false) {
+    const resp = await fetch(`/api/extensions/${encodeURIComponent(extId)}/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ payload: { project_id: state.projectId }, human_approved: humanApproved })
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (resp.status === 403 && data?.detail?.requires_approval) {
+      pendingPermRun = { extId };
+      const perms = (data.detail.permissions || []).map(p => `<span class="skill-chip prune">${escapeHtml(p)}</span>`).join(' ');
+      document.getElementById('permApprovalBody').innerHTML = `
+        <div>外部工具 <strong>${escapeHtml(extId)}</strong> 声明了以下敏感权限：</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin:10px 0;">${perms}</div>
+        <div style="font-size:12px;color:var(--text-muted);">${escapeHtml(data.detail.message || '请确认是否放行本次本地子进程执行。')}</div>
+      `;
+      document.getElementById('permApprovalModal').classList.add('open');
+      return;
+    }
+    if (!resp.ok) {
+      showToast('工具执行失败: ' + (data?.detail || resp.statusText));
+      return;
+    }
+    showToast(`工具 ${extId} 执行完成（exit=${data.returncode ?? 0}）`);
+  }
+
+  function renderExtensions() {
+    const list = document.getElementById('extensionsList');
+    if (!list) return;
+    if (!state.extensions || !state.extensions.length) {
+      list.innerHTML = '<div style="font-size:12px;color:var(--text-muted);">暂无已导入外部插件，可在右侧通过 manifest.json 导入。</div>';
+      return;
+    }
+    list.innerHTML = '';
+    state.extensions.forEach(ext => {
+      const perms = (ext.permissions || []).map(p => {
+        const sensitive = ['system_control', 'file_write', 'shell_exec', 'desktop_control', 'network_raw'].includes(p);
+        return `<span class="skill-chip ${sensitive ? 'prune' : ''}">${sensitive ? '⚠️ ' : ''}${escapeHtml(p)}</span>`;
+      }).join('');
+      const card = document.createElement('div');
+      card.style.cssText = 'padding:10px 12px;border-radius:12px;border:1px solid var(--border);background:var(--bg-pill);font-size:12px;';
+      card.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+          <strong>${ext.type === 'ui_theme' ? '🎨' : '🔌'} ${escapeHtml(ext.name)}</strong>
+          <div style="display:flex;gap:4px;flex-wrap:wrap;">
+            <span class="skill-chip">${escapeHtml(ext.type)}</span>
+            ${perms}
+          </div>
+        </div>
+        <div style="color:var(--text-muted);margin-top:4px;font-size:11px;">ID: ${escapeHtml(ext.id)} · 入口: ${escapeHtml(ext.entry || '-')}</div>
+        <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;">
+          <button class="ghost-btn ${ext.enabled ? 'primary' : ''}" data-ext-toggle="${ext.id}" data-ext-next="${!ext.enabled}" style="padding:3px 9px;font-size:11px;">${ext.enabled ? '✅ 已启用' : '启用'}</button>
+          ${ext.type === 'external_tool' ? `<button class="ghost-btn" data-ext-run="${ext.id}" style="padding:3px 9px;font-size:11px;">▶ 运行测试</button>` : ''}
+          <button class="ghost-btn" data-ext-del="${ext.id}" style="padding:3px 9px;font-size:11px;color:var(--coral);">删除</button>
+        </div>
+      `;
+      list.appendChild(card);
+    });
+
+    list.querySelectorAll('[data-ext-toggle]').forEach(btn => {
+      btn.onclick = async () => {
+        const eid = btn.getAttribute('data-ext-toggle');
+        const enabled = btn.getAttribute('data-ext-next') === 'true';
+        try {
+          const res = await api(`/api/extensions/${encodeURIComponent(eid)}/toggle`, {
+            method: 'POST',
+            body: JSON.stringify({ enabled })
+          });
+          applyExternalThemeCSS(res.active_theme_css || '');
+          state.extensions = await api('/api/extensions');
+          renderExtensions();
+          showToast(enabled ? `已启用外部插件「${eid}」` : `已停用外部插件「${eid}」`);
+        } catch (e) { showToast(e.message); }
+      };
+    });
+    list.querySelectorAll('[data-ext-run]').forEach(btn => {
+      btn.onclick = () => runExternalTool(btn.getAttribute('data-ext-run'), false);
+    });
+    list.querySelectorAll('[data-ext-del]').forEach(btn => {
+      btn.onclick = async () => {
+        const eid = btn.getAttribute('data-ext-del');
+        if (!window.confirm(`确定删除外部插件「${eid}」？`)) return;
+        const res = await api(`/api/extensions/${encodeURIComponent(eid)}`, { method: 'DELETE' });
+        applyExternalThemeCSS(res.active_theme_css || '');
+        state.extensions = await api('/api/extensions');
+        renderExtensions();
+        showToast(`已删除外部插件「${eid}」`);
+      };
+    });
+  }
+
+  document.getElementById('importExtBtn').onclick = async () => {
+    const id = document.getElementById('extIdInput').value.trim();
+    const name = document.getElementById('extNameInput').value.trim();
+    const type = document.getElementById('extTypeInput').value;
+    const entry = document.getElementById('extEntryInput').value.trim() || (type === 'ui_theme' ? 'theme.css' : 'tool.py');
+    const permissions = document.getElementById('extPermsInput').value.split(',').map(s => s.trim()).filter(Boolean);
+    const entry_content = document.getElementById('extEntryContentInput').value;
+    if (!id || !name) {
+      showToast('请填写外部插件 ID 与显示名称');
+      return;
+    }
+    try {
+      await api('/api/extensions/import', {
+        method: 'POST',
+        body: JSON.stringify({
+          manifest: { id, name, type, entry, permissions, enabled: false },
+          entry_content
+        })
+      });
+      state.extensions = await api('/api/extensions');
+      document.getElementById('extIdInput').value = '';
+      document.getElementById('extNameInput').value = '';
+      document.getElementById('extEntryContentInput').value = '';
+      renderExtensions();
+      showToast(`已导入外部插件「${name}」到双轨总线`);
+    } catch (e) { showToast(e.message); }
+  };
+
+  // Sensitive Permission Approval Modal
+  const closePermModal = () => {
+    pendingPermRun = null;
+    document.getElementById('permApprovalModal').classList.remove('open');
+  };
+  document.getElementById('closePermModalBtn').onclick = closePermModal;
+  document.getElementById('rejectPermBtn').onclick = () => {
+    closePermModal();
+    showToast('已拒绝敏感权限执行');
+  };
+  document.getElementById('confirmPermBtn').onclick = async () => {
+    const req = pendingPermRun;
+    closePermModal();
+    if (req?.extId) {
+      await runExternalTool(req.extId, true);
+    }
+  };
+
+  // ---------------- v0.2.1 10-Second Pain Micro-Correction Card ----------------
+  const closePainCard = () => document.getElementById('painCardModal').classList.remove('open');
+  document.getElementById('closePainCardBtn').onclick = closePainCard;
+  document.getElementById('cancelPainCardBtn').onclick = closePainCard;
+  document.querySelectorAll('#painChipsRow .pain-chip').forEach(chip => {
+    chip.onclick = () => {
+      chip.classList.toggle('active');
+      const selected = Array.from(document.querySelectorAll('#painChipsRow .pain-chip.active'))
+        .map(c => c.getAttribute('data-pain'));
+      const inp = document.getElementById('painReasonInput');
+      if (selected.length) inp.value = selected.join('；');
+    };
+  });
+  document.getElementById('submitPainCardBtn').onclick = async () => {
+    if (!state.lastRun) { closePainCard(); return; }
+    const painReason = document.getElementById('painReasonInput').value.trim();
+    if (!painReason) {
+      showToast('请点击上方标签或输入一句话不满意原因');
+      return;
+    }
+    const btn = document.getElementById('submitPainCardBtn');
+    btn.disabled = true;
+    try {
+      const r = await api('/api/evolution/pain-feedback', {
+        method: 'POST',
+        body: JSON.stringify({
+          prompt: state.lastRun.prompt,
+          rejected_output: state.lastRun.markdown,
+          pain_reason: painReason,
+          formation: state.lastRun.formation_trace || [],
+          project_id: state.projectId,
+          skill_ids: state.lastRun.active_skill_ids || [],
+          edges: state.lastRun.edges_used || []
+        })
+      });
+      closePainCard();
+      const downBtn = document.querySelector('#slideFeed .slide-card:last-child .fb-down');
+      if (downBtn) { downBtn.textContent = '👎 已纠偏'; downBtn.disabled = true; }
+      await refreshEvolution();
+      showToast(`已蒸馏写入 Playbook (${r.playbook_count}) + DPO 偏好集 (${r.dpo_count})`);
+    } catch (e) {
+      showToast('纠偏提交失败: ' + e.message);
+    } finally {
+      btn.disabled = false;
+    }
   };
 
   // ---------------- v0.2 Mid-Flight Steering Modal ----------------
@@ -3152,7 +3692,7 @@
         method: 'POST',
         body: JSON.stringify({
           id: 'local_mlx',
-          display_name: mlxInfo.name || '本地大脑 MLX',
+          display_name: mlxInfo.name || '本地主脑 MLX',
           provider_type: 'mlx_local',
           base_url: mlxInfo.base_url || 'http://127.0.0.1:8080/v1',
           model_id: chosen,
@@ -3160,7 +3700,7 @@
           price_in_per_1m: 0,
           price_out_per_1m: 0,
           enabled: true,
-          role_tags: ['local', 'contract']
+          role_tags: ['orchestrator', 'propagator', 'worker']
         })
       });
       state.nodesStatus = await api('/api/nodes');
@@ -3184,7 +3724,7 @@
       price_in_per_1m: Number(document.getElementById('cnPriceIn').value || 2.0),
       price_out_per_1m: Number(document.getElementById('cnPriceOut').value || 6.0),
       enabled: true,
-      role_tags: ['custom']
+      role_tags: ['custom', 'worker']
     };
     if (!payload.id || !payload.display_name || !payload.base_url || !payload.model_id) {
       showToast('请完整填写节点 ID、名称、Base URL 与 Model ID');
@@ -3243,6 +3783,7 @@
   }
 
   document.getElementById('batchLabBtn').onclick = async () => {
+    closeAllComposerPopovers();
     await refreshBatchJobs();
     document.getElementById('batchLabModal').classList.add('open');
   };

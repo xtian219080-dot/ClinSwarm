@@ -27,8 +27,18 @@ from kernel.evolution import (
     record_edge_telemetry,
     retrieve_few_shot,
     retrieve_pitfall_warnings,
+    retrieve_playbook_hints,
 )
 from kernel.memory import build_cloud_context, sanitize_for_cloud
+from kernel.orchestrator import (
+    plan_dynamic_formation,
+    propagate_backward_gradient,
+    propagate_forward_compress,
+    run_adversarial_critique,
+    run_blind_parallel,
+    run_minions_funnel_step,
+    run_solo,
+)
 from kernel.plugin_loader import PluginRegistry
 from kernel.registry import list_registry_nodes
 from kernel.skill_plasmids import SkillPlasmid, SkillPlasmidWorkshop
@@ -172,7 +182,7 @@ class SwarmRouter:
         contract = (
             local_res.content
             if local_res.ok
-            else f"1) 明确目标边界：{prompt[:100]}\n2) 并发求解并显式暴露机制/证据分歧\n3) 提纯单载玻片交付并执行预算与 BBB 校验"
+            else f"1) 明确问题边界与核心指标：{prompt[:100]}\n2) 独立分析并显式列出关键证据与分歧点\n3) 提纯形成结构清晰、可复核的最终结论"
         )
         return {
             "contract": contract,
@@ -385,7 +395,7 @@ class SwarmRouter:
             contract_text = (
                 local_res.content
                 if local_res.ok
-                else f"【确定性契约锁定】目标：{safe_user_prompt[:140]} | 边界：单载玻片高提纯交付，零冗余废话，满足 BBB 隔离与 ¥{limit_cny:.3f} 预算硬约束。"
+                else f"任务目标：{safe_user_prompt[:140]}。请给出准确、精炼、结构化的专业解答。"
             )
 
             yield {
@@ -434,7 +444,6 @@ class SwarmRouter:
             for n in default_nodes
             if settings.enabled_nodes.get(n, False) and n not in pruned and n != "local_mlx"
         ]
-        # Also include any newly added enabled custom openai_compat nodes
         for cid in reg_cloud_ids:
             if cid not in active_cloud_nodes and cid not in pruned and settings.enabled_nodes.get(cid, False):
                 if len(active_cloud_nodes) < 3:
@@ -447,69 +456,105 @@ class SwarmRouter:
                 n for n, on in settings.enabled_nodes.items() if on and n != "local_mlx" and n not in pruned
             ][: (1 if effective_mode == "chat" else 3)]
 
-        # Stage 2: Cloud Dispatch with Hard Budget Fuse
+        # Stage 2: Dynamic 2x2 Organization Primitives + Hard Budget Fuse
         cloud_results: List[NodeCallResult] = []
         edges_used: List[Dict[str, Any]] = []
+        formation_trace: List[Dict[str, Any]] = []
+        textual_gradient = ""
         fuse_tripped_msg: Optional[str] = None
         slow_nodes: List[str] = []
         slow_threshold = int(rules.get("routing", {}).get("slow_node_threshold_ms", 4500))
 
+        # Clean cloud prompts (ZERO internal architecture jargon like BBB/single-slide/budget!)
         safe_blackboard, _ = sanitize_for_cloud(blackboard_text, strict_reject=False)
+        compressed_blackboard = await propagate_forward_compress(safe_blackboard, self.adapter, settings)
         if effective_mode == "chat":
             cloud_system = (
-                "你是 Helix • Luma，一位简洁、自然、友善的个人智能助手。请用自然语言直接回复用户，无需套用工程契约模板。"
+                "你是一位简洁、自然、友善的智能助手。请用自然语言直接回复用户。"
                 + (f"\n{shared_ctx}" if shared_ctx else "")
-                + (f"\n{safe_blackboard}" if safe_blackboard else "")
+                + (f"\n{compressed_blackboard}" if compressed_blackboard else "")
             )
             cloud_prompt = safe_user_prompt
+            formation_plan = {
+                "source": "chat_direct",
+                "rationale": "轻量对话直连单节点",
+                "steps": [{"primitive": "SOLO", "nodes": active_cloud_nodes[:1], "goal": "自然语言直接回复"}],
+            }
         else:
             cloud_system = (
-                "你是 Helix • Luma 蜂群协作节点。请严格按照契约给出精炼、准确、可直接交付的高质量结果；"
+                "你是专业协作助手。请给出准确、精炼、结构化的高质量解答；"
                 "若存在证据缺口、混杂偏倚或反例，必须直白指出，切勿迎合。"
                 + (f"\n{shared_ctx}" if shared_ctx else "")
-                + (f"\n{safe_blackboard}" if safe_blackboard else "")
+                + (f"\n{compressed_blackboard}" if compressed_blackboard else "")
             )
             safe_contract, _ = sanitize_for_cloud(contract_text, strict_reject=False)
-            cloud_prompt = f"{safe_contract}\n\n【人类刺激】\n{safe_user_prompt}"
+            cloud_prompt = (f"{safe_contract}\n\n" if safe_contract else "") + safe_user_prompt
+
+            playbook_hints = retrieve_playbook_hints(prompt, k=2)
+            formation_plan = await plan_dynamic_formation(
+                prompt=prompt,
+                available_cloud_nodes=active_cloud_nodes,
+                adapter=self.adapter,
+                settings=settings,
+                playbook_hints=playbook_hints,
+            )
+
+        yield {"event": "formation_plan", "data": formation_plan}
 
         try:
-            self.check_budget_fuse(spent_cny, limit_cny)
-            for nid in active_cloud_nodes:
-                yield {
-                    "event": "node_update",
-                    "data": {"node_id": nid, "status": "running", "stage": "swarm_parallel", "latency_ms": 0, "cost_cny": 0.0},
-                }
-                yield {
-                    "event": "synapse_edge",
-                    "data": {
-                        "from": "contract",
-                        "to": nid,
-                        "weight": rules.get("synapse_weights", {}).get(f"contract->{nid}", 0.8),
-                        "active": True,
-                    },
-                }
+            for step_idx, step in enumerate(formation_plan.get("steps", [])[:3], start=1):
+                self.check_budget_fuse(spent_cny, limit_cny)
+                prim = str(step.get("primitive", "BLIND_PARALLEL")).upper()
+                step_nodes = list(step.get("nodes") or active_cloud_nodes)
+                step_goal = str(step.get("goal") or prim)
+                step_t0 = time.perf_counter()
 
-            tasks = {
-                asyncio.create_task(
-                    self.adapter.call_cloud_node(
-                        node_id=nid,
-                        prompt=cloud_prompt,
-                        system_prompt=cloud_system,
-                        settings=settings,
+                for nid in step_nodes:
+                    yield {
+                        "event": "node_update",
+                        "data": {"node_id": nid, "status": "running", "stage": prim.lower(), "latency_ms": 0, "cost_cny": 0.0},
+                    }
+                    yield {
+                        "event": "synapse_edge",
+                        "data": {
+                            "from": "contract",
+                            "to": nid,
+                            "weight": rules.get("synapse_weights", {}).get(f"contract->{nid}", 0.8),
+                            "active": True,
+                        },
+                    }
+
+                step_results: List[NodeCallResult] = []
+                if prim == "SOLO":
+                    step_results = await run_solo(step_nodes[0], cloud_prompt, cloud_system, self.adapter, settings)
+                elif prim == "BLIND_PARALLEL":
+                    step_results = await run_blind_parallel(step_nodes, cloud_prompt, cloud_system, self.adapter, settings)
+                elif prim == "ADVERSARIAL_CRITIQUE":
+                    valid_prev = [r for r in cloud_results if r.ok and r.content.strip()]
+                    candidate = max(valid_prev, key=lambda r: len(r.content)).content if valid_prev else cloud_prompt
+                    critic_res = await run_adversarial_critique(
+                        step_nodes[0], safe_user_prompt, candidate, self.adapter, settings
                     )
-                ): nid
-                for nid in active_cloud_nodes
-            }
+                    step_results = [critic_res]
+                    if critic_res.ok and critic_res.content:
+                        textual_gradient = await propagate_backward_gradient(critic_res.content, self.adapter, settings)
+                elif prim == "MINIONS_FUNNEL":
+                    funnel_res = await run_minions_funnel_step(safe_user_prompt, self.adapter, settings)
+                    if funnel_res.ok and funnel_res.content:
+                        cloud_prompt = f"前向脱水要点：\n{funnel_res.content}\n\n原始问题：\n{safe_user_prompt}"
+                    step_results = [funnel_res]
+                else:
+                    step_results = await run_blind_parallel(step_nodes, cloud_prompt, cloud_system, self.adapter, settings)
 
-            pending = set(tasks.keys())
-            while pending:
-                done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
-                for finished in done:
-                    res: NodeCallResult = finished.result()
-                    cloud_results.append(res)
+                step_node_timings: List[Dict[str, Any]] = []
+                for res in step_results:
+                    if res.node_id != "local_mlx":
+                        cloud_results.append(res)
                     spent_cny = round(spent_cny + res.cost_cny, 6)
+                    step_node_timings.append(
+                        {"node_id": res.node_id, "latency_ms": res.latency_ms, "ok": res.ok, "cost_cny": res.cost_cny}
+                    )
 
-                    # Record MetaGen edge telemetry
                     edge_key = f"local_mlx->{res.node_id}"
                     edges_used.append({"edge": edge_key, "latency_ms": res.latency_ms, "cost_cny": res.cost_cny})
                     record_edge_telemetry(
@@ -530,7 +575,7 @@ class SwarmRouter:
                         "data": {
                             "node_id": res.node_id,
                             "status": node_status,
-                            "stage": "swarm_parallel",
+                            "stage": prim.lower(),
                             "latency_ms": res.latency_ms,
                             "cost_cny": res.cost_cny,
                             "tokens_est": res.tokens_est,
@@ -545,7 +590,6 @@ class SwarmRouter:
                             "ratio": min(1.0, spent_cny / max(limit_cny, 1e-6)),
                         },
                     }
-
                     if is_slow:
                         yield {
                             "event": "ecg_state",
@@ -558,11 +602,16 @@ class SwarmRouter:
                             },
                         }
 
-                    # Hard Fuse Check right after each node returns
-                    if spent_cny >= limit_cny:
-                        for p in pending:
-                            p.cancel()
-                        raise BudgetFuseTripped(spent_cny=spent_cny, limit_cny=limit_cny)
+                formation_trace.append(
+                    {
+                        "step": step_idx,
+                        "primitive": prim,
+                        "goal": step_goal,
+                        "wall_ms": int((time.perf_counter() - step_t0) * 1000),
+                        "nodes": step_node_timings,
+                    }
+                )
+                self.check_budget_fuse(spent_cny, limit_cny)
 
         except BudgetFuseTripped as fuse_exc:
             fuse_tripped_msg = str(fuse_exc)
@@ -598,8 +647,9 @@ class SwarmRouter:
             active_skills=active_skills,
             pitfalls=pitfalls,
         )
+        if textual_gradient:
+            final_markdown += f"\n\n#### 🔬 对抗挑刺文本梯度\n> {textual_gradient}"
 
-        # Optional Teaching Rounds Mode: log human-AI cognitive collision to data/human_growth_log.md
         growth_logged = False
         if human_initial_judgment.strip():
             delta_note = (
@@ -625,21 +675,18 @@ class SwarmRouter:
             strengths.append(f"血脑屏障（BBB）成功脱敏拦截 {redactions} 处私密指纹，零私密数据出境。")
         else:
             strengths.append("血脑屏障全程锁定，云端请求仅携带脱敏共享上下文。")
+        if formation_trace:
+            chain_str = " → ".join(f"{s['primitive']}({s['wall_ms']}ms)" for s in formation_trace)
+            strengths.append(f"动态 2×2 阵型执行：{chain_str}。")
         if active_skills:
             strengths.append(f"SkillRL 自动唤醒 {len(active_skills)} 颗质粒：{', '.join(s.name for s in active_skills)}。")
         if pitfalls:
             strengths.append(f"Active Dual-RAG 已注入 {len(pitfalls)} 条历史避坑警示。")
-        if ok_count > 0:
-            strengths.append(
-                f"{ok_count} 个云端节点完成轻量直连回复。"
-                if effective_mode == "chat"
-                else f"{ok_count} 个云端节点完成契约级并发咬合，主屏已提纯为单份载玻片交付物。"
-            )
         if not fuse_tripped_msg:
             strengths.append(f"ATP 预算受控：本次消耗 ¥{spent_cny:.4f} / ¥{limit_cny:.3f}。")
 
         if local_degraded:
-            weaknesses.append(f"本地 Apple MLX 异常/离线：{local_error_detail or '127.0.0.1:8080 不可达'}，已降级为确定性契约模板。")
+            weaknesses.append(f"本地 Apple MLX 异常/离线：{local_error_detail or '127.0.0.1:8080 不可达'}，已平滑降级。")
         if slow_nodes:
             weaknesses.append(f"检测到木桶耗时慢节点：{', '.join(slow_nodes)}，建议在突触图谱中修剪或替换。")
         if fuse_tripped_msg:
@@ -666,6 +713,7 @@ class SwarmRouter:
                 "limit_cny": limit_cny,
                 "ok_nodes": ok_count,
                 "total_nodes": len(active_cloud_nodes),
+                "formation_trace": formation_trace,
                 "strengths": strengths,
                 "weaknesses": weaknesses,
                 "proposal_id": proposal_created["id"] if proposal_created else None,
@@ -682,6 +730,8 @@ class SwarmRouter:
                 "contract": contract_text,
                 "plugin_view": plugin_payload,
                 "disagreements": disagreements,
+                "formation": formation_trace,
+                "textual_gradient": textual_gradient,
                 "active_skill_ids": [s.id for s in active_skills],
                 "pitfall_warnings": pitfalls,
                 "edges_used": edges_used,

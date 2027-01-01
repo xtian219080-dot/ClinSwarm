@@ -3,7 +3,7 @@ set -euo pipefail
 
 APP_NAME="Helix Luma"
 BUNDLE_ID="com.clinswarm.helixluma"
-VERSION="0.2.0"
+VERSION="0.2.1"
 DMG_NAME="Helix-Luma-v0.1-macOS.dmg"
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"

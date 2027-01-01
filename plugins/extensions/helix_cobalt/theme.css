@@ -1,0 +1,7 @@
+:root[data-theme="dark"] {
+  --bg: #070B14;
+  --emerald: #38BDF8;
+  --emerald-dim: rgba(56, 189, 248, 0.16);
+  --glow-top: radial-gradient(60% 38% at 50% 0%, rgba(56, 189, 248, 0.14), transparent 72%);
+  --glow-bottom: radial-gradient(55% 32% at 50% 100%, rgba(129, 140, 248, 0.10), transparent 72%);
+}
