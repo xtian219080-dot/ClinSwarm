@@ -1008,7 +1008,9 @@
   /* SVG Synapse Graph */
   .synapse-svg-wrap {
     width: 100%;
-    height: 210px;
+    min-height: 220px;
+    max-height: 460px;
+    overflow-y: auto;
     position: relative;
   }
   .synapse-node { cursor: pointer; transition: opacity 0.2s ease; }
@@ -2394,8 +2396,8 @@
           <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;font-size:11px;color:var(--text-muted);">
             <span>快速填入：</span>
             <button type="button" class="ghost-btn" data-vertex-preset="gemini-helium|google" style="padding:2px 7px;font-size:10.5px;">gemini-helium</button>
-            <button type="button" class="ghost-btn" data-vertex-preset="claude-sonnet-4-5@20250929|anthropic" style="padding:2px 7px;font-size:10.5px;">Claude Sonnet</button>
-            <button type="button" class="ghost-btn" data-vertex-preset="claude-opus-4-5@20251101|anthropic" style="padding:2px 7px;font-size:10.5px;">Claude Opus</button>
+            <button type="button" class="ghost-btn" data-vertex-preset="claude-sonnet-5-6|anthropic" style="padding:2px 7px;font-size:10.5px;">Claude Sonnet</button>
+            <button type="button" class="ghost-btn" data-vertex-preset="claude-opus-5-6|anthropic" style="padding:2px 7px;font-size:10.5px;">Claude Opus</button>
             <button type="button" class="ghost-btn" data-vertex-preset="claude-fable|anthropic" style="padding:2px 7px;font-size:10.5px;">Claude Fable</button>
           </div>
         </div>
@@ -4036,12 +4038,16 @@
   // ---------------- Living Synapse Graph (v0.2.3 Truly Dynamic Hybrid DAG SVG) ----------------
   function _nodeDisplayLabel(nid) {
     const regItem = (state.registry || []).find(n => n.id === nid);
-    if (regItem && regItem.name) {
-      return regItem.name.replace(/\s*\(.*?\)\s*/g, '').slice(0, 12);
+    if (regItem && (regItem.display_name || regItem.name)) {
+      return String(regItem.display_name || regItem.name).replace(/\s*\(.*?\)\s*/g, '').slice(0, 14);
     }
     const fallback = {
       local_mlx: 'Gemma 4 本地',
       medgemma: 'MedGemma 本地',
+      vertex_gemini: 'Vertex Gemini',
+      vertex_claude_sonnet: 'Claude Sonnet',
+      vertex_claude_opus: 'Claude Opus',
+      vertex_claude_fable: 'Claude Fable',
       deepseek: 'DeepSeek',
       mimo: 'MiMo',
       kimi: 'Kimi',
@@ -4069,6 +4075,21 @@
     return '➡️ 单兵';
   }
 
+  function _findNodeLastError(nid) {
+    const telErr = state.nodeTelemetry[nid]?.error;
+    if (telErr) return String(telErr);
+    const steps = (state.lastRun && Array.isArray(state.lastRun.formation)) ? state.lastRun.formation : [];
+    for (let i = steps.length - 1; i >= 0; i--) {
+      const nodes = Array.isArray(steps[i].nodes) ? steps[i].nodes : [];
+      for (const item of nodes) {
+        if (item && typeof item === 'object' && item.node_id === nid && item.error) {
+          return String(item.error);
+        }
+      }
+    }
+    return '';
+  }
+
   function renderSynapseGraph() {
     const svg = document.getElementById('synapseSvg');
     const rules = state.rules || { routing: { default_swarm_nodes: ['deepseek', 'mimo', 'kimi'] }, synapse_weights: {}, pruned_nodes: [] };
@@ -4091,94 +4112,122 @@
     if (activeSteps) {
       columns.push({
         header: '起搏器',
-        nodes: [{ nid: 'local_mlx', label: '起搏规划', kind: 'brain', latency_ms: 0 }]
+        nodes: [{ nid: 'local_mlx', label: '起搏规划', kind: 'brain', latency_ms: 0, error: '' }]
       });
       activeSteps.slice(0, 4).forEach((step, idx) => {
         const rawNodes = Array.isArray(step.nodes) ? step.nodes : [];
-        const stepNodes = rawNodes.map(item => {
+        // Defensively deduplicate nodes within each layer so multi-round steps never stack duplicate circles
+        const byId = new Map();
+        rawNodes.forEach(item => {
           if (typeof item === 'string') {
             const tel = state.nodeTelemetry[item] || {};
-            return {
-              nid: item,
-              label: _nodeDisplayLabel(item),
-              kind: _isLocalNodeId(item) ? 'local' : 'cloud',
-              latency_ms: tel.latency_ms || 0,
-              status: tel.status || ''
-            };
+            if (!byId.has(item)) {
+              byId.set(item, {
+                nid: item,
+                label: _nodeDisplayLabel(item),
+                kind: _isLocalNodeId(item) ? 'local' : 'cloud',
+                latency_ms: tel.latency_ms || 0,
+                status: tel.status || '',
+                error: tel.error || ''
+              });
+            }
+          } else if (item && item.node_id) {
+            const nid = item.node_id;
+            const tel = state.nodeTelemetry[nid] || {};
+            const errText = item.error || (item.ok === false ? tel.error : '') || '';
+            const status = item.ok === false ? 'error' : (tel.status || 'ok');
+            const prev = byId.get(nid);
+            if (!prev) {
+              byId.set(nid, {
+                nid,
+                label: _nodeDisplayLabel(nid),
+                kind: (item.is_local || _isLocalNodeId(nid)) ? 'local' : 'cloud',
+                latency_ms: item.latency_ms || 0,
+                status,
+                error: errText
+              });
+            } else {
+              prev.latency_ms = (prev.latency_ms || 0) + (item.latency_ms || 0);
+              prev.status = status;
+              if (errText) prev.error = errText;
+            }
           }
-          return {
-            nid: item.node_id,
-            label: _nodeDisplayLabel(item.node_id),
-            kind: (item.is_local || _isLocalNodeId(item.node_id)) ? 'local' : 'cloud',
-            latency_ms: item.latency_ms || 0,
-            status: item.ok === false ? 'error' : (state.nodeTelemetry[item.node_id]?.status || 'ok')
-          };
         });
+        const stepNodes = Array.from(byId.values());
         columns.push({
           header: `L${idx + 1} ${_layerBadgeText(step)}`,
           guard: Boolean(step.memory_guard_serialized_local),
-          nodes: stepNodes.length ? stepNodes : [{ nid: 'local_mlx', label: _nodeDisplayLabel('local_mlx'), kind: 'local', latency_ms: 0 }]
+          nodes: stepNodes.length ? stepNodes : [{ nid: 'local_mlx', label: _nodeDisplayLabel('local_mlx'), kind: 'local', latency_ms: 0, error: '' }]
         });
       });
       columns.push({
         header: '交付',
-        nodes: [{ nid: 'verify', label: '成品交付', kind: 'verify', latency_ms: 0 }]
+        nodes: [{ nid: 'verify', label: '成品交付', kind: 'verify', latency_ms: 0, error: '' }]
       });
     } else {
-      // Resting hybrid pool: show BOTH local MLX workers AND cloud APIs
+      // Resting hybrid pool: show at most 1 local MLX worker + up to 3 enabled cloud nodes
       const regLocal = (state.registry || []).filter(n => n.provider_type === 'mlx_local' && n.enabled).map(n => n.id);
       const regCloud = (state.registry || []).filter(n => n.provider_type !== 'mlx_local' && n.enabled).map(n => n.id);
-      const localPool = regLocal.length ? regLocal : ['local_mlx', 'medgemma'];
-      const cloudPool = regCloud.length ? regCloud.slice(0, 4) : ['deepseek', 'mimo', 'kimi', 'mistral'];
-      const hybridWorkers = [...localPool.slice(0, 2), ...cloudPool.slice(0, 3)];
+      const localPool = regLocal.length ? regLocal.slice(0, 1) : ['local_mlx'];
+      const cloudPool = regCloud.length ? regCloud.slice(0, 3) : ['vertex_gemini', 'deepseek', 'mimo'];
+      const hybridWorkers = Array.from(new Set([...localPool, ...cloudPool]));
       columns.push({
         header: '本地大脑',
-        nodes: [{ nid: 'local_mlx', label: _nodeDisplayLabel('local_mlx'), kind: 'brain', latency_ms: 0 }]
+        nodes: [{ nid: 'local_mlx', label: _nodeDisplayLabel('local_mlx'), kind: 'brain', latency_ms: 0, error: '' }]
       });
       columns.push({
-        header: '自由混编算力池（本地+云端）',
+        header: '异构算力池（本地+云端）',
         nodes: hybridWorkers.map(nid => ({
           nid,
           label: _nodeDisplayLabel(nid),
           kind: _isLocalNodeId(nid) ? 'local' : 'cloud',
           latency_ms: state.nodeTelemetry[nid]?.latency_ms || 0,
-          status: state.nodeTelemetry[nid]?.status || ''
+          status: state.nodeTelemetry[nid]?.status || '',
+          error: state.nodeTelemetry[nid]?.error || ''
         }))
       });
       columns.push({
-        header: '本地蒸馏/验收',
-        nodes: [{ nid: 'verify', label: '蒸馏 / 交付', kind: 'verify', latency_ms: 0 }]
+        header: '蒸馏 / 交付',
+        nodes: [{ nid: 'verify', label: '成品交付', kind: 'verify', latency_ms: 0, error: '' }]
       });
     }
 
-    const W = 420;
-    const H = 220;
+    // Dynamically calculate canvas width & vertical height based on max nodes per layer to prevent overlap
+    const maxNodesInCol = Math.max(1, ...columns.map(c => c.nodes.length));
+    const NODE_PITCH_Y = 66;
+    const topY = 50;
+    const botPad = 48;
+    const W = Math.max(420, columns.length * 102);
+    const H = Math.max(220, topY + (maxNodesInCol - 1) * NODE_PITCH_Y + botPad);
     svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
-    const padX = 44;
+    svg.setAttribute('height', String(H));
+    svg.style.height = `${H}px`;
+    const padX = 52;
     const colCount = Math.max(2, columns.length);
     const stepX = (W - padX * 2) / (colCount - 1);
 
-    // Assign coordinates
+    // Assign coordinates with generous centered vertical spacing
+    const innerSpan = H - topY - botPad;
     columns.forEach((col, cIdx) => {
       const x = Math.round(padX + cIdx * stepX);
       col.x = x;
       const nCount = col.nodes.length;
-      const topY = 38;
-      const botY = H - 24;
+      const neededSpan = (nCount - 1) * NODE_PITCH_Y;
+      const colStartY = nCount === 1
+        ? Math.round(topY + innerSpan / 2)
+        : Math.round(topY + Math.max(0, (innerSpan - neededSpan) / 2));
       col.nodes.forEach((node, nIdx) => {
         node.x = x;
-        node.y = nCount === 1
-          ? Math.round((topY + botY) / 2)
-          : Math.round(topY + (nIdx * (botY - topY)) / (nCount - 1));
+        node.y = nCount === 1 ? colStartY : Math.round(colStartY + nIdx * NODE_PITCH_Y);
       });
     });
 
     let markup = '';
     // Draw column headers
     columns.forEach(col => {
-      markup += `<text x="${col.x}" y="15" text-anchor="middle" fill="currentColor" font-size="9.5" opacity="0.72">${escapeHtml(col.header)}</text>`;
+      markup += `<text x="${col.x}" y="16" text-anchor="middle" fill="currentColor" font-size="9.5" opacity="0.72">${escapeHtml(col.header)}</text>`;
       if (col.guard) {
-        markup += `<text x="${col.x}" y="26" text-anchor="middle" fill="#FBBF24" font-size="8.5">🛡️16GB串行</text>`;
+        markup += `<text x="${col.x}" y="28" text-anchor="middle" fill="#FBBF24" font-size="8.5">🛡️16GB串行</text>`;
       }
     });
 
@@ -4199,7 +4248,7 @@
       });
     }
 
-    // Draw nodes
+    // Draw nodes with clean vertical rhythm and native hover <title> exposing HTTP status & body on errors
     columns.forEach(col => {
       col.nodes.forEach(node => {
         const isPruned = pruned.has(node.nid);
@@ -4207,13 +4256,23 @@
         if (node.status === 'slow') ring = '#FBBF24';
         if (node.status === 'error') ring = '#FB7185';
         const tag = node.kind === 'local' ? '🏠' : (node.kind === 'cloud' ? '☁️' : '');
-        const sub = node.latency_ms ? `${node.latency_ms}ms` : '';
+        const sub = node.status === 'error'
+          ? (node.latency_ms ? `报错 ${node.latency_ms}ms` : '调用报错')
+          : (node.latency_ms ? `${node.latency_ms}ms` : '');
+        const errText = node.error || (node.status === 'error' ? _findNodeLastError(node.nid) : '');
+        const tipParts = [
+          `${node.label} (${node.nid})`,
+          node.status ? `状态: ${node.status}` : '',
+          node.latency_ms ? `耗时: ${node.latency_ms}ms` : '',
+          errText ? `详情: ${errText}` : ''
+        ].filter(Boolean);
         markup += `
           <g class="synapse-node" data-node="${escapeHtml(node.nid)}" transform="translate(${node.x}, ${node.y})">
+            <title>${escapeHtml(tipParts.join('\n'))}</title>
             <circle r="11" fill="rgba(15,23,42,0.88)" stroke="${ring}" stroke-width="2" />
             <circle r="3.6" fill="${ring}" />
-            <text y="21" text-anchor="middle" fill="currentColor" font-size="9.5" opacity="${isPruned ? '0.45' : '0.92'}">${escapeHtml(tag + node.label)}</text>
-            ${sub ? `<text y="31" text-anchor="middle" fill="${ring}" font-size="8.5" opacity="0.85">${escapeHtml(sub)}</text>` : ''}
+            <text y="23" text-anchor="middle" fill="currentColor" font-size="9.5" opacity="${isPruned ? '0.45' : '0.92'}">${escapeHtml(tag + node.label)}</text>
+            ${sub ? `<text y="35" text-anchor="middle" fill="${ring}" font-size="8.5" opacity="0.88">${escapeHtml(sub)}</text>` : ''}
           </g>`;
       });
     });
@@ -4244,11 +4303,13 @@
     const isPruned = pruned.has(nid);
     const isLocal = _isLocalNodeId(nid);
     const tel = state.nodeTelemetry[nid] || {};
+    const errText = _findNodeLastError(nid);
     pop.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
         <strong>${isLocal ? '🏠 本地节点' : '☁️ 云端节点'}：${escapeHtml(_nodeDisplayLabel(nid))} (${escapeHtml(nid)})</strong>
         <span style="color:var(--text-muted);">${tel.latency_ms ? tel.latency_ms + 'ms' : '待命'} · ¥${(tel.cost_cny || 0).toFixed(4)}</span>
       </div>
+      ${errText ? `<div style="margin-bottom:8px;padding:6px 8px;border-radius:8px;background:var(--coral-dim);border:1px solid rgba(251,113,133,0.32);color:var(--coral);font-size:11px;font-family:monospace;white-space:pre-wrap;word-break:break-all;max-height:110px;overflow-y:auto;">⚠️ ${escapeHtml(errText)}</div>` : ''}
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         ${nid !== 'local_mlx' ? `
           <button class="ghost-btn" id="popPruneBtn">${isPruned ? '恢复突触连线' : '修剪 / 降级节点'}</button>
@@ -4899,8 +4960,9 @@
       state.nodeTelemetry[data.node_id] = data;
       const liveText = document.getElementById('liveStepText');
       if (liveText) {
-        const extra = data.error ? ` (${data.error.slice(0, 60)})` : ` (${data.latency_ms || 0}ms)`;
+        const extra = data.error ? ` (${String(data.error).slice(0, 180)})` : ` (${data.latency_ms || 0}ms)`;
         liveText.textContent = `节点 ${data.node_id} · ${data.status}${extra}`;
+        liveText.title = data.error ? String(data.error) : '';
       }
       renderSynapseGraph();
     } else if (ev === 'skills_activated') {

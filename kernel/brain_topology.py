@@ -156,22 +156,25 @@ def _estimate_task_complexity(
     effective_mode: str,
 ) -> Literal["light", "medium", "heavy"]:
     p = (prompt or "").strip()
-    heavy_kw = (
-        "架构", "深度", "对比", "综述", "押题", "论述", "设计方案", "多维度",
-        "vibe", "可视化", "交互", "代码", "重构", "辩论", "挑刺", "系统",
-        "architecture", "benchmark", "comprehensive", "interactive",
+    low = p.lower()
+    council_kw = (
+        "挑刺", "会诊", "审稿", "多视角", "辩论", "盲跑", "多模型", "交叉验证",
+        "系统架构", "全面重构", "综述", "押题", "长文整合", "跨文档", "多源",
+        "architecture", "benchmark", "comprehensive", "peer review", "debate", "critique", "council",
     )
-    if effective_mode == "swarm" and (
-        len(p) >= 120 or has_attachments or has_notebook_sources or any(k in p.lower() for k in heavy_kw)
-    ):
-        if len(p) >= 200 or (has_attachments and has_notebook_sources) or any(
-            k in p.lower() for k in ("架构", "押题", "辩论", "深度", "vibe", "重构")
+    if effective_mode == "chat":
+        return "light"
+    if effective_mode == "swarm":
+        if (
+            len(p) >= 260
+            or (has_attachments and has_notebook_sources)
+            or any(k in low for k in council_kw)
         ):
             return "heavy"
+        if has_attachments or has_notebook_sources or len(p) >= 160:
+            return "medium"
         return "medium"
-    if len(p) <= 45 and not has_attachments and not has_notebook_sources and effective_mode == "chat":
-        return "light"
-    return "medium"
+    return "light"
 
 
 def _rank_cloud_nodes(

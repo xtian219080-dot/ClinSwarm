@@ -71,6 +71,33 @@ def _extract_json_any(raw: str) -> Optional[Any]:
         return None
 
 
+MAX_PARALLEL_LAYER_NODES = 4
+MAX_LOCAL_NODES_PER_PARALLEL_LAYER = 1
+
+
+def sanitize_parallel_layer_nodes(
+    node_ids: List[str],
+    *,
+    max_nodes: int = MAX_PARALLEL_LAYER_NODES,
+    max_local: int = MAX_LOCAL_NODES_PER_PARALLEL_LAYER,
+) -> List[str]:
+    """Deduplicate a parallel layer's nodes, cap local MLX nodes to 1, and cap total to 3~4 heterogeneous nodes."""
+    cleaned: List[str] = []
+    local_count = 0
+    for raw in node_ids:
+        nid = str(raw or "").strip()
+        if not nid or nid in cleaned:
+            continue
+        if is_local_mlx_node(nid):
+            if local_count >= max_local:
+                continue
+            local_count += 1
+        cleaned.append(nid)
+        if len(cleaned) >= max_nodes:
+            break
+    return cleaned
+
+
 def _default_blind_parallel_plan(
     cloud_nodes: List[str],
     reason: str = "默认盲跑真并发",
@@ -79,26 +106,35 @@ def _default_blind_parallel_plan(
 ) -> Dict[str, Any]:
     directives = order_directives or {}
     avoid = set(directives.get("avoid_nodes") or [])
-    prefer = [n for n in (directives.get("prefer_nodes") or []) if n not in avoid]
-    avail_cloud = [n for n in cloud_nodes if n not in avoid]
-    avail_local = [n for n in (local_nodes or []) if n not in avoid]
+    prefer = [n for n in dict.fromkeys(directives.get("prefer_nodes") or []) if n not in avoid]
+    avail_cloud = [n for n in dict.fromkeys(cloud_nodes) if n not in avoid]
+    avail_local = [n for n in dict.fromkeys(local_nodes or []) if n not in avoid]
 
     pmode = directives.get("prefer_parallel_mode") or "isolated"
     prim = "DISCUSSION_PARALLEL" if pmode == "discussion" else "BLIND_PARALLEL"
 
-    # Build a hybrid local + cloud layer when local nodes are available & requested or preferred
+    # Build a lean 2~4 heterogeneous node L1 layer (at most 1 local MLX node, zero duplicates)
     picked: List[str] = []
     for n in prefer:
         if (n in avail_cloud or n in avail_local) and n not in picked:
             picked.append(n)
-    if (directives.get("force_hybrid_local_cloud") or avail_local) and avail_local:
-        if not any(is_local_mlx_node(n) for n in picked) and directives.get("force_hybrid_local_cloud"):
+    if avail_local and directives.get("force_hybrid_local_cloud"):
+        if not any(is_local_mlx_node(n) for n in picked):
             picked.insert(0, avail_local[0])
     for n in avail_cloud:
         if n not in picked and len(picked) < 3:
             picked.append(n)
+    picked = sanitize_parallel_layer_nodes(
+        picked,
+        max_nodes=MAX_PARALLEL_LAYER_NODES,
+        max_local=MAX_LOCAL_NODES_PER_PARALLEL_LAYER,
+    )
     if not picked:
-        picked = avail_cloud[:3] or avail_local[:1] or ["deepseek", "mimo", "kimi"]
+        picked = sanitize_parallel_layer_nodes(
+            avail_cloud[:3] or avail_local[:1] or ["deepseek", "mimo", "kimi"],
+            max_nodes=MAX_PARALLEL_LAYER_NODES,
+            max_local=MAX_LOCAL_NODES_PER_PARALLEL_LAYER,
+        )
 
     step1: Dict[str, Any] = {
         "layer": 1,
@@ -409,6 +445,7 @@ async def plan_dynamic_formation(
         f"{capability_block}"
         f"可选原语：SOLO, BLIND_PARALLEL (parallel_mode='isolated'), DISCUSSION_PARALLEL (parallel_mode='discussion'), ADVERSARIAL_CRITIQUE, MINIONS_FUNNEL, LOCAL_DISTILL (本地模型零成本蒸馏提纯前序多路结果)\n"
         f"编排自由度：可自由组合 1~4 层串并行混合 DAG（支持本地+云端混合并发、多云端并发→本地蒸馏、先并发→挑刺→本地蒸馏）；并行层必须标明 parallel_mode ('isolated' 或 'discussion')。\n"
+        f"并发瘦身与去重铁律：同一并行层严格去重且控制在 2~4 个异构节点，最多只放 1 个本地 MLX 节点（严禁在同一层重复安排多个本地模型或重复节点 ID）。\n"
         f"{orders_section}"
         f"{ward_section}"
         f"{hints_block}"
@@ -465,7 +502,7 @@ async def plan_dynamic_formation(
             pmode = None
 
         raw_nodes = st.get("nodes") if isinstance(st.get("nodes"), list) else []
-        picked = [str(n) for n in raw_nodes if str(n) in avail_set]
+        picked = list(dict.fromkeys(str(n) for n in raw_nodes if str(n) in avail_set))
         if not picked:
             if prim == "LOCAL_DISTILL":
                 picked = [local_pool[0]] if local_pool else ["local_mlx"]
@@ -476,6 +513,18 @@ async def plan_dynamic_formation(
         if len(picked) > 1 and pmode is None and prim == "SOLO":
             prim = "DISCUSSION_PARALLEL" if raw_pmode == "discussion" else "BLIND_PARALLEL"
             pmode = "discussion" if prim == "DISCUSSION_PARALLEL" else "isolated"
+
+        if prim in ("BLIND_PARALLEL", "DISCUSSION_PARALLEL"):
+            picked = sanitize_parallel_layer_nodes(
+                picked,
+                max_nodes=MAX_PARALLEL_LAYER_NODES,
+                max_local=MAX_LOCAL_NODES_PER_PARALLEL_LAYER,
+            )
+            if len(picked) == 1:
+                prim = "SOLO"
+                pmode = None
+        else:
+            picked = picked[:1]
 
         step_obj: Dict[str, Any] = {
             "layer": idx,

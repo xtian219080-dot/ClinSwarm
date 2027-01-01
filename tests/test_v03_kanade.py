@@ -719,3 +719,159 @@ def test_vertex_gemini_thinking_parts_and_orchestrator_awareness(monkeypatch):
     assert "vertex_claude_sonnet" in ward["summary_text"]
 
 
+def test_vertex_claude_56_rawpredict_mlx_speed_triage_and_l1_dedupe(monkeypatch, tmp_path):
+    import kernel.doctors_adapter as da
+    import kernel.orchestrator as orchestrator
+    import kernel.registry as reg
+    from kernel.config import KernelSettings
+    from kernel.doctors_adapter import DoctorsAdapter, NodeCallResult
+    from kernel.plugin_loader import PluginRegistry
+    from kernel.registry import ComputeNodeSpec, DEFAULT_VERTEX_NODES, DEFAULT_VERTEX_PROJECT
+    from kernel.router import SwarmRouter
+
+    # 1) Default Vertex Claude Model IDs aligned to claude-sonnet-5-6 & claude-opus-5-6
+    by_id = {n["id"]: n for n in DEFAULT_VERTEX_NODES}
+    assert by_id["vertex_claude_sonnet"]["model_id"] == "claude-sonnet-5-6"
+    assert by_id["vertex_claude_opus"]["model_id"] == "claude-opus-5-6"
+
+    # Legacy registry auto-migration upgrades untouched old defaults while keeping custom IDs
+    reg_file = tmp_path / "models_registry.json"
+    reg_file.write_text(
+        '[{"id":"vertex_claude_sonnet","display_name":"Vertex Claude Sonnet","provider_type":"vertex_ai","model_id":"claude-sonnet-4-5@20250929","vertex_publisher":"anthropic"},'
+        '{"id":"vertex_claude_opus","display_name":"Vertex Claude Opus","provider_type":"vertex_ai","model_id":"claude-opus-4-5@20251101","vertex_publisher":"anthropic"}]',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(reg, "REGISTRY_PATH", reg_file)
+    migrated = reg.list_registry_nodes()
+    mig_map = {n.id: n.model_id for n in migrated}
+    assert mig_map["vertex_claude_sonnet"] == "claude-sonnet-5-6"
+    assert mig_map["vertex_claude_opus"] == "claude-opus-5-6"
+
+    # 2) Vertex global vs regional endpoint URL assembly (NEVER global-aiplatform.googleapis.com)
+    u_global = da.build_vertex_endpoint_url(DEFAULT_VERTEX_PROJECT, "global", "anthropic", "claude-sonnet-5-6")
+    assert u_global == (
+        f"https://aiplatform.googleapis.com/v1/projects/{DEFAULT_VERTEX_PROJECT}"
+        "/locations/global/publishers/anthropic/models/claude-sonnet-5-6:rawPredict"
+    )
+    assert "global-aiplatform" not in u_global
+    u_global_upper = da.build_vertex_endpoint_url(DEFAULT_VERTEX_PROJECT, "GLOBAL", "anthropic", "claude-opus-5-6")
+    assert u_global_upper.startswith("https://aiplatform.googleapis.com/v1/")
+    u_regional = da.build_vertex_endpoint_url(DEFAULT_VERTEX_PROJECT, "us-east5", "anthropic", "claude-sonnet-5-6")
+    assert u_regional.startswith("https://us-east5-aiplatform.googleapis.com/v1/")
+    assert ":rawPredict" in u_regional
+
+    # 3) Vertex Claude rawPredict JSON body: has anthropic_version + max_tokens, NO 'model', and surfaces HTTP status + body on error
+    adapter = DoctorsAdapter()
+    async def fake_token(force_refresh=False):
+        return ("tok-v", "mock")
+    monkeypatch.setattr(adapter.vertex_auth, "get_token", fake_token)
+
+    captured_vertex = []
+    class FakeVertexResp:
+        def __init__(self, status_code, text_body):
+            self.status_code = status_code
+            self.text = text_body
+        def json(self):
+            import json as _j
+            return _j.loads(self.text)
+
+    class FakeVertexClient:
+        def __init__(self, **kwargs):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+        async def post(self, url, headers=None, json=None):
+            captured_vertex.append((url, json))
+            return FakeVertexResp(404, '{"error":{"code":404,"message":"Publisher Model not found"}}')
+
+    monkeypatch.setattr(da.httpx, "AsyncClient", FakeVertexClient)
+    spec_sonnet = ComputeNodeSpec(
+        id="vertex_claude_sonnet",
+        display_name="Vertex Claude Sonnet",
+        provider_type="vertex_ai",
+        model_id="claude-sonnet-5-6",
+        vertex_project=DEFAULT_VERTEX_PROJECT,
+        vertex_location="global",
+        vertex_publisher="anthropic",
+    )
+    err_res = asyncio.run(
+        adapter._call_vertex_ai(
+            spec=spec_sonnet,
+            prompt="请挑刺",
+            system_prompt="严苛审稿人",
+            settings=KernelSettings(),
+            timeout=10.0,
+        )
+    )
+    assert len(captured_vertex) == 1
+    req_url, req_body = captured_vertex[0]
+    assert req_url.startswith("https://aiplatform.googleapis.com/v1/")
+    assert req_body["anthropic_version"] == "vertex-2023-10-16"
+    assert isinstance(req_body["max_tokens"], int) and req_body["max_tokens"] >= 256
+    assert "model" not in req_body
+    assert err_res.ok is False
+    assert "404" in (err_res.error or "")
+    assert "Publisher Model not found" in (err_res.error or "")
+
+    # 4) Local MLX: sends chat_template_kwargs.enable_thinking=False, caps max_tokens, and enforces concurrency=1
+    mlx_payloads = []
+    inflight = {"cur": 0, "max": 0}
+
+    async def fake_probe(base):
+        return {"online": True, "latency_ms": 5, "models": ["gemma-4-12B-it-4bit"], "message": "ok"}
+
+    monkeypatch.setattr(adapter, "probe_mlx", fake_probe)
+
+    class FakeMlxClient:
+        def __init__(self, **kwargs):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+        async def post(self, url, json=None):
+            mlx_payloads.append(json)
+            inflight["cur"] += 1
+            inflight["max"] = max(inflight["max"], inflight["cur"])
+            await asyncio.sleep(0.05)
+            inflight["cur"] -= 1
+            return FakeVertexResp(
+                200,
+                '{"choices":[{"message":{"content":"快速直答"}}],"usage":{"total_tokens":32}}',
+            )
+
+    monkeypatch.setattr(da.httpx, "AsyncClient", FakeMlxClient)
+
+    async def _run_two_mlx():
+        return await asyncio.gather(
+            adapter.call_local_mlx("问1", "sys", KernelSettings(), max_tokens=2048),
+            adapter.call_local_mlx("问2", "sys", KernelSettings(), max_tokens=512),
+        )
+
+    mlx_r1, mlx_r2 = asyncio.run(_run_two_mlx())
+    assert mlx_r1.ok and mlx_r2.ok
+    assert inflight["max"] == 1  # Strict single-concurrency lock on 127.0.0.1:8080
+    assert len(mlx_payloads) == 2
+    for p in mlx_payloads:
+        assert p.get("chat_template_kwargs") == {"enable_thinking": False}
+        assert p["max_tokens"] <= 1024
+
+    # 5) Tightened Smart Mode triage: short Q&A / rewrite / small script -> chat (SOLO); PDF/Notebook/review -> swarm
+    router = SwarmRouter(adapter=adapter, plugins=PluginRegistry())
+    assert router._resolve_effective_mode("什么是线性回归？", "auto", None) == "chat"
+    assert router._resolve_effective_mode("帮我把这段通知改写得更礼貌一点：明天下午三点开会。", "auto", None) == "chat"
+    assert router._resolve_effective_mode("写一个 Python 小脚本把 CSV 转成 JSON", "auto", None) == "chat"
+    assert router._resolve_effective_mode("总结一下这份材料", "auto", None, has_notebook_sources=True) == "swarm"
+    assert router._resolve_effective_mode("读一下附件 PDF", "auto", None, has_attachments=True) == "swarm"
+    assert router._resolve_effective_mode("请帮我挑刺并多视角会诊这份方案", "auto", None) == "swarm"
+    assert router._resolve_effective_mode("请严格审稿找出逻辑漏洞", "auto", None) == "swarm"
+
+    # 6) L1 parallel node deduplication: removes duplicates, caps local MLX to 1, caps total to 4
+    sanitized = orchestrator.sanitize_parallel_layer_nodes(
+        ["local_mlx", "medgemma", "vertex_gemini", "deepseek", "vertex_gemini", "vertex_claude_sonnet", "kimi", "mimo"]
+    )
+    assert sanitized == ["local_mlx", "vertex_gemini", "deepseek", "vertex_claude_sonnet"]
+    assert sum(1 for n in sanitized if reg.is_local_mlx_node(n)) == 1
+    assert len(sanitized) == len(set(sanitized)) <= 4

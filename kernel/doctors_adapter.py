@@ -89,9 +89,10 @@ def resolve_vertex_publisher(spec: ComputeNodeSpec) -> str:
 def build_vertex_endpoint_url(project: str, location: str, publisher: str, model_id: str) -> str:
     """Build Vertex AI REST endpoint URL for `global` or regional locations."""
     proj = (project or DEFAULT_VERTEX_PROJECT).strip() or DEFAULT_VERTEX_PROJECT
-    loc = (location or DEFAULT_VERTEX_LOCATION).strip() or DEFAULT_VERTEX_LOCATION
+    raw_loc = (location or DEFAULT_VERTEX_LOCATION).strip() or DEFAULT_VERTEX_LOCATION
+    loc = "global" if raw_loc.lower() == "global" else raw_loc
     pub = (publisher or "google").strip().lower()
-    mid = (model_id or "gemini-helium").strip()
+    mid = (model_id or ("claude-sonnet-5-6" if pub == "anthropic" else "gemini-helium")).strip()
     host = "https://aiplatform.googleapis.com" if loc == "global" else f"https://{loc}-aiplatform.googleapis.com"
     action = "rawPredict" if pub == "anthropic" else "generateContent"
     return f"{host}/v1/projects/{proj}/locations/{loc}/publishers/{pub}/models/{mid}:{action}"
@@ -262,8 +263,19 @@ class DoctorsAdapter:
         self._doctors_loaded: bool = False
         self._doctors_error: Optional[str] = None
         self.vertex_auth = VertexTokenManager()
+        self._local_mlx_semaphores: Dict[int, asyncio.Semaphore] = {}
         self._load_env_files()
         self._load_doctors_module()
+
+    def _get_local_mlx_semaphore(self) -> asyncio.Semaphore:
+        """Strictly cap local MLX (127.0.0.1:8080) physical concurrency to 1 per event loop."""
+        loop = asyncio.get_running_loop()
+        key = id(loop)
+        sem = self._local_mlx_semaphores.get(key)
+        if sem is None:
+            sem = asyncio.Semaphore(1)
+            self._local_mlx_semaphores[key] = sem
+        return sem
 
     def _load_env_files(self) -> None:
         """Passively load `.env` from ~/ClinSwarm or workspace root without modifying it."""
@@ -596,7 +608,7 @@ class DoctorsAdapter:
         system_prompt: str,
         settings: KernelSettings,
         timeout_sec: Optional[float] = None,
-        max_tokens: int = 1024,
+        max_tokens: int = 768,
         node_id: str = "local_mlx",
         history_messages: Optional[List[Dict[str, str]]] = None,
         images: Optional[List[Dict[str, str]]] = None,
@@ -661,60 +673,68 @@ class DoctorsAdapter:
         else:
             messages = base_messages + [{"role": "user", "content": prompt}]
 
-        payload = {
+        effective_max_tokens = max(64, min(int(max_tokens or 768), 1024))
+        payload: Dict[str, Any] = {
             "model": active_model,
             "messages": messages,
             "temperature": 0.3,
-            "max_tokens": max_tokens,
+            "max_tokens": effective_max_tokens,
+            "chat_template_kwargs": {"enable_thinking": False},
         }
         try:
-            # 90s timeout + trust_env=False to prevent system proxy 503 on 127.0.0.1
-            async with httpx.AsyncClient(timeout=timeout_sec or 90.0, trust_env=False) as client:
-                resp = await client.post(url, json=payload)
-                # Graceful fallback to text-only if local MLX server is running a text-only checkpoint
-                if resp.status_code in (400, 422) and valid_images:
-                    logger.info("Local MLX model %s rejected multimodal payload (%s); falling back to text-only", active_model, resp.status_code)
-                    text_only_payload = dict(payload)
-                    text_only_payload["messages"] = base_messages + [{"role": "user", "content": prompt}]
-                    resp = await client.post(url, json=text_only_payload)
-                if resp.status_code != 200:
-                    err_detail = f"MLX HTTP {resp.status_code} (model={active_model}): {resp.text[:200]}"
-                    logger.error(err_detail)
+            # Strict local concurrency=1 semaphore + 90s ceiling + trust_env=False (bypass system proxy on 127.0.0.1)
+            async with self._get_local_mlx_semaphore():
+                async with httpx.AsyncClient(timeout=timeout_sec or 90.0, trust_env=False) as client:
+                    resp = await client.post(url, json=payload)
+                    # Graceful retry without chat_template_kwargs ONLY if a legacy local server rejects it
+                    if resp.status_code in (400, 422) and "chat_template_kwargs" in (resp.text or ""):
+                        compat_payload = {k: v for k, v in payload.items() if k != "chat_template_kwargs"}
+                        resp = await client.post(url, json=compat_payload)
+                        payload = compat_payload
+                    # Graceful fallback to text-only if local MLX server is running a text-only checkpoint
+                    if resp.status_code in (400, 422) and valid_images:
+                        logger.info("Local MLX model %s rejected multimodal payload (%s); falling back to text-only", active_model, resp.status_code)
+                        text_only_payload = dict(payload)
+                        text_only_payload["messages"] = base_messages + [{"role": "user", "content": prompt}]
+                        resp = await client.post(url, json=text_only_payload)
+                    if resp.status_code != 200:
+                        err_detail = f"MLX HTTP {resp.status_code} (model={active_model}): {resp.text[:400]}"
+                        logger.error(err_detail)
+                        try:
+                            from kernel.brain_topology import record_node_health
+                            record_node_health(node_id, ok=False, latency_ms=int((time.perf_counter() - t0) * 1000), error=err_detail)
+                        except Exception:
+                            pass
+                        return NodeCallResult(
+                            node_id=node_id,
+                            content="",
+                            latency_ms=int((time.perf_counter() - t0) * 1000),
+                            cost_cny=0.0,
+                            ok=False,
+                            degraded=True,
+                            error=err_detail,
+                            tokens_est=0,
+                            model_used=active_model,
+                        )
+                    data = resp.json()
+                    text = data["choices"][0]["message"]["content"]
+                    latency = int((time.perf_counter() - t0) * 1000)
+                    usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+                    tokens = int(usage.get("total_tokens") or max(1, (len(prompt) + len(text)) // 3))
                     try:
                         from kernel.brain_topology import record_node_health
-                        record_node_health(node_id, ok=False, latency_ms=int((time.perf_counter() - t0) * 1000), error=err_detail)
+                        record_node_health(node_id, ok=True, latency_ms=latency)
                     except Exception:
                         pass
                     return NodeCallResult(
                         node_id=node_id,
-                        content="",
-                        latency_ms=int((time.perf_counter() - t0) * 1000),
+                        content=str(text).strip(),
+                        latency_ms=latency,
                         cost_cny=0.0,
-                        ok=False,
-                        degraded=True,
-                        error=err_detail,
-                        tokens_est=0,
+                        ok=True,
+                        tokens_est=tokens,
                         model_used=active_model,
                     )
-                data = resp.json()
-                text = data["choices"][0]["message"]["content"]
-                latency = int((time.perf_counter() - t0) * 1000)
-                usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
-                tokens = int(usage.get("total_tokens") or max(1, (len(prompt) + len(text)) // 3))
-                try:
-                    from kernel.brain_topology import record_node_health
-                    record_node_health(node_id, ok=True, latency_ms=latency)
-                except Exception:
-                    pass
-                return NodeCallResult(
-                    node_id=node_id,
-                    content=str(text).strip(),
-                    latency_ms=latency,
-                    cost_cny=0.0,
-                    ok=True,
-                    tokens_est=tokens,
-                    model_used=active_model,
-                )
         except httpx.TimeoutException as exc:
             err_detail = f"本地 MLX 推理超时 (>{int(timeout_sec or 90)}s, model={active_model}): {exc}"
             logger.error(err_detail)
@@ -1177,12 +1197,14 @@ class DoctorsAdapter:
 
         body: Dict[str, Any] = {
             "anthropic_version": VERTEX_ANTHROPIC_VERSION,
-            "max_tokens": int(max_tokens or 4096),
+            "max_tokens": max(256, int(max_tokens or 4096)),
             "temperature": 0.4,
             "messages": messages,
         }
         if system_prompt and system_prompt.strip():
             body["system"] = system_prompt.strip()
+        # Vertex rawPredict strictly carries model ID in the URL path, never in the JSON body.
+        body.pop("model", None)
         return body
 
     @staticmethod
@@ -1222,7 +1244,7 @@ class DoctorsAdapter:
         project = (spec.vertex_project or settings.vertex_project_id or DEFAULT_VERTEX_PROJECT).strip()
         location = (spec.vertex_location or settings.vertex_location or DEFAULT_VERTEX_LOCATION).strip()
         publisher = resolve_vertex_publisher(spec)
-        model_id = (spec.model_id or ("claude-sonnet-4-5@20250929" if publisher == "anthropic" else "gemini-helium")).strip()
+        model_id = (spec.model_id or ("claude-sonnet-5-6" if publisher == "anthropic" else "gemini-helium")).strip()
         url = build_vertex_endpoint_url(project, location, publisher, model_id)
         media = self._collect_vertex_media(images=images, documents=documents)
         history_chars = sum(len(str(m.get("content", ""))) for m in (history_messages or []))
@@ -1255,6 +1277,7 @@ class DoctorsAdapter:
                 media=media,
                 max_tokens=max_tokens,
             )
+            payload.pop("model", None)
         else:
             payload = self._build_vertex_gemini_payload(
                 prompt=prompt,
@@ -1289,11 +1312,14 @@ class DoctorsAdapter:
                         max_tokens=max_tokens,
                         include_pdf_docs=False,
                     )
+                    fallback_payload.pop("model", None)
                     resp = await client.post(url, headers=headers, json=fallback_payload)
 
                 latency = int((time.perf_counter() - t0) * 1000)
                 if resp.status_code != 200:
-                    err_detail = f"Vertex HTTP {resp.status_code} ({model_id}): {resp.text[:220]}"
+                    body_snippet = " ".join((resp.text or "").split())[:480]
+                    err_detail = f"Vertex HTTP {resp.status_code} ({model_id} @ {location}): {body_snippet}"
+                    logger.warning("Vertex call failed [%s] %s -> %s", spec.id, url, err_detail)
                     try:
                         from kernel.brain_topology import record_node_health
                         record_node_health(spec.id, ok=False, latency_ms=latency, error=err_detail)

@@ -63,7 +63,7 @@ DEFAULT_VERTEX_NODES: List[Dict[str, Any]] = [
         "display_name": "Vertex Claude Sonnet",
         "provider_type": "vertex_ai",
         "base_url": "",
-        "model_id": "claude-sonnet-4-5@20250929",
+        "model_id": "claude-sonnet-5-6",
         "api_key_env": "",
         "vertex_project": DEFAULT_VERTEX_PROJECT,
         "vertex_location": DEFAULT_VERTEX_LOCATION,
@@ -78,7 +78,7 @@ DEFAULT_VERTEX_NODES: List[Dict[str, Any]] = [
         "display_name": "Vertex Claude Opus",
         "provider_type": "vertex_ai",
         "base_url": "",
-        "model_id": "claude-opus-4-5@20251101",
+        "model_id": "claude-opus-5-6",
         "api_key_env": "",
         "vertex_project": DEFAULT_VERTEX_PROJECT,
         "vertex_location": DEFAULT_VERTEX_LOCATION,
@@ -206,24 +206,38 @@ def ensure_registry_file() -> List[Dict[str, Any]]:
     try:
         data = json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
         if isinstance(data, list) and data:
+            changed = False
             # Non-destructive one-time migration: seed built-in vertex_ai presets when upgrading from v0.3.0
             has_vertex = any(isinstance(x, dict) and x.get("provider_type") == "vertex_ai" for x in data)
+            merged = list(data)
             if not has_vertex:
-                existing_ids = {str(x.get("id", "")) for x in data if isinstance(x, dict)}
+                existing_ids = {str(x.get("id", "")) for x in merged if isinstance(x, dict)}
                 added = [dict(v) for v in DEFAULT_VERTEX_NODES if v["id"] not in existing_ids]
                 if added:
-                    merged = list(data)
                     insert_at = next(
                         (i for i, x in enumerate(merged) if isinstance(x, dict) and x.get("provider_type") != "mlx_local"),
                         len(merged),
                     )
                     merged[insert_at:insert_at] = added
-                    REGISTRY_PATH.write_text(
-                        json.dumps(merged, ensure_ascii=False, indent=2),
-                        encoding="utf-8",
-                    )
-                    return merged
-            return data
+                    changed = True
+            # Non-destructive upgrade of untouched legacy Vertex Claude preset IDs
+            legacy_vertex_map = {
+                ("vertex_claude_sonnet", "claude-sonnet-4-5@20250929"): "claude-sonnet-5-6",
+                ("vertex_claude_opus", "claude-opus-4-5@20251101"): "claude-opus-5-6",
+            }
+            for item in merged:
+                if not isinstance(item, dict):
+                    continue
+                key = (str(item.get("id", "")), str(item.get("model_id", "")).strip())
+                if key in legacy_vertex_map:
+                    item["model_id"] = legacy_vertex_map[key]
+                    changed = True
+            if changed:
+                REGISTRY_PATH.write_text(
+                    json.dumps(merged, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+            return merged
     except Exception:
         pass
     return [dict(item) for item in DEFAULT_REGISTRY]

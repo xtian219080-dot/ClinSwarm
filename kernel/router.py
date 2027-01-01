@@ -47,6 +47,7 @@ from kernel.orchestrator import (
     run_local_distill,
     run_minions_funnel_step,
     run_solo,
+    sanitize_parallel_layer_nodes,
 )
 from kernel.orders import build_local_ward_status_summary, merge_active_order_directives
 from kernel.pacemaker_rl import maybe_apply_epsilon_exploration, record_pacemaker_episode
@@ -157,25 +158,55 @@ class SwarmRouter:
         skill_ids: Optional[List[str]] = None,
         human_hypothesis: str = "",
         human_initial_judgment: str = "",
+        has_notebook_sources: bool = False,
+        has_attachments: bool = False,
+        order_directives: Optional[Dict[str, Any]] = None,
     ) -> str:
-        """Auto-route casual greetings/short Q&A to lightweight chat, complex tasks to swarm."""
+        """Tightened Smart Mode triage:
+        - Ordinary short Q&A, short rewrites, and single-file small scripts default to SOLO (`chat`).
+        - Only trigger a lean swarm when Notebook PDF/long docs or attachments are mounted,
+          multi-source long-doc synthesis is requested, or the user explicitly asks for
+          adversarial critique / consultation / peer review / multi-perspective deliberation.
+        """
         if requested_mode in ("chat", "swarm"):
             return requested_mode
         if plugin_id or skill_ids or human_hypothesis.strip() or human_initial_judgment.strip():
             return "swarm"
-        text = prompt.strip()
+
+        dirs = order_directives or {}
+        if (
+            dirs.get("require_critique")
+            or dirs.get("force_hybrid_local_cloud")
+            or dirs.get("prefer_discussion")
+            or dirs.get("prefer_isolated")
+        ):
+            return "swarm"
+
+        if has_notebook_sources or has_attachments:
+            return "swarm"
+
+        text = (prompt or "").strip()
         lower = text.lower()
         casual_exact = {"你好", "您好", "嗨", "哈喽", "在吗", "在么", "hi", "hello", "hey", "早上好", "晚上好", "谢谢", "你是谁"}
         if lower.rstrip("！!？?。. ") in casual_exact:
             return "chat"
-        swarm_keywords = (
-            "代码", "写一个", "实现", "架构", "重构", "调试", "分析", "对比", "方案", "设计",
-            "契约", "插件", "综述", "文献", "病例", "计划", "报告", "总结", "机制", "通路",
-            "样本量", "rct", "因果", "偏倚", "code", "implement", "architecture", "debug",
-            "refactor", "compare",
+
+        explicit_swarm_triggers = (
+            # Explicit adversarial review / multi-perspective consultation triggers
+            "挑刺", "会诊", "审稿", "多视角", "多模型", "并发", "辩论", "盲跑", "复核", "找茬",
+            "交叉验证", "对抗", "群策", "委员会", "头脑风暴", "各抒己见",
+            "swarm", "critique", "debate", "council", "peer review", "multi-model", "cross-check",
+            # Explicit multi-source / long-form / system-level synthesis triggers
+            "多源", "跨文档", "长文整合", "系统架构", "全面重构", "文献综述", "深度综述", "循证",
+            "样本量", "rct", "混杂偏倚", "meta分析",
         )
-        if len(text) >= 45 or any(k in lower for k in swarm_keywords):
+        if any(k in lower for k in explicit_swarm_triggers):
             return "swarm"
+
+        # Only very long multi-part complex briefs trigger swarm automatically
+        if len(text) >= 240:
+            return "swarm"
+
         return "chat"
 
     async def plan_steering_contract(
@@ -333,6 +364,20 @@ class SwarmRouter:
             project_id=project_id,
             session_id=persistent_session_id or None,
         )
+
+        # Re-evaluate Smart Mode (`auto`) with full awareness of Notebook sources, attachments, and active orders
+        if mode == "auto":
+            effective_mode = self._resolve_effective_mode(
+                prompt,
+                mode,
+                plugin_id,
+                skill_ids,
+                human_hypothesis,
+                human_initial_judgment,
+                has_notebook_sources=bool(notebook_sources_used),
+                has_attachments=bool(attachment_ids),
+                order_directives=order_directives,
+            )
 
         # Pre-compute available local/cloud pools so Brainstem Pacemaker can plan active brain topology
         pruned = set(rules.get("pruned_nodes", []))
@@ -836,6 +881,12 @@ class SwarmRouter:
                     prim = "BLIND_PARALLEL"
                     pmode = "isolated"
                 step_nodes = list(step.get("nodes") or active_cloud_nodes or available_local_nodes or [conductor_node_id])
+                if prim in ("BLIND_PARALLEL", "DISCUSSION_PARALLEL"):
+                    step_nodes = sanitize_parallel_layer_nodes(step_nodes, max_nodes=4, max_local=1)
+                else:
+                    step_nodes = list(dict.fromkeys(step_nodes))[:1]
+                if not step_nodes:
+                    step_nodes = [conductor_node_id]
                 step_goal = str(step.get("goal") or prim)
                 step_t0 = time.perf_counter()
 
@@ -978,7 +1029,7 @@ class SwarmRouter:
                 if step_mem_guard:
                     memory_guard_any = True
 
-                step_node_timings: List[Dict[str, Any]] = []
+                step_timings_by_node: Dict[str, Dict[str, Any]] = {}
                 for res in step_results:
                     if prim not in ("MINIONS_FUNNEL", "LOCAL_DISTILL"):
                         cloud_results.append(res)
@@ -994,15 +1045,27 @@ class SwarmRouter:
                         run_id=run_id,
                         is_local=node_is_local,
                     )
-                    step_node_timings.append(
-                        {
+                    prev_entry = step_timings_by_node.get(res.node_id)
+                    if prev_entry is None:
+                        step_timings_by_node[res.node_id] = {
                             "node_id": res.node_id,
                             "latency_ms": res.latency_ms,
                             "ok": res.ok,
                             "cost_cny": res.cost_cny,
                             "is_local": node_is_local,
+                            "error": res.error or "",
+                            "model_used": res.model_used or "",
+                            "rounds": 1,
                         }
-                    )
+                    else:
+                        prev_entry["latency_ms"] = int(prev_entry["latency_ms"]) + int(res.latency_ms)
+                        prev_entry["cost_cny"] = round(float(prev_entry["cost_cny"]) + float(res.cost_cny), 6)
+                        prev_entry["ok"] = bool(res.ok)
+                        if res.error:
+                            prev_entry["error"] = res.error
+                        if res.model_used:
+                            prev_entry["model_used"] = res.model_used
+                        prev_entry["rounds"] = int(prev_entry.get("rounds", 1)) + 1
 
                     edge_key = f"local_mlx->{res.node_id}"
                     edges_used.append({"edge": edge_key, "latency_ms": res.latency_ms, "cost_cny": res.cost_cny})
@@ -1029,6 +1092,7 @@ class SwarmRouter:
                             "cost_cny": res.cost_cny,
                             "tokens_est": res.tokens_est,
                             "error": res.error,
+                            "model_used": res.model_used or "",
                         },
                     }
                     yield {
@@ -1051,6 +1115,7 @@ class SwarmRouter:
                             },
                         }
 
+                step_node_timings = list(step_timings_by_node.values())
                 formation_trace.append(
                     {
                         "step": step_idx,
