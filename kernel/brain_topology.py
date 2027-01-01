@@ -334,11 +334,12 @@ def plan_brain_topology(
         if dirs.get("require_local_distill"):
             hands_duties.append("末层本地蒸馏")
 
-    # Performance & Anti-90s Timeout Guard:
-    # Skip redundant local contract_lock when local is in cooldown, in reflex mode,
-    # or when prompt is already well-specified / accompanied by Notebook/file attachments.
+    # Performance & Anti-Latency Guard:
+    # Skip redundant pre-L1 local contract_lock whenever cloud nodes are online (eliminates 30-45s
+    # hidden overhead before L1 starts), or when local is in cooldown / reflex mode.
     skip_local_contract_lock = (
-        local_cooldown
+        bool(ranked_cloud)
+        or local_cooldown
         or topo_mode == "reflex"
         or (len((prompt or "").strip()) >= 140 and (has_attachments or has_notebook_sources))
     )

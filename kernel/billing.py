@@ -31,6 +31,7 @@ def record_billing_entry(
     source: str = "swarm_run",
     run_id: Optional[str] = None,
     is_local: bool = False,
+    session_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Append a single billable (or ¥0 local) event to `data/billing_ledger.jsonl`."""
     ensure_billing_file()
@@ -44,11 +45,24 @@ def record_billing_entry(
         "tokens_est": max(0, int(tokens_est or 0)),
         "source": str(source or "swarm_run"),
         "run_id": run_id,
+        "session_id": (str(session_id).strip() if session_id else None),
         "is_local": bool(is_local),
     }
     with BILLING_LEDGER_PATH.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
     return entry
+
+
+def get_session_spent_cny(session_id: Optional[str]) -> float:
+    """Return cumulative cost (CNY) across all prior turns in a given session_id."""
+    sid = str(session_id or "").strip()
+    if not sid:
+        return 0.0
+    total = 0.0
+    for r in _read_ledger():
+        if str(r.get("session_id") or "").strip() == sid:
+            total += float(r.get("cost_cny") or 0.0)
+    return round(total, 6)
 
 
 def _read_ledger() -> List[Dict[str, Any]]:

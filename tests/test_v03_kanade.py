@@ -875,3 +875,203 @@ def test_vertex_claude_56_rawpredict_mlx_speed_triage_and_l1_dedupe(monkeypatch,
     assert sanitized == ["local_mlx", "vertex_gemini", "deepseek", "vertex_claude_sonnet"]
     assert sum(1 for n in sanitized if reg.is_local_mlx_node(n)) == 1
     assert len(sanitized) == len(set(sanitized)) <= 4
+
+
+def test_cloud_l2_forbids_local_mlx_and_per_turn_billing_isolation(monkeypatch, tmp_path):
+    """Verify:
+    1) When cloud nodes are available, L2 NEVER uses local_mlx LOCAL_DISTILL — it runs
+       2-layer cloud direct (L1 BLIND_PARALLEL -> L2 cloud ADVERSARIAL_CRITIQUE fusion).
+    2) When all cloud nodes are offline, L2 falls back to local_mlx LOCAL_DISTILL.
+    3) L2 fusion passes ALL L1 drafts and injects top-journal audit guardrails.
+    4) Per-turn billing/tokens/timer strictly zero out on each new turn, while session
+       cumulative spend tracks Turn 1 + Turn 2 accurately without cross-talk.
+    5) _extract_substantive_excerpt skips bare Markdown headings and boilerplate pleasantries.
+    """
+    import pytest
+    import kernel.billing as billing
+    import kernel.brain_topology as brain_topology
+    import kernel.orchestrator as orchestrator
+    import kernel.router as router_mod
+    from kernel.config import KernelSettings
+    from kernel.doctors_adapter import DoctorsAdapter, NodeCallResult
+    from kernel.plugin_loader import PluginRegistry
+    from kernel.router import SwarmRouter, _extract_substantive_excerpt
+    from kernel.sessions import SessionMemoryStore
+
+    # 1) Default blind parallel plan with cloud online -> 2 layers, NO local_mlx LOCAL_DISTILL
+    plan_online = orchestrator._default_blind_parallel_plan(
+        cloud_nodes=["vertex_gemini", "deepseek"],
+        local_nodes=["local_mlx"],
+    )
+    assert len(plan_online["steps"]) == 2
+    assert plan_online["steps"][0]["primitive"] == "BLIND_PARALLEL"
+    assert plan_online["steps"][1]["primitive"] == "ADVERSARIAL_CRITIQUE"
+    assert plan_online["steps"][1]["nodes"] == ["vertex_gemini"]
+    assert all(s["primitive"] != "LOCAL_DISTILL" for s in plan_online["steps"])
+    assert "local_mlx" not in plan_online["steps"][1]["nodes"]
+
+    # Planner trying to schedule LOCAL_DISTILL on local_mlx while cloud is online gets auto-upgraded to cloud L2
+    adapter = DoctorsAdapter()
+    async def fake_planner_distill(prompt, system_prompt, settings, **kwargs):
+        return NodeCallResult(
+            node_id="local_mlx",
+            content=(
+                '{"rationale":"3层方案","steps":['
+                '{"primitive":"BLIND_PARALLEL","nodes":["vertex_gemini","deepseek"],"goal":"并发初稿"},'
+                '{"primitive":"LOCAL_DISTILL","nodes":["local_mlx"],"goal":"本地蒸馏"},'
+                '{"primitive":"ADVERSARIAL_CRITIQUE","nodes":["deepseek"],"goal":"终审"}'
+                ']}'
+            ),
+            latency_ms=12,
+            cost_cny=0.0,
+            ok=True,
+        )
+    monkeypatch.setattr(adapter, "call_local_mlx", fake_planner_distill)
+    upgraded = asyncio.run(
+        orchestrator.plan_dynamic_formation(
+            prompt="请多视角审稿并评估休克补液方案和假阳性率",
+            available_cloud_nodes=["vertex_gemini", "deepseek"],
+            adapter=adapter,
+            settings=KernelSettings(),
+            available_local_nodes=["local_mlx"],
+        )
+    )
+    assert all(s["primitive"] != "LOCAL_DISTILL" for s in upgraded["steps"])
+    assert upgraded["steps"][-1]["primitive"] == "ADVERSARIAL_CRITIQUE"
+    assert "local_mlx" not in upgraded["steps"][-1]["nodes"]
+
+    # 2) Cloud offline -> cleanly falls back to local_mlx (and allows LOCAL_DISTILL)
+    plan_offline = orchestrator._default_blind_parallel_plan(
+        cloud_nodes=[],
+        local_nodes=["local_mlx"],
+    )
+    assert any("local_mlx" in s["nodes"] for s in plan_offline["steps"])
+    plan_offline_distill = asyncio.run(
+        orchestrator.plan_dynamic_formation(
+            prompt="无云端时本地脱敏蒸馏",
+            available_cloud_nodes=[],
+            adapter=adapter,
+            settings=KernelSettings(),
+            available_local_nodes=["local_mlx"],
+        )
+    )
+    assert any(
+        s["primitive"] == "LOCAL_DISTILL" and "local_mlx" in s["nodes"]
+        for s in plan_offline_distill["steps"]
+    )
+
+    # 3) run_adversarial_critique receives ALL L1 upstream_results + top-journal guard terms
+    captured_critique = {}
+    async def fake_call_cloud(node_id, prompt, system_prompt, settings, **kwargs):
+        captured_critique["node_id"] = node_id
+        captured_critique["prompt"] = prompt
+        captured_critique["system_prompt"] = system_prompt
+        return NodeCallResult(node_id=node_id, content="最终顶刊交付终稿", latency_ms=20, cost_cny=0.01, ok=True)
+
+    monkeypatch.setattr(adapter, "call_cloud_node", fake_call_cloud)
+    l1_results = [
+        NodeCallResult(node_id="vertex_gemini", content="患者级去重与校准度Brier评分分析", latency_ms=10, cost_cny=0.01, ok=True),
+        NodeCallResult(node_id="deepseek", content="自然频数95%CI与休克补液禁忌核查", latency_ms=12, cost_cny=0.005, ok=True),
+    ]
+    crit_res = asyncio.run(
+        orchestrator.run_adversarial_critique(
+            critic_node_id="vertex_gemini",
+            original_prompt="请审稿这篇研究",
+            candidate_answer=l1_results[0].content,
+            adapter=adapter,
+            settings=KernelSettings(),
+            upstream_results=l1_results,
+        )
+    )
+    assert crit_res.ok
+    assert "患者级去重与校准度Brier评分分析" in captured_critique["prompt"]
+    assert "自然频数95%CI与休克补液禁忌核查" in captured_critique["prompt"]
+    assert "1-PPV" in captured_critique["system_prompt"]
+    assert "血流动力学" in captured_critique["system_prompt"]
+
+    # 4) Brain topology skips slow local contract_lock when cloud nodes are online
+    topo = brain_topology.plan_brain_topology(
+        prompt="深度对比两个方案",
+        effective_mode="swarm",
+        local_only_locked=False,
+        available_cloud_nodes=["vertex_gemini", "deepseek"],
+        available_local_nodes=["local_mlx"],
+    )
+    assert topo["skip_local_contract_lock"] is True
+
+    # 5) Strict per-turn cost/token isolation & session cumulative total across 2 turns
+    monkeypatch.setattr(billing, "BILLING_LEDGER_PATH", tmp_path / "billing_ledger.jsonl")
+    sess_store = SessionMemoryStore(db_path=tmp_path / "sessions.db")
+
+    router_adapter = DoctorsAdapter()
+    async def fake_probe_mlx(base_url):
+        return {"online": True, "latency_ms": 5, "models": ["gemma-4-12B-it-4bit"], "message": "ok"}
+    monkeypatch.setattr(router_adapter, "probe_mlx", fake_probe_mlx)
+
+    turn_costs = [0.0123, 0.0045]
+    turn_tokens_seq = [300, 120]
+    call_idx = {"n": 0}
+    async def fake_solo_call(node_id, prompt, system_prompt, settings, **kwargs):
+        i = call_idx["n"]
+        call_idx["n"] += 1
+        return NodeCallResult(
+            node_id=node_id,
+            content=f"第 {i + 1} 轮独立回答内容。",
+            latency_ms=15,
+            tokens_est=turn_tokens_seq[i],
+            cost_cny=turn_costs[i],
+            ok=True,
+        )
+    monkeypatch.setattr(router_adapter, "call_cloud_node", fake_solo_call)
+    monkeypatch.setattr(
+        router_adapter,
+        "call_local_mlx",
+        lambda prompt, system_prompt, settings, **kwargs: fake_solo_call("local_mlx", prompt, system_prompt, settings, **kwargs),
+    )
+
+    r = SwarmRouter(adapter=router_adapter, plugins=PluginRegistry(), sessions=sess_store)
+    sid = "sess_isolation_test_01"
+
+    async def _run_turn(prompt_text: str):
+        evts = []
+        async for ev in r.stream_task(
+            prompt=prompt_text,
+            mode="chat",
+            settings_override=KernelSettings(
+                enabled_nodes={"vertex_gemini": True, "deepseek": True, "local_mlx": True},
+                budget_limit_cny=5.0,
+            ),
+            session_id=sid,
+        ):
+            evts.append(ev)
+        return evts
+
+    ev1 = asyncio.run(_run_turn("第一轮短问答"))
+    ev2 = asyncio.run(_run_turn("第二轮短问答"))
+
+    fin1 = next(e["data"] for e in ev1 if e["event"] == "final_artifact")
+    fin2 = next(e["data"] for e in ev2 if e["event"] == "final_artifact")
+    # Turn 1: single turn == 0.0123, session == 0.0123
+    assert fin1["spent_cny"] == pytest.approx(0.0123, abs=1e-5)
+    assert fin1["turn_spent_cny"] == pytest.approx(0.0123, abs=1e-5)
+    assert fin1["session_spent_cny"] == pytest.approx(0.0123, abs=1e-5)
+    assert fin1["turn_tokens"] == 300
+    # Turn 2: single turn == 0.0045 ONLY (zero cross-talk from Turn 1!), session == 0.0123 + 0.0045
+    assert fin2["spent_cny"] == pytest.approx(0.0045, abs=1e-5)
+    assert fin2["turn_spent_cny"] == pytest.approx(0.0045, abs=1e-5)
+    assert fin2["session_spent_cny"] == pytest.approx(0.0168, abs=1e-5)
+    assert fin2["turn_tokens"] == 120
+
+    # 6) _extract_substantive_excerpt skips headings & pleasantries
+    raw_doc = (
+        "## 一、方法学与统计学核心审稿意见\n\n"
+        "好的，以下是为您整理的深度临床审稿报告：\n"
+        "---\n"
+        "1. **患者级去重缺失**：训练集与测试集按切片而非患者划分，导致 AUC 虚高 0.08。\n"
+        "2. 需补充校准曲线与 Brier 评分。"
+    )
+    excerpt = _extract_substantive_excerpt(raw_doc)
+    assert not excerpt.startswith("#")
+    assert "好的，以下" not in excerpt
+    assert "患者级去重缺失" in excerpt
+

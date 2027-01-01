@@ -4,6 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Kanade · 奏 — Dynamic Brain & Notebook Studio v0.3</title>
+<link rel="icon" type="image/png" href="/static/favicon.png" />
 <!-- Compat kernel heritage: ClinSwarm v0.2.3 -> Kanade v0.3.0 -->
 <style id="externalThemeStyle"></style>
 <style>
@@ -622,28 +623,180 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 10px 14px;
+    flex-wrap: wrap;
     margin-bottom: 18px;
     padding-bottom: 14px;
     border-bottom: 1px solid var(--border);
   }
   .slide-meta {
-    display: flex;
+    display: inline-flex;
     align-items: center;
-    gap: 10px;
+    gap: 9px;
     font-size: 12px;
     color: var(--text-muted);
+    white-space: nowrap;
+    min-width: 0;
   }
   .slide-badge {
-    padding: 3px 9px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 10px;
     border-radius: 999px;
     background: var(--emerald-dim);
     color: var(--emerald);
     font-weight: 500;
     font-size: 11px;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
   .slide-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+    margin-left: auto;
+  }
+  .slide-seg-group {
+    display: inline-flex;
+    align-items: center;
+    height: 30px;
+    padding: 2px;
+    border-radius: 10px;
+    background: var(--bg-pill);
+    border: 1px solid var(--border);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  }
+  .slide-seg-sep {
+    width: 1px;
+    height: 14px;
+    background: var(--border);
+    margin: 0 1px;
+    flex-shrink: 0;
+  }
+  .slide-tool-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 9px;
+    border-radius: 7px;
+    border: none;
+    background: transparent;
+    color: var(--text-soft);
+    font-size: 11.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 0.18s ease, color 0.18s ease, transform 0.15s ease;
+  }
+  .slide-tool-btn svg {
+    width: 13px;
+    height: 13px;
+    flex-shrink: 0;
+    opacity: 0.84;
+  }
+  .slide-tool-btn:hover:not(:disabled) {
+    background: rgba(148, 163, 184, 0.14);
+    color: var(--text);
+  }
+  .slide-tool-btn:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+  .slide-tool-btn.adopt:hover:not(:disabled),
+  .slide-tool-btn.adopt.adopted {
+    background: var(--emerald-dim);
+    color: var(--emerald);
+  }
+  .slide-tool-btn.reject {
+    color: var(--text-soft);
+  }
+  .slide-tool-btn.reject:hover:not(:disabled) {
+    background: var(--coral-dim);
+    color: var(--coral);
+  }
+  .slide-tool-btn.synapse-pill {
+    height: 30px;
+    padding: 0 11px;
+    border-radius: 10px;
+    border: 1px solid rgba(52, 211, 153, 0.28);
+    background: var(--emerald-dim);
+    color: var(--emerald);
+  }
+  .slide-tool-btn.synapse-pill:hover {
+    border-color: var(--emerald);
+    filter: brightness(1.06);
+  }
+  .slide-tool-btn:disabled {
+    opacity: 0.72;
+    cursor: default;
+  }
+  .upstream-sources-box {
+    margin-top: 18px;
+    padding-top: 14px;
+    border-top: 1px dashed var(--border);
+  }
+  .upstream-sources-title {
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+    margin-bottom: 8px;
+  }
+  .upstream-source-item {
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--bg-pill);
+    padding: 8px 12px;
+    margin-bottom: 7px;
+    font-size: 12.5px;
+  }
+  .upstream-source-item summary {
+    cursor: pointer;
+    list-style: none;
     display: flex;
+    align-items: baseline;
     gap: 8px;
+    color: var(--text-soft);
+  }
+  .upstream-source-item summary::-webkit-details-marker { display: none; }
+  .upstream-source-item summary .src-badge {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--emerald);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .upstream-source-item summary .src-excerpt {
+    color: var(--text-soft);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1;
+    min-width: 0;
+  }
+  .upstream-source-item summary .src-toggle {
+    font-size: 11px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .upstream-source-item[open] summary .src-excerpt { white-space: normal; }
+  .upstream-source-full {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+    font-size: 12.5px;
+    line-height: 1.65;
+    color: var(--text-soft);
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 280px;
+    overflow-y: auto;
   }
   .ghost-btn {
     padding: 6px 11px;
@@ -653,6 +806,7 @@
     color: var(--text-soft);
     font-size: 12px;
     cursor: pointer;
+    white-space: nowrap;
     transition: all 0.2s ease;
   }
   .ghost-btn:hover {
@@ -3614,6 +3768,7 @@
         turns: null, // lazy-loaded when selected
         turnCount: Number(s.turn_count || 0),
         hasRollingSummary: Boolean(s.has_rolling_summary),
+        sessionSpentCny: Number(s.session_spent_cny || 0),
         customTitle: true,
         persisted: true
       });
@@ -3770,6 +3925,9 @@
         chat.turns = detail.turns || [];
         chat.turnCount = chat.turns.length;
         chat.hasRollingSummary = Boolean(detail.has_rolling_summary);
+        if (detail.session_spent_cny !== undefined) {
+          chat.sessionSpentCny = Number(detail.session_spent_cny || 0);
+        }
       } catch {
         chat.turns = [];
       }
@@ -3809,20 +3967,18 @@
         <div class="glass-slide" id="activeSlide">
           <div class="slide-header">
             <div class="slide-meta">
-              <span class="slide-badge">${latestRun.mode === 'local_only' ? '🔒 本地物理闭环' : (latestRun.mode === 'chat' ? '极简对话' : '蜂群契约提纯')}</span>
+              <span class="slide-badge">${latestRun.mode === 'local_only' ? '本地闭环' : (latestRun.mode === 'chat' ? '极简直出' : '蜂群终审')}</span>
               <span id="slideSubMeta">${escapeHtml(latestRun.subMeta || '')}</span>
             </div>
-            <div class="slide-actions">
-              <button class="ghost-btn" id="copySlideBtn">复制成品</button>
-              <button class="ghost-btn" id="exportSlideBtn">导出 Markdown</button>
-              <button class="ghost-btn primary" id="openSynapseFromSlideBtn">查看突触体检</button>
-            </div>
+            <div class="slide-actions">${renderSlideActionsHtml(true)}</div>
           </div>
           <div id="disagreementSlot"></div>
-          <div class="slide-body" id="slideBody">${renderMarkdown(latestRun.markdown)}</div>
+          <div class="slide-body" id="slideBody">${renderMarkdown(latestRun.markdown)}${renderUpstreamSourcesHtml(latestRun.upstream_sources)}</div>
         </div>
       `;
       bindSlideActionButtons(latestRun.markdown, chat.title);
+      bindFeedbackButtons();
+      renderBudget(chat.sessionSpentCny || 0, state.settings?.budget_limit_cny || 5.0, latestRun.turnSpentCny || 0);
     } else if (chat.lastRun) {
       document.body.classList.add('state-active');
       state.lastRun = chat.lastRun;
@@ -3832,24 +3988,88 @@
         <div class="glass-slide" id="activeSlide">
           <div class="slide-header">
             <div class="slide-meta">
-              <span class="slide-badge">${chat.lastRun.mode === 'chat' ? '极简对话' : '蜂群契约提纯'}</span>
+              <span class="slide-badge">${chat.lastRun.mode === 'chat' ? '极简直出' : '蜂群终审'}</span>
               <span id="slideSubMeta">${escapeHtml(chat.lastRun.subMeta || '')}</span>
             </div>
-            <div class="slide-actions">
-              <button class="ghost-btn" id="copySlideBtn">复制成品</button>
-              <button class="ghost-btn" id="exportSlideBtn">导出 Markdown</button>
-              <button class="ghost-btn primary" id="openSynapseFromSlideBtn">查看突触体检</button>
-            </div>
+            <div class="slide-actions">${renderSlideActionsHtml(true)}</div>
           </div>
-          <div class="slide-body" id="slideBody">${renderMarkdown(chat.lastRun.markdown)}</div>
+          <div class="slide-body" id="slideBody">${renderMarkdown(chat.lastRun.markdown)}${renderUpstreamSourcesHtml(chat.lastRun.upstream_sources)}</div>
         </div>
       `;
       bindSlideActionButtons(chat.lastRun.markdown, chat.title);
+      bindFeedbackButtons();
+      renderBudget(chat.sessionSpentCny || 0, state.settings?.budget_limit_cny || 5.0, chat.lastRun.turnSpentCny || 0);
     } else {
       document.body.classList.remove('state-active');
       document.getElementById('slideContainer').innerHTML = '';
       state.lastRun = null;
+      renderBudget(chat.sessionSpentCny || 0, state.settings?.budget_limit_cny || 5.0, 0);
     }
+  }
+
+  function formatElapsedLabel(ms) {
+    const n = Number(ms || 0);
+    if (!Number.isFinite(n) || n <= 0) return '0.0s';
+    if (n >= 1000) return `${(n / 1000).toFixed(1)}s`;
+    return `${Math.round(n)}ms`;
+  }
+
+  function renderSlideActionsHtml(includeFeedback = true) {
+    const fbGroup = includeFeedback ? `
+      <div class="slide-seg-group" role="group" aria-label="质量反馈">
+        <button class="slide-tool-btn adopt" id="thumbUpBtn" type="button" title="采纳进进化池 (evolution_dataset.jsonl)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+          <span>采纳</span>
+        </button>
+        <span class="slide-seg-sep" aria-hidden="true"></span>
+        <button class="slide-tool-btn reject" id="thumbDownBtn" type="button" title="标记问题/纠偏 (error_kb.jsonl)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+          <span>纠偏</span>
+        </button>
+      </div>` : '';
+    return `
+      ${fbGroup}
+      <div class="slide-seg-group" role="group" aria-label="交付操作">
+        <button class="slide-tool-btn" id="copySlideBtn" type="button" title="复制最终成品">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+          <span>复制</span>
+        </button>
+        <span class="slide-seg-sep" aria-hidden="true"></span>
+        <button class="slide-tool-btn" id="saveSlideNoteBtn" type="button" title="沉淀为当前项目 Notebook 笔记">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>
+          <span>存笔记</span>
+        </button>
+        <span class="slide-seg-sep" aria-hidden="true"></span>
+        <button class="slide-tool-btn" id="exportSlideBtn" type="button" title="导出 Markdown 文件">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+          <span>导出</span>
+        </button>
+      </div>
+      <button class="slide-tool-btn synapse-pill" id="openSynapseFromSlideBtn" type="button" title="查看活体突触 DAG 与体检单">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.2"></circle><circle cx="5.5" cy="18" r="2.2"></circle><circle cx="18.5" cy="18" r="2.2"></circle><line x1="10.9" y1="7" x2="6.6" y2="16"></line><line x1="13.1" y1="7" x2="17.4" y2="16"></line></svg>
+        <span>突触</span>
+      </button>
+    `;
+  }
+
+  function renderUpstreamSourcesHtml(sources) {
+    if (!Array.isArray(sources) || sources.length < 2) return '';
+    const items = sources.slice(0, 4).map(src => `
+      <details class="upstream-source-item">
+        <summary>
+          <span class="src-badge">${escapeHtml(src.label || src.node_id)} · ${formatElapsedLabel(src.latency_ms)}</span>
+          <span class="src-excerpt">${escapeHtml(src.excerpt || '')}</span>
+          <span class="src-toggle">展开原文 ▾</span>
+        </summary>
+        <div class="upstream-source-full">${escapeHtml(src.full_text || src.excerpt || '')}</div>
+      </details>
+    `).join('');
+    return `
+      <div class="upstream-sources-box">
+        <div class="upstream-sources-title">多路原始来源摘录（点击单条展开完整原文）</div>
+        ${items}
+      </div>
+    `;
   }
 
   function bindSlideActionButtons(markdown, titleHint) {
@@ -3860,33 +4080,25 @@
         showToast('已复制载玻片成品');
       };
     }
+    const noteBtn = document.getElementById('saveSlideNoteBtn');
+    if (noteBtn) {
+      noteBtn.onclick = async () => {
+        const pid = state.projectId || 'global';
+        try {
+          await api(`/api/notebooks/${encodeURIComponent(pid)}/notes`, {
+            method: 'POST',
+            body: JSON.stringify({ title: titleHint || 'Kanade 洞察笔记', content: markdown || '' })
+          });
+          showToast('已沉淀至当前项目笔记（可在资料舱一键转为资料源）');
+          if (typeof refreshNotebookWorkspace === 'function') refreshNotebookWorkspace();
+        } catch (err) {
+          showToast('保存笔记失败: ' + err.message);
+        }
+      };
+    }
     const exportBtn = document.getElementById('exportSlideBtn');
     if (exportBtn) {
       exportBtn.onclick = () => exportSlideMarkdown(markdown, titleHint);
-      if (!document.getElementById('saveSlideNoteBtn') && exportBtn.parentElement) {
-        const noteBtn = document.createElement('button');
-        noteBtn.id = 'saveSlideNoteBtn';
-        noteBtn.className = 'ghost-btn';
-        noteBtn.style.cssText = 'padding:4px 9px;font-size:11.5px;';
-        noteBtn.textContent = '📌 存为笔记';
-        exportBtn.parentElement.insertBefore(noteBtn, exportBtn);
-      }
-      const noteBtn = document.getElementById('saveSlideNoteBtn');
-      if (noteBtn) {
-        noteBtn.onclick = async () => {
-          const pid = state.projectId || 'global';
-          try {
-            await api(`/api/notebooks/${encodeURIComponent(pid)}/notes`, {
-              method: 'POST',
-              body: JSON.stringify({ title: titleHint || 'Kanade 洞察笔记', content: markdown || '' })
-            });
-            showToast('📌 已沉淀至当前项目笔记（可在资料舱一键转为资料源）！');
-            if (typeof refreshNotebookWorkspace === 'function') refreshNotebookWorkspace();
-          } catch (err) {
-            showToast('保存笔记失败: ' + err.message);
-          }
-        };
-      }
     }
     const synBtn = document.getElementById('openSynapseFromSlideBtn');
     if (synBtn) {
@@ -4026,13 +4238,20 @@
     });
   }
 
-  function renderBudget(spent, limit) {
-    document.getElementById('atpSpentLabel').textContent = `¥${spent.toFixed(4)}`;
-    document.getElementById('atpLimitLabel').textContent = `/ ¥${limit.toFixed(2)}`;
-    const pct = Math.min(100, (spent / Math.max(limit, 1e-6)) * 100);
+  function renderBudget(sessionSpent, limit, turnSpent = null) {
+    const sess = Math.max(0, Number(sessionSpent || 0));
+    const lim = Math.max(0.001, Number(limit || state.settings?.budget_limit_cny || 5.0));
+    const turn = turnSpent === null || turnSpent === undefined ? sess : Math.max(0, Number(turnSpent || 0));
+    document.getElementById('atpSpentLabel').textContent = `¥${sess.toFixed(4)}`;
+    document.getElementById('atpLimitLabel').textContent = `/ ¥${lim >= 1 ? lim.toFixed(2) : lim.toFixed(3)}`;
+    const pct = Math.min(100, (turn / Math.max(lim, 1e-6)) * 100);
     const fill = document.getElementById('atpFill');
     fill.style.width = `${pct}%`;
     fill.style.background = pct >= 95 ? 'var(--coral)' : pct >= 70 ? 'var(--amber)' : 'var(--emerald)';
+    const pill = document.getElementById('vitalPill');
+    if (pill) {
+      pill.title = `本会话累计消耗 ¥${sess.toFixed(4)} · 本轮 ¥${turn.toFixed(4)} / 单次熔断上限 ¥${lim.toFixed(2)}（点击展开多导联电位）`;
+    }
   }
 
   // ---------------- Living Synapse Graph (v0.2.3 Truly Dynamic Hybrid DAG SVG) ----------------
@@ -4822,10 +5041,13 @@
       renderProjectsAndChats();
     }
 
-    // Morph Hero ECG -> Docked Top Vital Pill!
+    // Morph Hero ECG -> Docked Top Vital Pill & strictly zero per-turn telemetry/cost!
     document.body.classList.add('state-active');
     state.nodeTelemetry = {};
+    state.liveFormation = null;
+    state.currentTurnSpentCny = 0;
     state.ecg = { bpm: 90, amplitude: 1.3, color: 'emerald', label: '蜂群激发中' };
+    renderBudget(activeChat?.sessionSpentCny || 0, state.settings?.budget_limit_cny || 5.0, 0);
 
     const attChipsHtml = attachedNow.length
       ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;">${attachedNow.map(a => {
@@ -4842,22 +5064,16 @@
       <div class="glass-slide" id="activeSlide">
         <div class="slide-header">
           <div class="slide-meta">
-            <span class="slide-badge">${state.mode === 'swarm' ? '蜂群契约提纯' : '极简对话'}</span>
-            <span id="slideSubMeta">正在锁定契约与并发咬合…</span>
+            <span class="slide-badge">${state.mode === 'swarm' ? '蜂群终审' : '极简直出'}</span>
+            <span id="slideSubMeta">本轮计时中 · ¥0.0000</span>
           </div>
-          <div class="slide-actions">
-            <button class="ghost-btn" id="thumbUpBtn" title="采纳进进化池 (evolution_dataset.jsonl)">👍 采纳</button>
-            <button class="ghost-btn" id="thumbDownBtn" title="标记幻觉/错题 (error_kb.jsonl)" style="color:var(--coral);">👎 幻觉</button>
-            <button class="ghost-btn" id="copySlideBtn">复制</button>
-            <button class="ghost-btn" id="exportSlideBtn">导出 MD</button>
-            <button class="ghost-btn primary" id="openSynapseFromSlideBtn">突触体检</button>
-          </div>
+          <div class="slide-actions">${renderSlideActionsHtml(true)}</div>
         </div>
         <div id="disagreementSlot"></div>
         <div class="slide-body" id="slideBody">
           <div class="live-status-strip">
             <span class="spinner-dot"></span>
-            <span id="liveStepText">本地大脑正在加载工作记忆、多模态附件与 BBB 脱敏校验…</span>
+            <span id="liveStepText">正在调度算力节点并校验工作记忆与 BBB 脱敏…</span>
           </div>
         </div>
       </div>
@@ -4973,7 +5189,13 @@
       const n = (data.warnings || []).length;
       if (n > 0) showToast(`⚠️ Active Dual-RAG 已注入 ${n} 条历史避坑警示`);
     } else if (ev === 'budget_update') {
-      renderBudget(data.spent_cny || 0, data.limit_cny || state.settings.budget_limit_cny);
+      const turnSpent = Number(data.turn_spent_cny ?? data.spent_cny ?? 0);
+      const sessSpent = Number(data.session_spent_cny ?? turnSpent);
+      const lim = Number(data.limit_cny || state.settings?.budget_limit_cny || 5.0);
+      state.currentTurnSpentCny = turnSpent;
+      const ac = state.chats.find(c => c.id === state.activeChatId);
+      if (ac) ac.sessionSpentCny = sessSpent;
+      renderBudget(sessSpent, lim, turnSpent);
     } else if (ev === 'fuse_tripped') {
       showToast(data.message || 'ATP 硬熔断已触发');
     } else if (ev === 'proposal_created') {
@@ -5067,7 +5289,9 @@
     } else if (ev === 'final_artifact') {
       const effMode = data.mode || state.mode;
       const loadedTurns = Number(data.history_turns_loaded || 0);
-      const subMeta = `${data.node_count} 节点协同 · 记忆 ${loadedTurns} 轮 · ${data.total_ms}ms · ¥${Number(data.spent_cny || 0).toFixed(4)}`;
+      const turnSpent = Number(data.turn_spent_cny ?? data.spent_cny ?? 0);
+      const sessSpent = Number(data.session_spent_cny ?? turnSpent);
+      const subMeta = `${data.node_count} 节点 · 记忆 ${loadedTurns} 轮 · ${formatElapsedLabel(data.total_ms)} · 本轮 ¥${turnSpent.toFixed(4)}`;
       state.lastRun = {
         prompt,
         episode_id: data.episode_id || null,
@@ -5082,12 +5306,16 @@
         active_skill_ids: data.active_skill_ids || [],
         edges_used: data.edges_used || [],
         nodes_used: data.nodes_used || [],
+        upstream_sources: data.upstream_sources || [],
+        turnSpentCny: turnSpent,
+        sessionSpentCny: sessSpent,
         history_turns_loaded: loadedTurns,
         subMeta
       };
       const activeChat = state.chats.find(c => c.id === state.activeChatId);
       if (activeChat) {
         activeChat.lastRun = state.lastRun;
+        activeChat.sessionSpentCny = sessSpent;
         if (!Array.isArray(activeChat.turns)) activeChat.turns = [];
         activeChat.turns.push({
           user_message: prompt,
@@ -5099,10 +5327,11 @@
         activeChat.persisted = true;
         renderProjectsAndChats();
       }
+      renderBudget(sessSpent, state.settings?.budget_limit_cny || 5.0, turnSpent);
       const badgeEl = document.querySelector('#activeSlide .slide-badge');
-      if (badgeEl) badgeEl.textContent = effMode === 'local_only' ? '🔒 本地物理闭环' : (effMode === 'chat' ? '极简对话' : '蜂群契约提纯');
+      if (badgeEl) badgeEl.textContent = effMode === 'local_only' ? '本地闭环' : (effMode === 'chat' ? '极简直出' : '蜂群终审');
       renderDisagreementBanner(data.disagreements || []);
-      document.getElementById('slideBody').innerHTML = renderMarkdown(data.markdown);
+      document.getElementById('slideBody').innerHTML = renderMarkdown(data.markdown) + renderUpstreamSourcesHtml(data.upstream_sources || []);
       document.getElementById('slideSubMeta').textContent = subMeta;
       bindSlideActionButtons(data.markdown, activeChat?.title || 'helix-luma-slide');
       bindFeedbackButtons();
@@ -5131,7 +5360,8 @@
               episode_id: state.lastRun.episode_id || null
             })
           });
-          up.textContent = '👍 已采纳';
+          up.classList.add('adopted');
+          up.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg><span>已采纳</span>';
           up.disabled = true;
           if (typeof refreshPacemakerStats === 'function') refreshPacemakerStats();
           showToast(`已采纳入池（累计 ${r.total} 条）并更新起搏器 Reward`);
@@ -5410,7 +5640,12 @@
     state.settings = await api('/api/settings', { method: 'PUT', body: JSON.stringify(next) });
     state.nodesStatus = await api('/api/nodes');
     applyTheme(state.settings.theme);
-    renderBudget(0, state.settings.budget_limit_cny);
+    const activeChatForBudget = state.chats.find(c => c.id === state.activeChatId);
+    renderBudget(
+      activeChatForBudget?.sessionSpentCny || 0,
+      state.settings.budget_limit_cny,
+      activeChatForBudget?.lastRun?.turnSpentCny || 0
+    );
     renderEvolutionPanel();
     document.getElementById('settingsModal').classList.remove('open');
     showToast('微内核设置已保存');

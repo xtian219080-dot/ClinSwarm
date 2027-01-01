@@ -22,6 +22,7 @@ import inspect
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -717,7 +718,8 @@ class DoctorsAdapter:
                             model_used=active_model,
                         )
                     data = resp.json()
-                    text = data["choices"][0]["message"]["content"]
+                    raw_text = str(data["choices"][0]["message"]["content"] or "")
+                    text = re.sub(r"<think>[\s\S]*?</think>", "", raw_text, flags=re.IGNORECASE).strip() or raw_text.strip()
                     latency = int((time.perf_counter() - t0) * 1000)
                     usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
                     tokens = int(usage.get("total_tokens") or max(1, (len(prompt) + len(text)) // 3))

@@ -51,11 +51,11 @@ MAX_FORMATION_STEPS = 4
 MAX_DISCUSSION_ROUNDS = 2
 
 FINAL_DELIVERABLE_SYSTEM_GUARD = (
-    "【最终交付铁律（强制生效）】你是本轮协同流水线面向用户的最后一棒终稿交付节点。"
-    "你必须充分吸收上游初稿中的全部正确与有效内容，默默修正全部事实错误、逻辑漏洞与遗漏，"
-    "直接输出一份完整、独立、结构清晰、可直接交付用户阅读或使用的最终成品正文。"
-    "严禁只输出漏洞点评清单、修改建议或逐条批注（例如“笔记1修正不足”“第⑥点漏洞”）；"
-    "严禁在正文中提及“初稿第X点有漏洞”“上游回答存在问题”“审稿意见如下”等任何内部评审视角用语。"
+    "【最终交付铁律（顶刊级精度 · 强制生效）】你是本轮协同流水线面向用户的最后一棒融合终审交付节点。\n"
+    "1. 严格守约：严守用户指定的字数红线、标题层级与输出结构，零寒暄废话（严禁“好的/以下是/综上”等客套开场）。\n"
+    "2. 干货无损：充分融合上游各路专家的高密度方法学细节与量化证据（如患者/样本级去重与防数据泄漏、校准度/Brier/DCA、自然频数、95% 置信区间、效应量与敏感性分析），绝不得为了压缩篇幅而阉割核心干货。\n"
+    "3. 术语与临床安全审计：医学与统计学审稿必须严校核心术语（严格区分假阳性率 FPR = 1 - 特异度 与 报阳误诊比例 FDR = 1 - PPV、区分相关与因果、区分绝对风险与相对风险）；凡涉及临床高危处方（如休克液体复苏、血管活性药、抗凝/溶栓、气道与电解质管理），必须核查血流动力学安全边界、给药通路与绝对禁忌证。\n"
+    "4. 独立成品直出：默默修正上游全部事实错误、逻辑漏洞与遗漏，直接输出完整、独立、可直接交付用户的最终成品正文；严禁只输出漏洞点评清单/修改建议，严禁提及“初稿第X点有漏洞”“上游回答存在问题”等内部评审视角用语。"
 )
 
 
@@ -98,22 +98,51 @@ def sanitize_parallel_layer_nodes(
     return cleaned
 
 
+CLOUD_SYNTH_PRIORITY = (
+    "vertex_claude_opus",
+    "vertex_claude_sonnet",
+    "vertex_gemini",
+    "deepseek",
+    "vertex_claude_fable",
+    "kimi",
+    "mistral",
+    "mimo",
+    "minimax",
+)
+
+
+def pick_strongest_cloud_synthesizer(
+    cloud_nodes: List[str],
+    exclude: Optional[List[str]] = None,
+) -> str:
+    """Pick the strongest available cloud node for L2 fusion + adversarial final review."""
+    avail = [n for n in dict.fromkeys(cloud_nodes) if n and not is_local_mlx_node(n)]
+    if not avail:
+        return "local_mlx"
+    ex = set(exclude or [])
+    rank_map = {nid: idx for idx, nid in enumerate(CLOUD_SYNTH_PRIORITY)}
+    ordered = sorted(avail, key=lambda nid: (rank_map.get(nid, 99), avail.index(nid)))
+    # Prefer an unused heterogeneous top cloud model when available; otherwise use the strongest cloud node directly
+    fresh = [n for n in ordered if n not in ex]
+    return fresh[0] if fresh else ordered[0]
+
+
 def _default_blind_parallel_plan(
     cloud_nodes: List[str],
-    reason: str = "默认盲跑真并发",
+    reason: str = "2层云端高效会诊（L1 并发 → L2 云端融合终审）",
     local_nodes: Optional[List[str]] = None,
     order_directives: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     directives = order_directives or {}
     avoid = set(directives.get("avoid_nodes") or [])
     prefer = [n for n in dict.fromkeys(directives.get("prefer_nodes") or []) if n not in avoid]
-    avail_cloud = [n for n in dict.fromkeys(cloud_nodes) if n not in avoid]
+    avail_cloud = [n for n in dict.fromkeys(cloud_nodes) if n not in avoid and not is_local_mlx_node(n)]
     avail_local = [n for n in dict.fromkeys(local_nodes or []) if n not in avoid]
 
     pmode = directives.get("prefer_parallel_mode") or "isolated"
     prim = "DISCUSSION_PARALLEL" if pmode == "discussion" else "BLIND_PARALLEL"
 
-    # Build a lean 2~4 heterogeneous node L1 layer (at most 1 local MLX node, zero duplicates)
+    # Build a lean 2~3 heterogeneous node L1 layer (at most 1 local MLX node only when explicitly requested or cloud scarce)
     picked: List[str] = []
     for n in prefer:
         if (n in avail_cloud or n in avail_local) and n not in picked:
@@ -138,35 +167,50 @@ def _default_blind_parallel_plan(
 
     step1: Dict[str, Any] = {
         "layer": 1,
-        "primitive": prim,
-        "parallel_mode": pmode,
+        "primitive": prim if len(picked) >= 2 else "SOLO",
         "nodes": picked,
-        "goal": "视野隔离真并发独立求解" if pmode == "isolated" else "共享黑板最多2轮讨论互补",
+        "goal": "异构并发独立求解" if len(picked) >= 2 else "单兵直出",
     }
-    if pmode == "discussion":
-        step1["max_rounds"] = MAX_DISCUSSION_ROUNDS
+    if len(picked) >= 2:
+        step1["parallel_mode"] = pmode
+        if pmode == "discussion":
+            step1["max_rounds"] = MAX_DISCUSSION_ROUNDS
 
     steps: List[Dict[str, Any]] = [step1]
-    if directives.get("require_critique") and avail_cloud:
-        critic = next((n for n in avail_cloud if n not in picked), avail_cloud[-1])
-        steps.append(
-            {
-                "layer": len(steps) + 1,
-                "primitive": "ADVERSARIAL_CRITIQUE",
-                "nodes": [critic],
-                "goal": "吸收初稿并修正全部漏洞输出完整终稿",
-            }
-        )
-    if directives.get("require_local_distill"):
-        distill_node = avail_local[0] if avail_local else "local_mlx"
-        steps.append(
-            {
-                "layer": len(steps) + 1,
-                "primitive": "LOCAL_DISTILL",
-                "nodes": [distill_node],
-                "goal": "本地模型零成本蒸馏提纯收口",
-            }
-        )
+    if avail_cloud:
+        # 2-layer direct cloud fusion + adversarial final review (strictly ban slow local_mlx L2 distill when cloud is online)
+        if len(picked) >= 2 or directives.get("require_critique"):
+            synth_cloud = pick_strongest_cloud_synthesizer(avail_cloud, exclude=picked if len(avail_cloud) > len(picked) else None)
+            steps.append(
+                {
+                    "layer": 2,
+                    "primitive": "ADVERSARIAL_CRITIQUE",
+                    "nodes": [synth_cloud],
+                    "goal": "云端多路观点融合 + 对抗挑刺 + 顶刊级终稿一步交付",
+                }
+            )
+        if directives.get("require_local_distill"):
+            distill_node = avail_local[0] if avail_local else "local_mlx"
+            steps.append(
+                {
+                    "layer": len(steps) + 1,
+                    "primitive": "LOCAL_DISTILL",
+                    "nodes": [distill_node],
+                    "goal": "遵循显式医嘱：本地模型蒸馏提纯收口",
+                }
+            )
+    elif directives.get("require_local_distill") or avail_local:
+        # Only fall back to local_mlx LOCAL_DISTILL when ALL cloud nodes are offline/unavailable
+        if len(picked) >= 2 or directives.get("require_local_distill"):
+            distill_node = avail_local[0] if avail_local else "local_mlx"
+            steps.append(
+                {
+                    "layer": len(steps) + 1,
+                    "primitive": "LOCAL_DISTILL",
+                    "nodes": [distill_node],
+                    "goal": "云端离线回退：本地模型蒸馏收口",
+                }
+            )
 
     return {
         "source": "fallback",
@@ -443,8 +487,8 @@ async def plan_dynamic_formation(
     planner_prompt = (
         f"可用云端节点：{filtered_cloud}{local_desc}\n"
         f"{capability_block}"
-        f"可选原语：SOLO, BLIND_PARALLEL (parallel_mode='isolated'), DISCUSSION_PARALLEL (parallel_mode='discussion'), ADVERSARIAL_CRITIQUE, MINIONS_FUNNEL, LOCAL_DISTILL (本地模型零成本蒸馏提纯前序多路结果)\n"
-        f"编排自由度：可自由组合 1~4 层串并行混合 DAG（支持本地+云端混合并发、多云端并发→本地蒸馏、先并发→挑刺→本地蒸馏）；并行层必须标明 parallel_mode ('isolated' 或 'discussion')。\n"
+        f"可选原语：SOLO, BLIND_PARALLEL (parallel_mode='isolated'), DISCUSSION_PARALLEL (parallel_mode='discussion'), ADVERSARIAL_CRITIQUE（云端多路融合+对抗终审一步交付）, MINIONS_FUNNEL, LOCAL_DISTILL（仅全部云端离线时兜底）\n"
+        f"2层极速架构铁律：云端节点可用时，严禁将 L2/末层 LOCAL_DISTILL 分配给 local_mlx！标准会诊统一采用 2 层直出：L1 隔离并发（2~3 个云端异构节点）→ L2 云端最强节点（如 Vertex Gemini / Claude / DeepSeek）一步完成融合+对抗挑刺+终稿交付。\n"
         f"并发瘦身与去重铁律：同一并行层严格去重且控制在 2~4 个异构节点，最多只放 1 个本地 MLX 节点（严禁在同一层重复安排多个本地模型或重复节点 ID）。\n"
         f"{orders_section}"
         f"{ward_section}"
@@ -452,21 +496,26 @@ async def plan_dynamic_formation(
         f"{evo_hook_block}"
         f"{memory_block}\n"
         f"用户任务：{prompt[:600]}\n\n"
-        f'请只输出合法 JSON，示例：{{"rationale": "按节点特长编排协同后提纯收口", "steps": ['
-        f'{{"primitive": "BLIND_PARALLEL", "parallel_mode": "isolated", "nodes": ["local_mlx", "{sample_cloud}"], "goal": "本地与云端真并发独立求解"}}, '
-        f'{{"primitive": "LOCAL_DISTILL", "nodes": ["local_mlx"], "goal": "本地模型蒸馏融合要点"}}]}}'
+        f'请只输出合法 JSON，示例：{{"rationale": "2层云端异构会诊直出", "steps": ['
+        f'{{"primitive": "BLIND_PARALLEL", "parallel_mode": "isolated", "nodes": {json.dumps(filtered_cloud[:2] or ["local_mlx"], ensure_ascii=False)}, "goal": "异构并发独立求解"}}, '
+        f'{{"primitive": "ADVERSARIAL_CRITIQUE", "nodes": ["{pick_strongest_cloud_synthesizer(filtered_cloud)}"], "goal": "云端融合多路观点并对抗终审交付"}}]}}'
     )
+    planner_call_kwargs: Dict[str, Any] = {"max_tokens": 320, "node_id": orch_id}
+    try:
+        if "timeout_sec" in inspect.signature(adapter.call_local_mlx).parameters:
+            planner_call_kwargs["timeout_sec"] = 20.0
+    except Exception:
+        pass
     res = await adapter.call_local_mlx(
         prompt=planner_prompt,
-        system_prompt="你是多智能体动态编排指挥官（DAG 起搏器），专精组织与关联协作，只输出合法 JSON，最多 4 层。",
+        system_prompt="你是多智能体动态编排指挥官（DAG 起搏器），默认采用 2 层云端高效会诊，只输出合法 JSON。",
         settings=settings,
-        max_tokens=480,
-        node_id=orch_id,
+        **planner_call_kwargs,
     )
     if not res.ok:
         return _default_blind_parallel_plan(
             filtered_cloud,
-            reason=f"起搏器离线/降级（{res.error or 'unavailable'}），自动启用默认并发阵型",
+            reason=f"起搏器离线/降级（{res.error or 'unavailable'}），自动启用2层云端高效会诊",
             local_nodes=local_pool,
             order_directives=directives,
         )
@@ -475,7 +524,7 @@ async def plan_dynamic_formation(
     if not isinstance(parsed, dict) or not isinstance(parsed.get("steps"), list) or not parsed["steps"]:
         return _default_blind_parallel_plan(
             filtered_cloud,
-            reason="阵型 JSON 解析异常，已优雅降级为默认并发阵型",
+            reason="阵型 JSON 解析异常，已优雅降级为2层云端高效会诊",
             local_nodes=local_pool,
             order_directives=directives,
         )
@@ -545,10 +594,44 @@ async def plan_dynamic_formation(
     if not valid_steps:
         return _default_blind_parallel_plan(
             filtered_cloud,
-            reason="无合法阵型步骤，已降级为默认并发阵型",
+            reason="无合法阵型步骤，已降级为2层云端高效会诊",
             local_nodes=local_pool,
             order_directives=directives,
         )
+
+    # Hard anti-bottleneck rule: when cloud nodes are available (and no explicit physician order
+    # forces LOCAL_DISTILL), strictly forbid assigning LOCAL_DISTILL to local_mlx; upgrade to
+    # cloud L2 fusion + adversarial final review in one shot!
+    if filtered_cloud and not directives.get("require_local_distill"):
+        rewritten: List[Dict[str, Any]] = []
+        has_cloud_critic = any(
+            s.get("primitive") == "ADVERSARIAL_CRITIQUE"
+            and s.get("nodes")
+            and not is_local_mlx_node(s["nodes"][0])
+            for s in valid_steps
+        )
+        for s in valid_steps:
+            if s.get("primitive") == "LOCAL_DISTILL":
+                if not has_cloud_critic:
+                    l1_nodes = rewritten[0].get("nodes", []) if rewritten else []
+                    synth_cloud = pick_strongest_cloud_synthesizer(
+                        filtered_cloud,
+                        exclude=l1_nodes if len(filtered_cloud) > len(l1_nodes) else None,
+                    )
+                    rewritten.append(
+                        {
+                            "layer": len(rewritten) + 1,
+                            "primitive": "ADVERSARIAL_CRITIQUE",
+                            "nodes": [synth_cloud],
+                            "goal": "云端多路观点融合 + 对抗挑刺 + 顶刊级终稿一步交付",
+                        }
+                    )
+                    has_cloud_critic = True
+                continue
+            s_copy = dict(s)
+            s_copy["layer"] = len(rewritten) + 1
+            rewritten.append(s_copy)
+        valid_steps = rewritten or valid_steps
 
     # Honor explicit standing/session order directive for local distillation if planner omitted it
     if directives.get("require_local_distill") and len(valid_steps) < MAX_FORMATION_STEPS:
@@ -803,38 +886,50 @@ async def run_adversarial_critique(
     is_final_delivery: bool = True,
     images: Optional[List[Dict[str, str]]] = None,
     documents: Optional[List[Dict[str, str]]] = None,
+    upstream_results: Optional[List[NodeCallResult]] = None,
 ) -> NodeCallResult:
-    """Primitive 3: ADVERSARIAL_CRITIQUE.
+    """Primitive 3: ADVERSARIAL_CRITIQUE (Cloud Multi-Route Fusion + Final Adversarial Review).
 
-    When `is_final_delivery=True` (default — e.g. 2-node draft->critic pipeline or when
-    local distillation is offline), the node MUST internally audit & repair all flaws in
-    the upstream draft and directly emit the complete, self-contained user-facing final
-    artifact (never leaking raw critique/patch notes as the final output).
+    When `is_final_delivery=True` (default in 2-layer cloud direct architecture), the node
+    absorbs ALL upstream expert drafts, performs internal methodological/statistical/clinical-safety
+    auditing, and directly emits the complete, self-contained top-journal final deliverable.
     """
+    valid_up = [r for r in (upstream_results or []) if r.ok and r.content.strip()]
+    if len(valid_up) >= 2:
+        material_block = "\n\n".join(
+            f"### 上游专家 [{r.node_id}]（耗时 {r.latency_ms}ms）\n{r.content[:4200]}"
+            for r in valid_up[:4]
+        )
+        material_header = f"【上游多路专家原始初稿（共 {len(valid_up)} 路，仅作内部融合素材，用户不可见）】"
+    else:
+        material_block = candidate_answer[:9000]
+        material_header = "【上游初稿（仅作内部参考，用户不可见）】"
+
     if is_final_delivery:
         critic_system = (
-            "你是高标准终稿审校与提纯交付专家。请先在内部严格审校上游初稿中的每一处事实错误、证据缺口、"
-            "逻辑漏洞、结构缺项与边界风险，随后将全部修正彻底融入原文。\n"
+            "你是顶刊级终稿融合与对抗审校专家（L2 Cloud Synthesizer + Critic）。"
+            "请同时完成多路观点深度融合与严苛同行审校：保留各路专家最有价值的高密度方法学证据与量化数据，"
+            "静默修复事实错误、统计学误用（如混淆 FPR 与 1-PPV）、临床高危处方安全遗漏及逻辑断层。\n"
             f"{FINAL_DELIVERABLE_SYSTEM_GUARD}"
         )
         if rolling_summary and rolling_summary.strip():
             critic_system += f"\n\n【更早对话滚动摘要】\n{rolling_summary.strip()[:200]}"
         critic_prompt = (
             f"【用户原始需求】\n{original_prompt}\n\n"
-            f"【上游初稿（仅作内部参考，用户不可见）】\n{candidate_answer[:8000]}\n\n"
-            "请充分吸收上游初稿并修正全部漏洞与不足后，直接输出**完整、独立、可直接交付给用户的最终成品正文**。\n"
-            "再次强调：严禁只输出漏洞点评清单或修改建议，严禁提及“初稿第X点有漏洞”“笔记X修正不足”等内部评审视角用语："
+            f"{material_header}\n{material_block[:12000]}\n\n"
+            "请一步完成「多路高密度干货融合 + 术语/统计/临床安全对抗审校 + 严守格式与字数红线」，"
+            "零寒暄直接输出**完整、独立、可直接交付给用户的最终成品正文**："
         )
     else:
         critic_system = (
-            "你是严苛的同行审稿人。禁止客套赞美或敷衍放行，"
-            "必须明确指出至少 1 条实质性的证据缺口、逻辑漏洞、混杂偏倚或边界风险，并给出可直接替换原文的修正稿。"
+            "你是严苛的顶刊同行审稿人。禁止客套赞美或敷衍放行，"
+            "必须明确指出至少 1 条实质性证据缺口、统计术语误用（如 FPR vs 1-PPV）、混杂偏倚或临床安全风险，并给出可直接替换原文的修正稿。"
         )
         if rolling_summary and rolling_summary.strip():
             critic_system += f"\n\n【更早对话滚动摘要】\n{rolling_summary.strip()[:200]}"
         critic_prompt = (
             f"原始问题：\n{original_prompt}\n\n"
-            f"待审查候选答案：\n{candidate_answer[:4000]}\n\n"
+            f"待审查候选答案：\n{material_block[:5000]}\n\n"
             "请给出精炼的对抗式挑刺审查（列出具体漏洞与可直接替换的修正要点）："
         )
     return await _dispatch_any_node(

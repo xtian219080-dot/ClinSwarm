@@ -19,7 +19,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, Response, Streami
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from kernel.billing import ensure_billing_file, get_billing_summary
+from kernel.billing import ensure_billing_file, get_billing_summary, get_session_spent_cny
 from kernel.config import BASE_DIR, DATA_DIR, KernelSettings, load_settings, save_settings
 from kernel.doctors_adapter import DoctorsAdapter
 from kernel.evolution import (
@@ -343,7 +343,7 @@ async def api_bootstrap() -> Dict[str, Any]:
         "extensions": extension_bus.list_extensions(),
         "active_theme_css": extension_bus.get_active_theme_css(),
         "projects": _ensure_projects(),
-        "sessions": session_store.list_sessions(limit=30),
+        "sessions": [_enrich_session_spend(s) for s in session_store.list_sessions(limit=30)],
         "rules": get_rules(),
         "rules_history": get_rules_history(),
         "routing_weights": get_routing_weights(),
@@ -1288,17 +1288,26 @@ class SessionRenameRequest(BaseModel):
     title: str = Field(..., min_length=1, max_length=80)
 
 
+def _enrich_session_spend(sess: Dict[str, Any]) -> Dict[str, Any]:
+    sid = str(sess.get("session_id") or "").strip()
+    if sid:
+        sess["session_spent_cny"] = round(get_session_spent_cny(sid), 4)
+    return sess
+
+
 @app.get("/api/sessions")
 async def api_list_sessions(limit: int = 30) -> List[Dict[str, Any]]:
-    return session_store.list_sessions(limit=limit)
+    return [_enrich_session_spend(s) for s in session_store.list_sessions(limit=limit)]
 
 
 @app.post("/api/sessions")
 async def api_create_session(req: SessionCreateRequest) -> Dict[str, Any]:
-    return session_store.ensure_session(
-        session_id=req.session_id,
-        project_id=req.project_id,
-        title=req.title,
+    return _enrich_session_spend(
+        session_store.ensure_session(
+            session_id=req.session_id,
+            project_id=req.project_id,
+            title=req.title,
+        )
     )
 
 
@@ -1307,7 +1316,7 @@ async def api_get_session(session_id: str) -> Dict[str, Any]:
     sess = session_store.get_session(session_id)
     if not sess:
         raise HTTPException(status_code=404, detail="未找到该会话")
-    return sess
+    return _enrich_session_spend(sess)
 
 
 @app.put("/api/sessions/{session_id}")

@@ -14,11 +14,12 @@ Enforces non-negotiable engineering redlines in code:
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 import uuid
 from typing import Any, AsyncGenerator, Dict, List, Optional
 
-from kernel.billing import record_billing_entry
+from kernel.billing import get_session_spent_cny, record_billing_entry
 from kernel.brain_topology import plan_brain_topology
 from kernel.config import KernelSettings, load_settings
 from kernel.doctors_adapter import DoctorsAdapter, NodeCallResult
@@ -64,8 +65,47 @@ class BudgetFuseTripped(RuntimeError):
         self.spent_cny = spent_cny
         self.limit_cny = limit_cny
         super().__init__(
-            f"物理保险丝熔断：当前 ATP 消耗 ¥{spent_cny:.4f} 已触发硬熔断红线 ¥{limit_cny:.4f}，已立即切断后续云端调用。"
+            f"物理保险丝熔断：当前轮次 ATP 消耗 ¥{spent_cny:.4f} 已触发单次硬熔断红线 ¥{limit_cny:.4f}，已立即切断后续云端调用。"
         )
+
+
+_EXCERPT_BOILERPLATE_PREFIXES = (
+    "好的", "当然", "没问题", "很高兴", "您好", "你好", "以下", "下面", "针对", "根据",
+    "作为", "收到", "明白", "明白您", "非常感谢", "感谢您", "这是", "这里",
+    "sure", "certainly", "here is", "here are", "below is", "as an ai", "thank you",
+)
+
+
+def _extract_substantive_excerpt(content: str, max_chars: int = 160) -> str:
+    """Return the first genuinely substantive argument line, skipping headings, fences, and pleasantries."""
+    in_code = False
+    fallback = ""
+    for raw_ln in (content or "").splitlines():
+        ln = raw_ln.strip()
+        if not ln:
+            continue
+        if ln.startswith("```"):
+            in_code = not in_code
+            continue
+        if in_code:
+            continue
+        if ln.startswith(("#", "---", "***", "___", "|", ">", "[")):
+            continue
+        # Strip leading list bullets / numbering
+        clean = re.sub(r"^([-*•·]|\d+[.)、])\s*", "", ln).strip()
+        clean = re.sub(r"^\*\*(.+?)\*\*[:：]?\s*", r"\1：", clean).strip()
+        if len(clean) < 10:
+            continue
+        if not fallback:
+            fallback = clean
+        low = clean.lower()
+        if any(low.startswith(p) for p in _EXCERPT_BOILERPLATE_PREFIXES) and len(clean) < 48:
+            continue
+        return clean[:max_chars]
+    if fallback:
+        return fallback[:max_chars]
+    flat = " ".join((content or "").split())
+    return flat[:max_chars]
 
 
 def detect_disagreements(
@@ -290,12 +330,14 @@ class SwarmRouter:
         if attachment_ids and mode == "auto":
             effective_mode = "swarm"
         run_id = f"run-{uuid.uuid4().hex[:8]}"
-        t_start = time.perf_counter()
+        # Strict per-turn isolation: cost, token count, and timer ALWAYS start from 0 for every new turn
         spent_cny = 0.0
+        turn_tokens = 0
         limit_cny = float(settings.budget_limit_cny)
 
         # Two-Tier Working Memory (Sliding Window <=6 turns + Async <=200-char Rolling Summary)
         persistent_session_id = (session_id or "").strip()
+        prior_session_spent = get_session_spent_cny(persistent_session_id) if persistent_session_id else 0.0
         recent_turns: List[Dict[str, Any]] = []
         rolling_summary = ""
         total_history_turns = 0
@@ -315,6 +357,9 @@ class SwarmRouter:
             recent_turns = wm["recent_turns"]
             rolling_summary = wm["rolling_summary"]
             total_history_turns = wm["total_turns"]
+
+        # Anchor turn wall-clock timer AFTER awaiting prior-turn background compression
+        t_start = time.perf_counter()
 
         history_turns_loaded = len(recent_turns)
         has_rolling_summary = bool(rolling_summary.strip())
@@ -525,6 +570,17 @@ class SwarmRouter:
             },
         }
         yield {"event": "brain_topology", "data": brain_topo}
+        yield {
+            "event": "budget_update",
+            "data": {
+                "spent_cny": 0.0,
+                "turn_spent_cny": 0.0,
+                "turn_tokens": 0,
+                "session_spent_cny": round(prior_session_spent, 6),
+                "limit_cny": limit_cny,
+                "ratio": 0.0,
+            },
+        }
         if active_skills:
             yield {
                 "event": "skills_activated",
@@ -981,6 +1037,7 @@ class SwarmRouter:
                         is_final_delivery=is_final_delivery_step,
                         images=mm_vision_images or None,
                         documents=mm_pdf_docs or None,
+                        upstream_results=valid_prev,
                     )
                     step_results = [critic_res]
                     if critic_res.ok and critic_res.content.strip():
@@ -1036,6 +1093,7 @@ class SwarmRouter:
                     elif prim == "LOCAL_DISTILL" and not cloud_results:
                         cloud_results.append(res)
                     spent_cny = round(spent_cny + res.cost_cny, 6)
+                    turn_tokens += max(0, int(res.tokens_est or 0))
                     node_is_local = is_local_mlx_node(res.node_id)
                     record_billing_entry(
                         node_id=res.node_id,
@@ -1044,6 +1102,7 @@ class SwarmRouter:
                         source=f"swarm:{prim.lower()}",
                         run_id=run_id,
                         is_local=node_is_local,
+                        session_id=persistent_session_id or None,
                     )
                     prev_entry = step_timings_by_node.get(res.node_id)
                     if prev_entry is None:
@@ -1099,6 +1158,9 @@ class SwarmRouter:
                         "event": "budget_update",
                         "data": {
                             "spent_cny": spent_cny,
+                            "turn_spent_cny": spent_cny,
+                            "turn_tokens": turn_tokens,
+                            "session_spent_cny": round(prior_session_spent + spent_cny, 6),
                             "limit_cny": limit_cny,
                             "ratio": min(1.0, spent_cny / max(limit_cny, 1e-6)),
                         },
@@ -1326,6 +1388,23 @@ class SwarmRouter:
             )
             yield {"event": "proposal_created", "data": proposal_created}
 
+        session_spent_cny = round(prior_session_spent + spent_cny, 6)
+        upstream_sources: List[Dict[str, Any]] = []
+        seen_src_ids = set()
+        for r in cloud_results:
+            if r.ok and r.content.strip() and r.node_id not in seen_src_ids:
+                seen_src_ids.add(r.node_id)
+                upstream_sources.append(
+                    {
+                        "node_id": r.node_id,
+                        "label": self.adapter.get_display_name(r.node_id),
+                        "latency_ms": r.latency_ms,
+                        "cost_cny": r.cost_cny,
+                        "excerpt": _extract_substantive_excerpt(r.content, max_chars=180),
+                        "full_text": r.content.strip()[:6000],
+                    }
+                )
+
         yield {
             "event": "diagnostic",
             "data": {
@@ -1337,6 +1416,9 @@ class SwarmRouter:
                 "session_id": persistent_session_id or None,
                 "total_ms": total_ms,
                 "spent_cny": spent_cny,
+                "turn_spent_cny": spent_cny,
+                "turn_tokens": turn_tokens,
+                "session_spent_cny": session_spent_cny,
                 "limit_cny": limit_cny,
                 "ok_nodes": ok_count,
                 "total_nodes": len(active_cloud_nodes),
@@ -1380,10 +1462,14 @@ class SwarmRouter:
                 "pitfall_warnings": pitfalls,
                 "edges_used": edges_used,
                 "nodes_used": [r.node_id for r in cloud_results],
+                "upstream_sources": upstream_sources,
                 "growth_logged": growth_logged,
                 "history_turns_loaded": history_turns_loaded,
                 "has_rolling_summary": has_rolling_summary,
                 "spent_cny": spent_cny,
+                "turn_spent_cny": spent_cny,
+                "turn_tokens": turn_tokens,
+                "session_spent_cny": session_spent_cny,
                 "total_ms": total_ms,
                 "node_count": ok_count,
             },
@@ -1426,12 +1512,9 @@ class SwarmRouter:
             if len(valid) >= 2:
                 peer_notes = []
                 for peer in valid[:4]:
-                    first_line = next(
-                        (ln.strip() for ln in peer.content.splitlines() if ln.strip() and not ln.startswith("[")),
-                        peer.content.strip()[:120],
-                    )
+                    substantive = _extract_substantive_excerpt(peer.content, max_chars=150)
                     label = self.adapter.get_display_name(peer.node_id)
-                    peer_notes.append(f"- **{label} 上游要点**：{first_line[:140]}")
+                    peer_notes.append(f"- **{label} 上游要点**：{substantive}")
                 if peer_notes:
                     parts.append("\n#### 多路原始来源摘录\n" + "\n".join(peer_notes))
         elif final_refined_output and final_refined_output.strip():
@@ -1447,12 +1530,9 @@ class SwarmRouter:
                 for peer in valid:
                     if peer.node_id == primary.node_id:
                         continue
-                    first_line = next(
-                        (ln.strip() for ln in peer.content.splitlines() if ln.strip() and not ln.startswith("[")),
-                        peer.content.strip()[:120],
-                    )
+                    substantive = _extract_substantive_excerpt(peer.content, max_chars=160)
                     label = self.adapter.get_display_name(peer.node_id)
-                    peer_notes.append(f"- **{label} 协同校验**：{first_line[:160]}")
+                    peer_notes.append(f"- **{label} 协同校验**：{substantive}")
                 if peer_notes:
                     parts.append("\n#### 蜂群交叉验证要点\n" + "\n".join(peer_notes))
         else:
