@@ -1210,9 +1210,51 @@
     background: var(--emerald-dim);
     color: var(--emerald);
   }
+  .global-drop-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: rgba(10, 15, 28, 0.78);
+    backdrop-filter: blur(12px);
+    pointer-events: none;
+  }
+  .global-drop-overlay.show {
+    display: flex;
+  }
+  .global-drop-box {
+    border: 2px dashed var(--emerald);
+    border-radius: 22px;
+    padding: 36px 48px;
+    text-align: center;
+    background: rgba(16, 24, 40, 0.85);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  }
+  .mod-drop-zone {
+    border: 1.5px dashed var(--border);
+    border-radius: 14px;
+    padding: 16px;
+    text-align: center;
+    background: var(--bg-pill);
+    cursor: pointer;
+    transition: border-color 0.18s ease, background 0.18s ease;
+  }
+  .mod-drop-zone.dragover {
+    border-color: var(--emerald);
+    background: var(--emerald-dim);
+  }
 </style>
 </head>
 <body>
+  <div class="global-drop-overlay" id="globalDropOverlay">
+    <div class="global-drop-box">
+      <div style="font-size:32px;margin-bottom:8px;">🧩</div>
+      <div style="font-size:17px;font-weight:600;color:var(--text);">松手即可热装载插件</div>
+      <div style="font-size:12.5px;color:var(--text-muted);margin-top:6px;">支持 .zip / .luma / .json / .css / .md / .jsonl / .py · 含 tool_hook 自动触发安全安检门</div>
+    </div>
+  </div>
   <div class="ambient-layer"></div>
 
   <!-- Top Vital Bar -->
@@ -1228,6 +1270,7 @@
         <span class="brand-dot"></span>
         <span>Helix • Luma</span>
       </div>
+      <button class="ghost-btn" id="topNewChatBtn" style="padding:4px 10px;font-size:12px;" title="开启全新对话并重置工作记忆">＋ 新建对话</button>
       <div class="plugin-pill" id="activePluginBadge" style="cursor:pointer;" title="点击打开双轨质粒与插件工坊">
         <span class="dot"></span>
         <span id="activePluginLabel">质粒自动唤醒</span>
@@ -1385,8 +1428,8 @@
 
     <div style="flex:1;display:flex;flex-direction:column;min-height:0;">
       <div class="drawer-section-title">
-        <span>对话 Chats（临时洁净窗口）</span>
-        <button class="ghost-btn primary" id="newChatBtn" style="padding:2px 8px;font-size:11px;">＋ 洁净窗口</button>
+        <span>对话 Chats（多轮工作记忆）</span>
+        <button class="ghost-btn primary" id="newChatBtn" style="padding:2px 8px;font-size:11px;">＋ 新建对话</button>
       </div>
       <div class="nav-list" id="chatsList"></div>
     </div>
@@ -1422,11 +1465,12 @@
 
     <!-- Health Checkup & Physician Orders -->
     <div class="card-block">
-      <div class="card-title">
+      <div class="card-title" style="flex-wrap:wrap;gap:6px;">
         <span>优缺点体检单 & 主治医师医嘱</span>
+        <span id="workingMemoryBadge" style="font-size:11px;color:var(--emerald);background:var(--emerald-dim);padding:2px 8px;border-radius:999px;">🧠 已载入历史记忆：0 轮</span>
       </div>
       <ul class="diag-list" id="diagList">
-        <li>✅ 等待发起首次刺激，系统将自动进行木桶耗时与预算体检。</li>
+        <li>✅ 等待发起首次刺激，系统将自动进行工作记忆、木桶耗时与预算体检。</li>
       </ul>
       <div class="order-row">
         <input class="text-input" id="physicianOrderInput" placeholder="输入人类进化医嘱（生成待审批提案）…" />
@@ -1438,14 +1482,32 @@
       </div>
     </div>
 
-    <!-- Dynamic 2x2 Formation Timeline -->
+    <!-- Dynamic Hybrid DAG & Parallel Mode Timeline -->
     <div class="card-block">
-      <div class="card-title">
-        <span>动态 2×2 阵型与并发耗时</span>
-        <span id="formationSourceTag" style="font-size:11px;color:var(--emerald);">待命</span>
+      <div class="card-title" style="flex-wrap:wrap;gap:6px;">
+        <span>串并融合 DAG 拓扑与并发耗时</span>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <span id="formationSourceTag" style="font-size:11px;color:var(--emerald);">待命</span>
+          <button class="ghost-btn" id="openExpertOverrideBtn" style="padding:2px 8px;font-size:11px;" title="标记更优阵型作为高纯度人类专家改判样本">🩺 专家改判</button>
+        </div>
       </div>
       <div id="formationTraceList" style="display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--text-muted);">
-        发起任务后显示动态阵型步骤（SOLO / BLIND_PARALLEL / ADVERSARIAL_CRITIQUE / MINIONS_FUNNEL）。
+        发起任务后显示 1~3 层微型 DAG、并行模式（隔离 isolated / 讨论 discussion）、16GB 保护与各节点并发耗时。
+      </div>
+    </div>
+
+    <!-- Native MLX Pacemaker Offline RL / DPO Evolution Base -->
+    <div class="card-block">
+      <div class="card-title" style="flex-wrap:wrap;gap:6px;">
+        <span>原生 MLX 起搏器 RL / DPO 进化底座</span>
+        <span id="pacemakerRewardTag" style="font-size:11px;color:var(--emerald);">Reward 就绪</span>
+      </div>
+      <div id="pacemakerStatsLine" style="font-size:12px;color:var(--text-soft);line-height:1.5;margin-bottom:8px;">
+        轨迹 0 条 · DPO 偏好对 0 对 · 漏幻觉否决(-10.0) 0 次 · ε-greedy 10% 探索锁已启用
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button class="ghost-btn" id="exportPacemakerDpoBtn" style="padding:3px 9px;font-size:11px;">📦 导出 DPO 样本</button>
+        <button class="ghost-btn primary" id="openPacemakerApproveBtn" style="padding:3px 9px;font-size:11px;">⚖️ 审批并应用规则</button>
       </div>
     </div>
 
@@ -1488,7 +1550,7 @@
     <div class="modal-panel">
       <div class="drawer-head">
         <div>
-          <strong style="font-size:16px;">微内核设置 · ClinSwarm v0.2.1</strong>
+          <strong style="font-size:16px;">微内核设置 · ClinSwarm v0.2.2</strong>
           <div style="font-size:12px;color:var(--text-muted);">四栏极简调节卡片 · 通用算力注册表 · 严禁暴露 .env 密钥</div>
         </div>
         <div style="display:flex;gap:8px;">
@@ -1656,99 +1718,164 @@
     <div class="modal-panel">
       <div class="drawer-head">
         <div>
-          <strong style="font-size:16px;">🧬 双轨质粒与插件工坊</strong>
-          <div style="font-size:12px;color:var(--text-muted);">轨道 A 认知质粒（SkillRL · local_only 硬隔离） · 轨道 B 外部外观皮肤与工具总线</div>
+          <strong style="font-size:16px;">🧩 万能拖放插件总线（Drag-and-Drop Mod Loader）</strong>
+          <div style="font-size:12px;color:var(--text-muted);">无分类平铺管理 · 直接拖入 .zip / .luma / .json / .css / .md / .jsonl / .py 自动识别挂载</div>
         </div>
-        <div style="display:flex;gap:8px;align-items:center;">
-          <div class="tab-pills">
-            <button class="tab-pill active" id="tabTrackABtn" type="button">轨道 A · 认知质粒</button>
-            <button class="tab-pill" id="tabTrackBBtn" type="button">轨道 B · 外部插件与外观</button>
-          </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <button class="ghost-btn" id="exportPlaybookModBtn" title="将痛觉纠偏沉淀的避坑策略一键打包导出为独立 .luma 插件">📦 导出避坑策略插件</button>
           <button class="ghost-btn" id="reloadSkillsBtn">🔄 热刷新</button>
           <button class="ghost-btn" id="closeSkillWorkshopBtn">关闭</button>
         </div>
       </div>
 
-      <!-- Track A: Cognitive Plasmids -->
-      <div id="workshopTrackA" style="display:grid;grid-template-columns:1.25fr 1fr;gap:16px;margin-top:16px;">
-        <div class="card-block" style="max-height:420px;overflow-y:auto;">
-          <div class="card-title"><span>已注册认知质粒</span><span id="mountedSkillsCount" style="font-size:11px;color:var(--emerald);">自动 Top-K 唤醒</span></div>
-          <div id="skillsWorkshopList" style="display:flex;flex-direction:column;gap:10px;"></div>
-        </div>
-        <div class="card-block">
-          <div class="card-title"><span id="skillFormTitle">＋ 新建 / 编辑认知质粒</span><button class="ghost-btn" id="resetSkillFormBtn" style="padding:2px 8px;font-size:11px;">清空</button></div>
-          <div style="display:flex;flex-direction:column;gap:10px;">
-            <input type="hidden" id="skillEditId" />
-            <input class="text-input" id="skillNameInput" placeholder="质粒名称（如：临床文献筛选与量化）" />
-            <textarea class="text-input" id="skillPrincipleInput" rows="3" placeholder="principle：核心策略与硬约束…" style="font-family:inherit;resize:vertical;"></textarea>
-            <textarea class="text-input" id="skillWhenInput" rows="2" placeholder="when_to_apply：触发条件关键词…" style="font-family:inherit;resize:vertical;"></textarea>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-              <select class="text-input" id="skillTierInput">
-                <option value="specialist">specialist（按需 Top-K）</option>
-                <option value="general">general（常驻）</option>
-              </select>
-              <select class="text-input" id="skillScopeInput">
-                <option value="cloud_desensitized">🌐 cloud_desensitized</option>
-                <option value="local_only">🔒 local_only（纯本地断网）</option>
-              </select>
-            </div>
-            <button class="ghost-btn primary" id="saveSkillBtn">保存质粒并立即热加载</button>
-          </div>
+      <!-- Global/Modal Drop Zone -->
+      <div class="mod-drop-zone" id="modDropZone" style="margin-top:14px;">
+        <input type="file" id="modFilePicker" style="display:none;" accept=".zip,.luma,.json,.css,.md,.jsonl,.py" multiple />
+        <div style="font-size:13.5px;font-weight:600;color:var(--text);">📥 拖入任意本地插件文件或压缩包（或点击选择文件）</div>
+        <div style="font-size:11.5px;color:var(--text-muted);margin-top:4px;">
+          自动嗅探能力钩子：🎨 <code>ui_hook</code> (.css) · 🧠 <code>evolution_hook</code> (.md / .jsonl) · 🔌 <code>tool_hook</code> (.py / MCP JSON，强制安检门拦截)
         </div>
       </div>
 
-      <!-- Track B: External Themes & Tools Bus -->
-      <div id="workshopTrackB" style="display:none;grid-template-columns:1.2fr 1fr;gap:16px;margin-top:16px;">
-        <div class="card-block" style="max-height:420px;overflow-y:auto;">
-          <div class="card-title"><span>已导入外部插件（外观皮肤 / MCP & 本地工具）</span></div>
-          <div id="extensionsList" style="display:flex;flex-direction:column;gap:10px;"></div>
+      <!-- Unified Flat Loaded Plugins List (No Forced Category Tabs) -->
+      <div class="card-block" style="margin-top:14px;max-height:300px;overflow-y:auto;">
+        <div class="card-title">
+          <span>已装载插件</span>
+          <span id="loadedModsCount" style="font-size:11px;color:var(--emerald);">0 个插件</span>
         </div>
-        <div class="card-block">
-          <div class="card-title"><span>＋ 导入外部插件包（manifest.json）</span></div>
-          <div style="display:flex;flex-direction:column;gap:8px;">
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-              <input class="text-input" id="extIdInput" placeholder="插件 ID（如：my_skin）" />
-              <input class="text-input" id="extNameInput" placeholder="显示名称" />
-            </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-              <select class="text-input" id="extTypeInput">
-                <option value="ui_theme">🎨 ui_theme（外观皮肤 CSS）</option>
-                <option value="external_tool">🔌 external_tool（外部程序/MCP）</option>
-              </select>
-              <input class="text-input" id="extEntryInput" placeholder="入口文件（如 theme.css / tool.py）" value="theme.css" />
-            </div>
-            <input class="text-input" id="extPermsInput" placeholder="权限列表（逗号分隔，如 ui_css 或 system_control,file_write）" value="ui_css" />
-            <textarea class="text-input" id="extEntryContentInput" rows="4" style="font-family:ui-monospace,monospace;font-size:11.5px;" placeholder="粘贴 CSS 皮肤代码或 Python 工具脚本内容…"></textarea>
-            <button class="ghost-btn primary" id="importExtBtn">导入并注册到双轨总线</button>
+        <div id="extensionsList" style="display:flex;flex-direction:column;gap:10px;"></div>
+      </div>
+
+      <!-- Collapsible Cognitive SkillRL Plasmids & Manual Manifest Editor -->
+      <details style="margin-top:12px;">
+        <summary style="cursor:pointer;font-size:12.5px;color:var(--text-soft);padding:6px 2px;">🧬 展开认知质粒（SkillRL · local_only 硬隔离）与手动编辑</summary>
+        <div style="display:grid;grid-template-columns:1.2fr 1fr;gap:14px;margin-top:10px;">
+          <div class="card-block" style="max-height:300px;overflow-y:auto;">
+            <div class="card-title"><span>认知质粒列表</span><span id="mountedSkillsCount" style="font-size:11px;color:var(--emerald);">自动 Top-K 唤醒</span></div>
+            <div id="skillsWorkshopList" style="display:flex;flex-direction:column;gap:10px;"></div>
           </div>
+          <div class="card-block">
+            <div class="card-title"><span id="skillFormTitle">＋ 新建 / 编辑认知质粒</span><button class="ghost-btn" id="resetSkillFormBtn" style="padding:2px 8px;font-size:11px;">清空</button></div>
+            <div style="display:flex;flex-direction:column;gap:8px;">
+              <input type="hidden" id="skillEditId" />
+              <input class="text-input" id="skillNameInput" placeholder="质粒名称（如：临床文献筛选与量化）" />
+              <textarea class="text-input" id="skillPrincipleInput" rows="2" placeholder="principle：核心策略与硬约束…" style="font-family:inherit;resize:vertical;"></textarea>
+              <textarea class="text-input" id="skillWhenInput" rows="2" placeholder="when_to_apply：触发条件关键词…" style="font-family:inherit;resize:vertical;"></textarea>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                <select class="text-input" id="skillTierInput">
+                  <option value="specialist">specialist（按需 Top-K）</option>
+                  <option value="general">general（常驻）</option>
+                </select>
+                <select class="text-input" id="skillScopeInput">
+                  <option value="cloud_desensitized">🌐 cloud_desensitized</option>
+                  <option value="local_only">🔒 local_only（纯本地断网）</option>
+                </select>
+              </div>
+              <button class="ghost-btn primary" id="saveSkillBtn">保存质粒并立即热加载</button>
+            </div>
+          </div>
+        </div>
+      </details>
+    </div>
+  </div>
+
+  <!-- Drag-and-Drop Security Gate Card Modal (for tool_hook / sensitive permissions) -->
+  <div class="modal-backdrop" id="modSecurityGateModal">
+    <div class="modal-panel narrow">
+      <div class="drawer-head">
+        <div>
+          <strong style="font-size:15px;color:var(--amber);">🛡️ 插件安检卡（拖放安全护栏）</strong>
+          <div style="font-size:12px;color:var(--text-muted);">检测到 tool_hook 或敏感系统权限，严禁静默激活</div>
+        </div>
+        <button class="ghost-btn" id="closeModGateBtn">关闭</button>
+      </div>
+      <div id="modSecurityGateBody" style="margin:14px 0;font-size:12.5px;line-height:1.65;color:var(--text-soft);"></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button class="ghost-btn" id="rejectModGateBtn" style="color:var(--coral);">拒绝并丢弃</button>
+        <button class="ghost-btn primary" id="confirmModGateBtn">✅ 确认安全并挂载</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 10-Second Pain Micro-Correction Card Modal (v0.2.2 3-Tag RL Feedback) -->
+  <div class="modal-backdrop" id="painCardModal">
+    <div class="modal-panel narrow">
+      <div class="drawer-head">
+        <div>
+          <strong style="font-size:15px;">👎 痛觉反馈卡（Playbook + MLX 起搏器 RL/DPO）</strong>
+          <div style="font-size:12px;color:var(--text-muted);">一键 3 标签归因：纯本地 SOLO 漏幻觉将直接触发 -10.0 一票否决重罚</div>
+        </div>
+        <button class="ghost-btn" id="closePainCardBtn">取消</button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:12px;margin-top:14px;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;" id="painChipsRow">
+          <button class="pain-chip" type="button" data-pain-tag="missed_hallucination" data-pain="漏幻觉了（应加盲跑/挑刺）">🚨 漏幻觉了（应加盲跑/挑刺）</button>
+          <button class="pain-chip" type="button" data-pain-tag="overkill_cost" data-pain="杀鸡用牛刀（太贵太慢）">💸 杀鸡用牛刀（太贵太慢）</button>
+          <button class="pain-chip" type="button" data-pain-tag="context_drift" data-pain="上下文跑偏">🧭 上下文跑偏</button>
+        </div>
+        <input class="text-input" id="painReasonInput" placeholder="可选：附带一句简短备注（如：漏掉了年龄混杂偏倚）…" />
+        <div class="field-group">
+          <label style="font-size:12px;color:var(--text-muted);">可选 · 同步标记更优专家阵型（直接产出高纯度 DPO 改判样本）</label>
+          <select class="text-input" id="painOverrideDagSelect">
+            <option value="">不改判（按痛觉标签自动配对）</option>
+            <option value="isolated_critique">隔离盲跑 + 对抗挑刺 (BLIND_PARALLEL[isolated] → ADVERSARIAL_CRITIQUE)</option>
+            <option value="discussion_2r">共享黑板讨论并行 (DISCUSSION_PARALLEL[discussion] · 最多2轮)</option>
+            <option value="local_solo">本地免费单兵直出 (SOLO[local_mlx])</option>
+          </select>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;">
+          <button class="ghost-btn" id="cancelPainCardBtn">取消</button>
+          <button class="ghost-btn primary" id="submitPainCardBtn">🧬 提交纠偏并更新起搏器 Reward</button>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- 10-Second Pain Micro-Correction Card Modal -->
-  <div class="modal-backdrop" id="painCardModal">
+  <!-- Expert DAG Override Modal -->
+  <div class="modal-backdrop" id="expertOverrideModal">
     <div class="modal-panel narrow">
       <div class="drawer-head">
         <div>
-          <strong style="font-size:15px;">👎 10 秒微创纠偏卡（痛觉进化双轨闭环）</strong>
-          <div style="font-size:12px;color:var(--text-muted);">提交后由传播子自动蒸馏 → 快检索 Playbook + 慢训练 DPO 偏好集</div>
+          <strong style="font-size:15px;">🩺 人类专家改判最优阵型</strong>
+          <div style="font-size:12px;color:var(--text-muted);">标记你认为更合理的 DAG 阵型，沉淀为高纯度起搏器 DPO 训练样本</div>
         </div>
-        <button class="ghost-btn" id="closePainCardBtn">取消</button>
+        <button class="ghost-btn" id="closeExpertOverrideBtn">取消</button>
       </div>
-      <div style="display:flex;flex-direction:column;gap:12px;margin-top:14px;">
-        <div style="display:flex;gap:6px;flex-wrap:wrap;" id="painChipsRow">
-          <button class="pain-chip" type="button" data-pain="机制因果说反了">机制因果说反了</button>
-          <button class="pain-chip" type="button" data-pain="没抓核心考点">没抓核心考点</button>
-          <button class="pain-chip" type="button" data-pain="太啰嗦不够精炼">太啰嗦不够精炼</button>
-          <button class="pain-chip" type="button" data-pain="存在事实幻觉或臆造数据">存在事实幻觉</button>
-          <button class="pain-chip" type="button" data-pain="遗漏关键混杂偏倚或边界条件">遗漏偏倚/边界</button>
-        </div>
-        <input class="text-input" id="painReasonInput" placeholder="一句话指出哪里不满意（可直接点上方快捷标签或自定义输入）…" />
+      <div style="display:flex;flex-direction:column;gap:10px;margin-top:14px;">
+        <select class="text-input" id="expertPresetSelect">
+          <option value="isolated_critique">隔离盲跑 + 对抗挑刺（高风险防幻觉）</option>
+          <option value="discussion_2r">共享黑板讨论并行（多视角互补辩论 ≤2轮）</option>
+          <option value="hybrid_local_cloud">本地 Gemma 4 + 云端混合隔离并发</option>
+          <option value="local_solo">纯本地 Gemma 4 零成本 SOLO</option>
+        </select>
+        <textarea class="text-input" id="expertDagJsonInput" rows="5" style="font-family:ui-monospace,monospace;font-size:11.5px;"></textarea>
+        <input class="text-input" id="expertOverrideNote" placeholder="改判备注（如：此题适合双视角讨论收敛）…" />
         <div style="display:flex;justify-content:flex-end;gap:8px;">
-          <button class="ghost-btn" id="cancelPainCardBtn">取消</button>
-          <button class="ghost-btn primary" id="submitPainCardBtn">🧬 提交纠偏并写入双轨进化池</button>
+          <button class="ghost-btn" id="cancelExpertOverrideBtn">取消</button>
+          <button class="ghost-btn primary" id="submitExpertOverrideBtn">💾 保存专家改判样本</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pacemaker RL / DPO Rule Update Human Approval Gate Modal -->
+  <div class="modal-backdrop" id="pacemakerApprovalModal">
+    <div class="modal-panel narrow">
+      <div class="drawer-head">
+        <div>
+          <strong style="font-size:15px;color:var(--emerald);">⚖️ 起搏器调度规则更新 · 人工审批门</strong>
+          <div style="font-size:12px;color:var(--text-muted);">必须审阅规则变化摘要并人工勾选批准后才允许应用</div>
+        </div>
+        <button class="ghost-btn" id="closePacemakerApproveBtn">取消</button>
+      </div>
+      <div id="pacemakerApprovalSummary" style="margin:14px 0;font-size:12.5px;line-height:1.65;color:var(--text-soft);"></div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;cursor:pointer;margin-bottom:14px;">
+        <input type="checkbox" id="pacemakerApproveCheck" />
+        <span>我已核对以上调度规则变化摘要，批准导出 DPO 样本并更新 <code>rules.json</code></span>
+      </label>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button class="ghost-btn" id="cancelPacemakerApproveBtn">取消</button>
+        <button class="ghost-btn primary" id="confirmPacemakerApproveBtn" disabled>✅ 确认批准并生效</button>
       </div>
     </div>
   </div>
@@ -1887,6 +2014,14 @@
 <script>
 (() => {
   // ---------------- Application State ----------------
+  function createSessionId() {
+    if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+      return 'sess-' + window.crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+    }
+    return 'sess-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+  }
+
+  const _initSessionId = createSessionId();
   const state = {
     mode: 'auto',
     projectId: 'global',
@@ -1898,8 +2033,17 @@
     skills: [],
     mountedSkillIds: [],
     projects: [],
-    chats: [{ id: 'chat-init', title: '当前洁净窗口' }],
-    activeChatId: 'chat-init',
+    chats: [{
+      id: _initSessionId,
+      session_id: _initSessionId,
+      title: '新建对话',
+      turns: [],
+      turnCount: 0,
+      hasRollingSummary: false,
+      customTitle: false,
+      persisted: false
+    }],
+    activeChatId: _initSessionId,
     rules: null,
     rulesHistory: [],
     routingWeights: { edges: {} },
@@ -2152,6 +2296,24 @@
     state.jobs = data.jobs || [];
     state.teachingCasesCount = data.teaching_cases_count || 0;
 
+    // Merge persisted SQLite sessions underneath the active fresh session
+    const savedSessions = Array.isArray(data.sessions) ? data.sessions : [];
+    const existingIds = new Set(state.chats.map(c => c.session_id || c.id));
+    savedSessions.forEach(s => {
+      if (!s.session_id || existingIds.has(s.session_id)) return;
+      state.chats.push({
+        id: s.session_id,
+        session_id: s.session_id,
+        title: s.title || '历史对话',
+        projectId: s.project_id || 'global',
+        turns: null, // lazy-loaded when selected
+        turnCount: Number(s.turn_count || 0),
+        hasRollingSummary: Boolean(s.has_rolling_summary),
+        customTitle: true,
+        persisted: true
+      });
+    });
+
     applyTheme(state.settings.theme);
     applyExternalThemeCSS(data.active_theme_css || '');
     renderPlugins();
@@ -2159,6 +2321,7 @@
     renderBudget(0, state.settings.budget_limit_cny);
     renderSynapseGraph();
     renderEvolutionPanel();
+    refreshPacemakerStats();
     renderSettingsModal();
     renderMultiLeads();
   }
@@ -2252,8 +2415,99 @@
     showToast(`已导出 ${safeName}.md`);
   }
 
-  function restoreChatView(chat) {
-    if (chat && chat.lastRun) {
+  function renderHistoryTurnsHtml(turns) {
+    if (!Array.isArray(turns) || !turns.length) return '';
+    return turns.map((t, idx) => `
+      <div class="stimulus-chip" style="opacity:0.86;">${escapeHtml(t.user_message || '')}</div>
+      <div class="glass-slide" style="opacity:0.88;margin-bottom:14px;">
+        <div class="slide-header">
+          <div class="slide-meta">
+            <span class="slide-badge">${t.mode === 'chat' ? '极简对话' : (t.mode === 'local_only' ? '🔒 本地物理闭环' : '蜂群契约提纯')}</span>
+            <span>第 ${idx + 1} 轮 · 工作记忆已归档</span>
+          </div>
+        </div>
+        <div class="slide-body">${renderMarkdown(t.assistant_answer || '')}</div>
+      </div>
+    `).join('');
+  }
+
+  function setWorkingMemoryBadge(labelText) {
+    const badge = document.getElementById('workingMemoryBadge');
+    if (badge) {
+      badge.textContent = `🧠 ${labelText || '已载入历史记忆：0 轮'}`;
+    }
+  }
+
+  async function restoreChatView(chat) {
+    if (!chat) {
+      document.body.classList.remove('state-active');
+      document.getElementById('slideContainer').innerHTML = '';
+      state.lastRun = null;
+      setWorkingMemoryBadge('已载入历史记忆：0 轮');
+      return;
+    }
+
+    // Lazy-load persisted turns from SQLite if needed
+    if (chat.persisted && !Array.isArray(chat.turns)) {
+      try {
+        const detail = await api(`/api/sessions/${encodeURIComponent(chat.session_id || chat.id)}`);
+        chat.turns = detail.turns || [];
+        chat.turnCount = chat.turns.length;
+        chat.hasRollingSummary = Boolean(detail.has_rolling_summary);
+      } catch {
+        chat.turns = [];
+      }
+    }
+
+    const turns = Array.isArray(chat.turns) ? chat.turns : [];
+    const loadedPreview = Math.min(6, turns.length);
+    setWorkingMemoryBadge(
+      chat.hasRollingSummary
+        ? `已载入历史记忆：${loadedPreview} 轮（+ 滚动摘要，累计 ${turns.length} 轮）`
+        : `已载入历史记忆：${loadedPreview} 轮`
+    );
+
+    if (turns.length > 0) {
+      const prior = turns.slice(0, -1);
+      const latest = turns[turns.length - 1];
+      const latestRun = chat.lastRun && chat.lastRun.prompt === latest.user_message
+        ? chat.lastRun
+        : {
+            prompt: latest.user_message,
+            mode: latest.mode || 'chat',
+            markdown: latest.assistant_answer,
+            contract: '',
+            disagreements: [],
+            formation: [],
+            active_skill_ids: [],
+            edges_used: [],
+            nodes_used: [],
+            subMeta: `第 ${turns.length} 轮 · 工作记忆已持久归档`
+          };
+      document.body.classList.add('state-active');
+      state.lastRun = latestRun;
+      const container = document.getElementById('slideContainer');
+      container.innerHTML = `
+        ${renderHistoryTurnsHtml(prior)}
+        <div class="stimulus-chip">${escapeHtml(latestRun.prompt)}</div>
+        <div class="glass-slide" id="activeSlide">
+          <div class="slide-header">
+            <div class="slide-meta">
+              <span class="slide-badge">${latestRun.mode === 'local_only' ? '🔒 本地物理闭环' : (latestRun.mode === 'chat' ? '极简对话' : '蜂群契约提纯')}</span>
+              <span id="slideSubMeta">${escapeHtml(latestRun.subMeta || '')}</span>
+            </div>
+            <div class="slide-actions">
+              <button class="ghost-btn" id="copySlideBtn">复制成品</button>
+              <button class="ghost-btn" id="exportSlideBtn">导出 Markdown</button>
+              <button class="ghost-btn primary" id="openSynapseFromSlideBtn">查看突触体检</button>
+            </div>
+          </div>
+          <div id="disagreementSlot"></div>
+          <div class="slide-body" id="slideBody">${renderMarkdown(latestRun.markdown)}</div>
+        </div>
+      `;
+      bindSlideActionButtons(latestRun.markdown, chat.title);
+    } else if (chat.lastRun) {
       document.body.classList.add('state-active');
       state.lastRun = chat.lastRun;
       const container = document.getElementById('slideContainer');
@@ -2354,13 +2608,18 @@
     const cList = document.getElementById('chatsList');
     cList.innerHTML = '';
     state.chats.forEach(c => {
+      const sid = c.session_id || c.id;
+      const tCount = Array.isArray(c.turns) ? c.turns.length : Number(c.turnCount || 0);
+      const subtitle = tCount > 0
+        ? `工作记忆 ${tCount} 轮${c.hasRollingSummary ? ' · 含长期摘要' : ''}`
+        : `全新会话 · ${sid.slice(0, 12)}`;
       const row = document.createElement('div');
       row.className = 'nav-item' + (state.activeChatId === c.id ? ' active' : '');
       row.innerHTML = `
         <div class="nav-item-row">
           <div class="nav-item-main">
             <strong>${escapeHtml(c.title)}</strong>
-            <small>用完即走 · 零上下文滚雪球</small>
+            <small>${escapeHtml(subtitle)}</small>
           </div>
           <div class="nav-actions">
             <button class="nav-act-btn" data-chat-rename="${c.id}" title="重命名对话">✎</button>
@@ -2372,21 +2631,41 @@
         state.activeChatId = c.id;
         renderProjectsAndChats();
         restoreChatView(c);
+        document.getElementById('leftDrawer').classList.remove('open');
       };
-      row.querySelector('[data-chat-rename]').onclick = (e) => {
+      row.querySelector('[data-chat-rename]').onclick = async (e) => {
         e.stopPropagation();
         const nextTitle = window.prompt('重命名对话：', c.title);
         if (nextTitle && nextTitle.trim()) {
           c.title = nextTitle.trim();
           c.customTitle = true;
+          try {
+            await api(`/api/sessions/${encodeURIComponent(sid)}`, {
+              method: 'PUT',
+              body: JSON.stringify({ title: c.title })
+            });
+          } catch {}
           renderProjectsAndChats();
         }
       };
-      row.querySelector('[data-chat-del]').onclick = (e) => {
+      row.querySelector('[data-chat-del]').onclick = async (e) => {
         e.stopPropagation();
+        try {
+          await api(`/api/sessions/${encodeURIComponent(sid)}`, { method: 'DELETE' });
+        } catch {}
         state.chats = state.chats.filter(x => x.id !== c.id);
         if (!state.chats.length) {
-          const fresh = { id: 'chat-' + Date.now(), title: '当前洁净窗口', customTitle: false };
+          const freshSid = createSessionId();
+          const fresh = {
+            id: freshSid,
+            session_id: freshSid,
+            title: '新建对话',
+            turns: [],
+            turnCount: 0,
+            hasRollingSummary: false,
+            customTitle: false,
+            persisted: false
+          };
           state.chats.push(fresh);
           state.activeChatId = fresh.id;
           restoreChatView(null);
@@ -2801,6 +3080,28 @@
     renderList('sharedMemList', 'shared', data.shared);
   }
 
+  function getActiveChat() {
+    let chat = state.chats.find(c => c.id === state.activeChatId);
+    if (!chat) {
+      const sid = createSessionId();
+      chat = {
+        id: sid,
+        session_id: sid,
+        title: '新建对话',
+        turns: [],
+        turnCount: 0,
+        hasRollingSummary: false,
+        customTitle: false,
+        persisted: false
+      };
+      state.chats.unshift(chat);
+      state.activeChatId = sid;
+    }
+    if (!chat.session_id) chat.session_id = chat.id || createSessionId();
+    if (!Array.isArray(chat.turns)) chat.turns = [];
+    return chat;
+  }
+
   // ---------------- SSE Task Streaming ----------------
   async function sendTask(opts = null) {
     const input = document.getElementById('promptInput');
@@ -2808,7 +3109,9 @@
     if (!prompt) return;
     if (!opts || !opts.promptOverride) input.value = '';
 
-    // Auto-generate short title from first prompt for the active chat
+    const activeChat = getActiveChat();
+    const activeSessionId = activeChat.session_id;
+
     // Mid-Flight Human Steering checkpoint when enabled
     if (state.steeringMode && !opts?.bypassSteering) {
       state.pendingSteeringPrompt = prompt;
@@ -2816,7 +3119,11 @@
       try {
         const plan = await api('/api/plan', {
           method: 'POST',
-          body: JSON.stringify({ prompt, skill_ids: state.mountedSkillIds })
+          body: JSON.stringify({
+            prompt,
+            session_id: activeSessionId,
+            skill_ids: state.mountedSkillIds
+          })
         });
         document.getElementById('steeringContractInput').value = plan.contract || '';
         document.getElementById('steeringHypothesisInput').value = '';
@@ -2833,7 +3140,6 @@
       return;
     }
 
-    const activeChat = state.chats.find(c => c.id === state.activeChatId);
     if (activeChat && !activeChat.customTitle && !activeChat.titledByPrompt) {
       activeChat.title = generateShortTitle(prompt);
       activeChat.titledByPrompt = true;
@@ -2846,7 +3152,9 @@
     state.ecg = { bpm: 90, amplitude: 1.3, color: 'emerald', label: '蜂群激发中' };
 
     const container = document.getElementById('slideContainer');
+    const priorTurnsHtml = renderHistoryTurnsHtml(activeChat.turns);
     container.innerHTML = `
+      ${priorTurnsHtml}
       <div class="stimulus-chip">${escapeHtml(prompt)}</div>
       <div class="glass-slide" id="activeSlide">
         <div class="slide-header">
@@ -2866,11 +3174,13 @@
         <div class="slide-body" id="slideBody">
           <div class="live-status-strip">
             <span class="spinner-dot"></span>
-            <span id="liveStepText">本地大脑正在进行契约拆解、Skill 唤醒与 BBB 脱敏校验…</span>
+            <span id="liveStepText">本地大脑正在加载工作记忆、拆解契约并执行 BBB 脱敏校验…</span>
           </div>
         </div>
       </div>
     `;
+    const mainStage = document.getElementById('mainStage');
+    if (mainStage) mainStage.scrollTop = mainStage.scrollHeight;
 
     document.getElementById('openSynapseFromSlideBtn').onclick = () => {
       document.getElementById('synapseDrawer').classList.add('open');
@@ -2887,6 +3197,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           prompt,
+          session_id: activeSessionId,
           mode: state.mode,
           project_id: state.projectId,
           plugin_id: state.pluginId || null,
@@ -2949,7 +3260,10 @@
   }
 
   function handleSSEEvent(ev, data, prompt) {
-    if (ev === 'ecg_state') {
+    if (ev === 'run_start') {
+      const wmLabel = data.working_memory_label || `已载入历史记忆：${Number(data.history_turns_loaded || 0)} 轮`;
+      setWorkingMemoryBadge(wmLabel);
+    } else if (ev === 'ecg_state') {
       state.ecg = {
         bpm: data.bpm || 72,
         amplitude: data.amplitude || 1.0,
@@ -2981,17 +3295,32 @@
       showToast('检测到慢节点，已生成待审批进化提案');
     } else if (ev === 'formation_plan') {
       const tag = document.getElementById('formationSourceTag');
-      if (tag) tag.textContent = data.source || '动态规划';
+      if (tag) tag.textContent = (data.source || '动态 DAG') + (data.exploration_forced ? ' · 🎲探索抽检' : '');
       const el = document.getElementById('formationTraceList');
       if (el && data.steps) {
-        el.innerHTML = data.steps.map((s, idx) => `
-          <div style="padding:5px 8px;border-radius:8px;border:1px solid var(--border);">
-            <strong>Step ${idx + 1} · ${escapeHtml(s.primitive)}</strong>
-            <div style="font-size:11px;color:var(--text-muted);">${escapeHtml((s.nodes || []).join(', '))} · ${escapeHtml(s.goal || '')}</div>
-          </div>
-        `).join('');
+        el.innerHTML = data.steps.map((s, idx) => {
+          const pm = s.parallel_mode === 'discussion'
+            ? '💬 讨论并行 (discussion)'
+            : (s.parallel_mode === 'isolated' ? '🔒 隔离并行 (isolated)' : '➡️ 串行');
+          return `
+            <div style="padding:6px 8px;border-radius:8px;border:1px solid var(--border);">
+              <div style="display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+                <strong>L${idx + 1} · ${escapeHtml(s.primitive)}</strong>
+                <span class="skill-chip">${pm}</span>
+              </div>
+              <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">${escapeHtml((s.nodes || []).join(', '))} · ${escapeHtml(s.goal || '')}</div>
+            </div>
+          `;
+        }).join('');
       }
     } else if (ev === 'diagnostic') {
+      const loadedTurns = Number(data.history_turns_loaded || 0);
+      const wmLabel = data.working_memory_label || `已载入历史记忆：${loadedTurns} 轮`;
+      setWorkingMemoryBadge(wmLabel);
+      if (typeof data.pacemaker_reward === 'number') {
+        const rwTag = document.getElementById('pacemakerRewardTag');
+        if (rwTag) rwTag.textContent = `本次 Reward: ${data.pacemaker_reward >= 0 ? '+' : ''}${data.pacemaker_reward.toFixed(2)}`;
+      }
       const list = document.getElementById('diagList');
       list.innerHTML = '';
       (data.strengths || []).forEach(s => {
@@ -3009,38 +3338,63 @@
         const el = document.getElementById('formationTraceList');
         if (el) {
           el.innerHTML = data.formation_trace.map(st => {
-            const nodeStr = (st.nodes || []).map(n => `${n.node_id}:${n.latency_ms}ms`).join(' · ');
+            const pmBadge = st.parallel_mode === 'discussion'
+              ? `💬 讨论并行 (${st.rounds_executed || 1}轮)`
+              : (st.parallel_mode === 'isolated' ? '🔒 隔离并行' : '➡️ 串行');
+            const memBadge = st.memory_guard_serialized_local
+              ? ' <span class="skill-chip" style="color:var(--amber);">🛡️ 16GB排队保护</span>'
+              : '';
+            const nodeStr = (st.nodes || []).map(n => `${n.node_id}${n.is_local ? '(本地)' : ''}:${n.latency_ms}ms`).join(' · ');
             return `
               <div style="padding:6px 8px;border-radius:8px;border:1px solid var(--border);">
-                <div style="display:flex;justify-content:space-between;">
-                  <strong>Step ${st.step} · ${escapeHtml(st.primitive)}</strong>
-                  <span style="color:var(--emerald);">${st.wall_ms}ms</span>
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;flex-wrap:wrap;">
+                  <strong>L${st.layer || st.step} · ${escapeHtml(st.primitive)}</strong>
+                  <span style="font-size:11px;color:var(--emerald);">${pmBadge} · ${st.wall_ms}ms</span>
                 </div>
-                <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">${escapeHtml(nodeStr || st.goal || '')}</div>
+                <div style="font-size:11px;color:var(--text-muted);margin-top:3px;">${escapeHtml(nodeStr || st.goal || '')}${memBadge}</div>
               </div>
             `;
           }).join('');
         }
       }
       document.getElementById('synapseSummaryText').textContent =
-        `${data.ok_nodes || 0} 节点咬合 · ¥${Number(data.spent_cny || 0).toFixed(4)}`;
+        `${data.ok_nodes || 0} 节点咬合 · 记忆 ${loadedTurns} 轮 · ¥${Number(data.spent_cny || 0).toFixed(4)}`;
+      if (typeof refreshPacemakerStats === 'function') refreshPacemakerStats();
     } else if (ev === 'final_artifact') {
       const effMode = data.mode || state.mode;
-      const subMeta = `${data.node_count} 节点协同 · ${data.total_ms}ms · ¥${Number(data.spent_cny || 0).toFixed(4)}`;
+      const loadedTurns = Number(data.history_turns_loaded || 0);
+      const subMeta = `${data.node_count} 节点协同 · 记忆 ${loadedTurns} 轮 · ${data.total_ms}ms · ¥${Number(data.spent_cny || 0).toFixed(4)}`;
       state.lastRun = {
         prompt,
+        episode_id: data.episode_id || null,
+        pacemaker_reward: data.pacemaker_reward,
+        session_id: data.session_id || state.activeChatId,
         mode: effMode,
         markdown: data.markdown,
         contract: data.contract,
         disagreements: data.disagreements || [],
         formation: data.formation || [],
+        formation_plan: data.formation_plan || null,
         active_skill_ids: data.active_skill_ids || [],
         edges_used: data.edges_used || [],
         nodes_used: data.nodes_used || [],
+        history_turns_loaded: loadedTurns,
         subMeta
       };
       const activeChat = state.chats.find(c => c.id === state.activeChatId);
-      if (activeChat) activeChat.lastRun = state.lastRun;
+      if (activeChat) {
+        activeChat.lastRun = state.lastRun;
+        if (!Array.isArray(activeChat.turns)) activeChat.turns = [];
+        activeChat.turns.push({
+          user_message: prompt,
+          assistant_answer: data.markdown || '',
+          mode: effMode
+        });
+        activeChat.turnCount = activeChat.turns.length;
+        activeChat.hasRollingSummary = Boolean(data.has_rolling_summary) || activeChat.turns.length > 6;
+        activeChat.persisted = true;
+        renderProjectsAndChats();
+      }
       const badgeEl = document.querySelector('#activeSlide .slide-badge');
       if (badgeEl) badgeEl.textContent = effMode === 'local_only' ? '🔒 本地物理闭环' : (effMode === 'chat' ? '极简对话' : '蜂群契约提纯');
       renderDisagreementBanner(data.disagreements || []);
@@ -3048,6 +3402,8 @@
       document.getElementById('slideSubMeta').textContent = subMeta;
       bindSlideActionButtons(data.markdown, activeChat?.title || 'helix-luma-slide');
       bindFeedbackButtons();
+      const mainStage = document.getElementById('mainStage');
+      if (mainStage) mainStage.scrollTop = mainStage.scrollHeight;
       if (data.growth_logged) showToast('📖 教学查房认知碰撞已自动记入 human_growth_log.md');
     }
   }
@@ -3067,12 +3423,14 @@
               contract: state.lastRun.contract || '',
               project_id: state.projectId,
               skill_ids: state.lastRun.active_skill_ids || [],
-              edges: state.lastRun.edges_used || []
+              edges: state.lastRun.edges_used || [],
+              episode_id: state.lastRun.episode_id || null
             })
           });
           up.textContent = '👍 已采纳';
           up.disabled = true;
-          showToast(`已写入 evolution_dataset.jsonl（累计 ${r.total} 条）并更新 MetaGen 权重`);
+          if (typeof refreshPacemakerStats === 'function') refreshPacemakerStats();
+          showToast(`已采纳入池（累计 ${r.total} 条）并更新起搏器 Reward`);
         } catch (e) { showToast(e.message); }
       };
     }
@@ -3080,6 +3438,8 @@
       down.onclick = () => {
         if (!state.lastRun) return;
         document.getElementById('painReasonInput').value = '';
+        const ovSel = document.getElementById('painOverrideDagSelect');
+        if (ovSel) ovSel.value = '';
         document.querySelectorAll('#painChipsRow .pain-chip').forEach(c => c.classList.remove('active'));
         document.getElementById('painCardModal').classList.add('open');
       };
@@ -3141,22 +3501,40 @@
     document.getElementById('teachingBar').classList.toggle('show', state.teachingMode);
   };
 
-  // Hero Reset / New Clean Chat
+  // Hero Reset / New Multi-Turn Session Chat
   const resetToHero = () => {
     document.body.classList.remove('state-active');
     state.ecg = { bpm: 66, amplitude: 1.0, color: 'emerald', label: '平稳窦性' };
     document.getElementById('slideContainer').innerHTML = '';
     document.getElementById('leftDrawer').classList.remove('open');
   };
-  document.getElementById('resetHeroBtn').onclick = resetToHero;
-  document.getElementById('newChatBtn').onclick = () => {
-    const id = 'chat-' + Date.now();
-    state.chats.unshift({ id, title: `洁净对话 ${state.chats.length + 1}` });
-    state.activeChatId = id;
+  const startNewChatSession = () => {
+    const sid = createSessionId();
+    state.chats.unshift({
+      id: sid,
+      session_id: sid,
+      title: '新建对话',
+      turns: [],
+      turnCount: 0,
+      hasRollingSummary: false,
+      customTitle: false,
+      persisted: false
+    });
+    state.activeChatId = sid;
+    state.lastRun = null;
+    setWorkingMemoryBadge('已载入历史记忆：0 轮');
+    const diagList = document.getElementById('diagList');
+    if (diagList) {
+      diagList.innerHTML = '<li>✅ 已开启新对话（已载入历史记忆：0 轮），等待发起首次刺激。</li>';
+    }
     renderProjectsAndChats();
     resetToHero();
-    showToast('已开启全新洁净窗口');
+    showToast('已新建对话（全新 session_id 与工作记忆）');
   };
+  document.getElementById('resetHeroBtn').onclick = resetToHero;
+  document.getElementById('newChatBtn').onclick = startNewChatSession;
+  const topNewChatBtn = document.getElementById('topNewChatBtn');
+  if (topNewChatBtn) topNewChatBtn.onclick = startNewChatSession;
 
   document.getElementById('newProjectBtn').onclick = async () => {
     const name = window.prompt('输入新项目实验舱名称：');
@@ -3453,18 +3831,9 @@
     showToast('Skill 质粒已保存并热加载');
   };
 
-  // ---------------- v0.2.1 Dual-Track Workshop Tabs & Track B Extension Bus ----------------
-  function switchWorkshopTrack(track) {
-    const isA = track === 'A';
-    document.getElementById('tabTrackABtn').classList.toggle('active', isA);
-    document.getElementById('tabTrackBBtn').classList.toggle('active', !isA);
-    document.getElementById('workshopTrackA').style.display = isA ? 'grid' : 'none';
-    document.getElementById('workshopTrackB').style.display = isA ? 'none' : 'grid';
-  }
-  document.getElementById('tabTrackABtn').onclick = () => switchWorkshopTrack('A');
-  document.getElementById('tabTrackBBtn').onclick = () => { switchWorkshopTrack('B'); renderExtensions(); };
-
+  // ---------------- v0.2.2 Zero-Category Drag-and-Drop Mod Loader & Security Gate ----------------
   let pendingPermRun = null;
+  let pendingModGate = null;
 
   async function runExternalTool(extId, humanApproved = false) {
     const resp = await fetch(`/api/extensions/${encodeURIComponent(extId)}/run`, {
@@ -3493,32 +3862,36 @@
 
   function renderExtensions() {
     const list = document.getElementById('extensionsList');
+    const countEl = document.getElementById('loadedModsCount');
+    if (countEl) countEl.textContent = `${(state.extensions || []).length} 个插件`;
     if (!list) return;
     if (!state.extensions || !state.extensions.length) {
-      list.innerHTML = '<div style="font-size:12px;color:var(--text-muted);">暂无已导入外部插件，可在右侧通过 manifest.json 导入。</div>';
+      list.innerHTML = '<div style="font-size:12px;color:var(--text-muted);">暂无已装载插件。直接将本地 .zip / .luma / .css / .md / .jsonl / .py 文件拖入窗口即可热挂载。</div>';
       return;
     }
     list.innerHTML = '';
     state.extensions.forEach(ext => {
-      const perms = (ext.permissions || []).map(p => {
-        const sensitive = ['system_control', 'file_write', 'shell_exec', 'desktop_control', 'network_raw'].includes(p);
-        return `<span class="skill-chip ${sensitive ? 'prune' : ''}">${sensitive ? '⚠️ ' : ''}${escapeHtml(p)}</span>`;
+      const hooks = Array.isArray(ext.hooks) && ext.hooks.length ? ext.hooks : [];
+      const hookBadges = hooks.map(h => {
+        if (h === 'ui_hook') return '<span class="skill-chip">🎨 外观皮肤 (ui_hook)</span>';
+        if (h === 'evolution_hook') return '<span class="skill-chip">🧠 进化记忆 (evolution_hook)</span>';
+        if (h === 'tool_hook') return '<span class="skill-chip prune">🔌 外部工具 (tool_hook)</span>';
+        return `<span class="skill-chip">${escapeHtml(h)}</span>`;
       }).join('');
+      const hasTool = hooks.includes('tool_hook') || ext.type === 'external_tool';
+      const icon = hooks.includes('tool_hook') ? '🔌' : (hooks.includes('ui_hook') ? '🎨' : '🧠');
       const card = document.createElement('div');
       card.style.cssText = 'padding:10px 12px;border-radius:12px;border:1px solid var(--border);background:var(--bg-pill);font-size:12px;';
       card.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-          <strong>${ext.type === 'ui_theme' ? '🎨' : '🔌'} ${escapeHtml(ext.name)}</strong>
-          <div style="display:flex;gap:4px;flex-wrap:wrap;">
-            <span class="skill-chip">${escapeHtml(ext.type)}</span>
-            ${perms}
-          </div>
+          <strong>${icon} ${escapeHtml(ext.name)}</strong>
+          <div style="display:flex;gap:4px;flex-wrap:wrap;">${hookBadges}</div>
         </div>
-        <div style="color:var(--text-muted);margin-top:4px;font-size:11px;">ID: ${escapeHtml(ext.id)} · 入口: ${escapeHtml(ext.entry || '-')}</div>
-        <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;">
+        <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;align-items:center;">
           <button class="ghost-btn ${ext.enabled ? 'primary' : ''}" data-ext-toggle="${ext.id}" data-ext-next="${!ext.enabled}" style="padding:3px 9px;font-size:11px;">${ext.enabled ? '✅ 已启用' : '启用'}</button>
-          ${ext.type === 'external_tool' ? `<button class="ghost-btn" data-ext-run="${ext.id}" style="padding:3px 9px;font-size:11px;">▶ 运行测试</button>` : ''}
-          <button class="ghost-btn" data-ext-del="${ext.id}" style="padding:3px 9px;font-size:11px;color:var(--coral);">删除</button>
+          <a class="ghost-btn" href="/api/extensions/${encodeURIComponent(ext.id)}/export" download="${escapeHtml(ext.id)}.luma" style="padding:3px 9px;font-size:11px;text-decoration:none;">📤 导出分享</a>
+          ${hasTool ? `<button class="ghost-btn" data-ext-run="${ext.id}" style="padding:3px 9px;font-size:11px;">▶ 调用工具</button>` : ''}
+          <button class="ghost-btn" data-ext-del="${ext.id}" style="padding:3px 9px;font-size:11px;color:var(--coral);">卸载</button>
         </div>
       `;
       list.appendChild(card);
@@ -3536,7 +3909,7 @@
           applyExternalThemeCSS(res.active_theme_css || '');
           state.extensions = await api('/api/extensions');
           renderExtensions();
-          showToast(enabled ? `已启用外部插件「${eid}」` : `已停用外部插件「${eid}」`);
+          showToast(enabled ? `已启用插件「${eid}」（立即生效）` : `已禁用插件「${eid}」（已秒级回滚）`);
         } catch (e) { showToast(e.message); }
       };
     });
@@ -3546,43 +3919,156 @@
     list.querySelectorAll('[data-ext-del]').forEach(btn => {
       btn.onclick = async () => {
         const eid = btn.getAttribute('data-ext-del');
-        if (!window.confirm(`确定删除外部插件「${eid}」？`)) return;
+        if (!window.confirm(`确定卸载插件「${eid}」？`)) return;
         const res = await api(`/api/extensions/${encodeURIComponent(eid)}`, { method: 'DELETE' });
         applyExternalThemeCSS(res.active_theme_css || '');
         state.extensions = await api('/api/extensions');
         renderExtensions();
-        showToast(`已删除外部插件「${eid}」`);
+        showToast(`已卸载插件「${eid}」`);
       };
     });
   }
 
-  document.getElementById('importExtBtn').onclick = async () => {
-    const id = document.getElementById('extIdInput').value.trim();
-    const name = document.getElementById('extNameInput').value.trim();
-    const type = document.getElementById('extTypeInput').value;
-    const entry = document.getElementById('extEntryInput').value.trim() || (type === 'ui_theme' ? 'theme.css' : 'tool.py');
-    const permissions = document.getElementById('extPermsInput').value.split(',').map(s => s.trim()).filter(Boolean);
-    const entry_content = document.getElementById('extEntryContentInput').value;
-    if (!id || !name) {
-      showToast('请填写外部插件 ID 与显示名称');
-      return;
+  function openModSecurityGate(gateData) {
+    pendingModGate = gateData;
+    const filesHtml = (gateData.files || []).map(f => `<li><code>${escapeHtml(f)}</code></li>`).join('') || '<li>(单文件)</li>';
+    const permsHtml = (gateData.permissions || []).map(p => {
+      const sens = (gateData.sensitive_permissions || []).includes(p);
+      return `<span class="skill-chip ${sens ? 'prune' : ''}">${sens ? '⚠️ ' : ''}${escapeHtml(p)}</span>`;
+    }).join(' ');
+    const hooksHtml = (gateData.hook_labels || gateData.hooks || []).map(h => `<span class="skill-chip">${escapeHtml(h)}</span>`).join(' ');
+    document.getElementById('modSecurityGateBody').innerHTML = `
+      <div><strong>待装载插件：</strong>${escapeHtml(gateData.name)} (<code>${escapeHtml(gateData.plugin_id)}</code>)</div>
+      <div style="margin-top:8px;"><strong>识别能力钩子：</strong><div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;">${hooksHtml}</div></div>
+      <div style="margin-top:8px;"><strong>声明权限：</strong><div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;">${permsHtml}</div></div>
+      <div style="margin-top:8px;"><strong>包含文件清单：</strong><ul style="margin:4px 0 0 18px;padding:0;">${filesHtml}</ul></div>
+    `;
+    document.getElementById('modSecurityGateModal').classList.add('open');
+  }
+
+  async function handleDroppedModFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    for (const file of files) {
+      const form = new FormData();
+      form.append('file', file, file.name);
+      try {
+        const resp = await fetch('/api/plugins/drop', { method: 'POST', body: form });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          showToast(`拖入失败 (${file.name}): ${data?.detail || resp.statusText}`);
+          continue;
+        }
+        if (data.status === 'pending_security_gate' && data.requires_security_gate) {
+          openModSecurityGate(data);
+          showToast(`🛡️ 插件「${data.name}」含 tool_hook，已触发安全安检门`);
+        } else {
+          applyExternalThemeCSS(data.active_theme_css || '');
+          state.extensions = await api('/api/extensions');
+          renderExtensions();
+          const modName = data.extension?.name || file.name;
+          showToast(`🧩 已自动热挂载插件「${modName}」`);
+        }
+      } catch (err) {
+        showToast('插件装载异常: ' + err.message);
+      }
     }
-    try {
-      await api('/api/extensions/import', {
-        method: 'POST',
-        body: JSON.stringify({
-          manifest: { id, name, type, entry, permissions, enabled: false },
-          entry_content
-        })
-      });
-      state.extensions = await api('/api/extensions');
-      document.getElementById('extIdInput').value = '';
-      document.getElementById('extNameInput').value = '';
-      document.getElementById('extEntryContentInput').value = '';
-      renderExtensions();
-      showToast(`已导入外部插件「${name}」到双轨总线`);
-    } catch (e) { showToast(e.message); }
+  }
+
+  const closeModGate = () => {
+    pendingModGate = null;
+    document.getElementById('modSecurityGateModal').classList.remove('open');
   };
+  document.getElementById('closeModGateBtn').onclick = async () => {
+    if (pendingModGate?.pending_token) {
+      await api('/api/plugins/drop/confirm', {
+        method: 'POST',
+        body: JSON.stringify({ pending_token: pendingModGate.pending_token, approved: false })
+      }).catch(() => {});
+    }
+    closeModGate();
+  };
+  document.getElementById('rejectModGateBtn').onclick = async () => {
+    if (pendingModGate?.pending_token) {
+      await api('/api/plugins/drop/confirm', {
+        method: 'POST',
+        body: JSON.stringify({ pending_token: pendingModGate.pending_token, approved: false })
+      }).catch(() => {});
+    }
+    closeModGate();
+    showToast('🛡️ 已拒绝并丢弃未确认插件');
+  };
+  document.getElementById('confirmModGateBtn').onclick = async () => {
+    const gate = pendingModGate;
+    closeModGate();
+    if (!gate?.pending_token) return;
+    try {
+      const res = await api('/api/plugins/drop/confirm', {
+        method: 'POST',
+        body: JSON.stringify({ pending_token: gate.pending_token, approved: true })
+      });
+      applyExternalThemeCSS(res.active_theme_css || '');
+      state.extensions = await api('/api/extensions');
+      renderExtensions();
+      showToast(`✅ 安检通过，已挂载插件「${res.extension?.name || gate.name}」`);
+    } catch (e) { showToast('挂载失败: ' + e.message); }
+  };
+
+  // Global Window + Modal Drag-and-Drop bindings
+  let _dragDepth = 0;
+  const globalOverlay = document.getElementById('globalDropOverlay');
+  window.addEventListener('dragenter', e => {
+    if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
+    e.preventDefault();
+    _dragDepth += 1;
+    if (globalOverlay) globalOverlay.classList.add('show');
+  });
+  window.addEventListener('dragover', e => {
+    if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
+    e.preventDefault();
+  });
+  window.addEventListener('dragleave', e => {
+    if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
+    _dragDepth = Math.max(0, _dragDepth - 1);
+    if (_dragDepth === 0 && globalOverlay) globalOverlay.classList.remove('show');
+  });
+  window.addEventListener('drop', e => {
+    if (!e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
+    e.preventDefault();
+    _dragDepth = 0;
+    if (globalOverlay) globalOverlay.classList.remove('show');
+    handleDroppedModFiles(e.dataTransfer.files);
+  });
+
+  const modDropZone = document.getElementById('modDropZone');
+  const modFilePicker = document.getElementById('modFilePicker');
+  if (modDropZone && modFilePicker) {
+    modDropZone.onclick = () => modFilePicker.click();
+    modDropZone.addEventListener('dragover', e => { e.preventDefault(); modDropZone.classList.add('dragover'); });
+    modDropZone.addEventListener('dragleave', () => modDropZone.classList.remove('dragover'));
+    modDropZone.addEventListener('drop', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      modDropZone.classList.remove('dragover');
+      _dragDepth = 0;
+      if (globalOverlay) globalOverlay.classList.remove('show');
+      if (e.dataTransfer?.files?.length) handleDroppedModFiles(e.dataTransfer.files);
+    });
+    modFilePicker.onchange = () => {
+      if (modFilePicker.files?.length) {
+        handleDroppedModFiles(modFilePicker.files);
+        modFilePicker.value = '';
+      }
+    };
+  }
+
+  const exportPlaybookModBtn = document.getElementById('exportPlaybookModBtn');
+  if (exportPlaybookModBtn) {
+    exportPlaybookModBtn.onclick = () => {
+      window.location.href = '/api/plugins/export-playbook-mod';
+      showToast('📦 正在导出痛觉避坑策略独立插件 (.luma)');
+    };
+  }
 
   // Sensitive Permission Approval Modal
   const closePermModal = () => {
@@ -3602,26 +4088,55 @@
     }
   };
 
-  // ---------------- v0.2.1 10-Second Pain Micro-Correction Card ----------------
+  // ---------------- v0.2.2 3-Tag Pain Card + Expert DAG Override + Pacemaker RL/DPO Gate ----------------
+  const EXPERT_DAG_PRESETS = {
+    isolated_critique: [
+      { layer: 1, primitive: 'BLIND_PARALLEL', parallel_mode: 'isolated', nodes: ['deepseek', 'kimi'], goal: '视野隔离盲跑防幻觉' },
+      { layer: 2, primitive: 'ADVERSARIAL_CRITIQUE', nodes: ['mimo'], goal: '对抗挑刺审查证据与偏倚' }
+    ],
+    discussion_2r: [
+      { layer: 1, primitive: 'DISCUSSION_PARALLEL', parallel_mode: 'discussion', nodes: ['local_mlx', 'deepseek', 'kimi'], max_rounds: 2, goal: '共享黑板最多2轮辩论互补，Gemma 4 收口' }
+    ],
+    hybrid_local_cloud: [
+      { layer: 1, primitive: 'BLIND_PARALLEL', parallel_mode: 'isolated', nodes: ['local_mlx', 'deepseek'], goal: '本地+云端真并发隔离求解' }
+    ],
+    local_solo: [
+      { layer: 1, primitive: 'SOLO', nodes: ['local_mlx'], goal: '纯本地 Gemma 4 免费直出' }
+    ]
+  };
+
+  async function refreshPacemakerStats() {
+    try {
+      const p = await api('/api/pacemaker/rules/preview');
+      const el = document.getElementById('pacemakerStatsLine');
+      if (el) {
+        el.textContent = `轨迹 ${p.total_episodes} 条 · DPO 偏好对 ${p.dpo_pairs_count} 对 · 漏幻觉否决(-10.0) ${p.veto_count} 次 · 专家改判 ${p.expert_override_count} 次 · 均分 Reward ${p.avg_reward}`;
+      }
+    } catch {}
+  }
+
   const closePainCard = () => document.getElementById('painCardModal').classList.remove('open');
   document.getElementById('closePainCardBtn').onclick = closePainCard;
   document.getElementById('cancelPainCardBtn').onclick = closePainCard;
   document.querySelectorAll('#painChipsRow .pain-chip').forEach(chip => {
     chip.onclick = () => {
-      chip.classList.toggle('active');
-      const selected = Array.from(document.querySelectorAll('#painChipsRow .pain-chip.active'))
-        .map(c => c.getAttribute('data-pain'));
-      const inp = document.getElementById('painReasonInput');
-      if (selected.length) inp.value = selected.join('；');
+      document.querySelectorAll('#painChipsRow .pain-chip').forEach(c => c.classList.remove('active'));
+      chip.classList.add('active');
     };
   });
   document.getElementById('submitPainCardBtn').onclick = async () => {
     if (!state.lastRun) { closePainCard(); return; }
-    const painReason = document.getElementById('painReasonInput').value.trim();
+    const activeChip = document.querySelector('#painChipsRow .pain-chip.active');
+    const painTag = activeChip ? activeChip.getAttribute('data-pain-tag') : null;
+    const chipLabel = activeChip ? activeChip.getAttribute('data-pain') : '';
+    const customNote = document.getElementById('painReasonInput').value.trim();
+    const painReason = [chipLabel, customNote].filter(Boolean).join(' — ');
     if (!painReason) {
-      showToast('请点击上方标签或输入一句话不满意原因');
+      showToast('请点击上方 3 个痛觉标签之一或输入一句简短备注');
       return;
     }
+    const ovKey = document.getElementById('painOverrideDagSelect')?.value || '';
+    const expertOverrideDag = ovKey && EXPERT_DAG_PRESETS[ovKey] ? EXPERT_DAG_PRESETS[ovKey] : null;
     const btn = document.getElementById('submitPainCardBtn');
     btn.disabled = true;
     try {
@@ -3631,22 +4146,121 @@
           prompt: state.lastRun.prompt,
           rejected_output: state.lastRun.markdown,
           pain_reason: painReason,
-          formation: state.lastRun.formation_trace || [],
+          pain_tag: painTag,
+          episode_id: state.lastRun.episode_id || null,
+          expert_override_dag: expertOverrideDag,
+          formation: state.lastRun.formation || [],
           project_id: state.projectId,
           skill_ids: state.lastRun.active_skill_ids || [],
           edges: state.lastRun.edges_used || []
         })
       });
       closePainCard();
-      const downBtn = document.querySelector('#slideFeed .slide-card:last-child .fb-down');
+      const downBtn = document.getElementById('thumbDownBtn');
       if (downBtn) { downBtn.textContent = '👎 已纠偏'; downBtn.disabled = true; }
       await refreshEvolution();
-      showToast(`已蒸馏写入 Playbook (${r.playbook_count}) + DPO 偏好集 (${r.dpo_count})`);
+      await refreshPacemakerStats();
+      const rw = typeof r.pacemaker_reward === 'number' ? r.pacemaker_reward.toFixed(1) : '0.0';
+      showToast(`已写入双轨进化池 · 起搏器 Reward=${rw}${r.pacemaker_reward <= -10 ? '（触发 -10.0 一票否决！）' : ''}`);
     } catch (e) {
       showToast('纠偏提交失败: ' + e.message);
     } finally {
       btn.disabled = false;
     }
+  };
+
+  // Expert DAG Override Modal
+  const closeExpertOverride = () => document.getElementById('expertOverrideModal').classList.remove('open');
+  document.getElementById('closeExpertOverrideBtn').onclick = closeExpertOverride;
+  document.getElementById('cancelExpertOverrideBtn').onclick = closeExpertOverride;
+  const expertPresetSelect = document.getElementById('expertPresetSelect');
+  const syncExpertPreset = () => {
+    const k = expertPresetSelect.value;
+    document.getElementById('expertDagJsonInput').value = JSON.stringify(EXPERT_DAG_PRESETS[k] || [], null, 2);
+  };
+  if (expertPresetSelect) expertPresetSelect.onchange = syncExpertPreset;
+  document.getElementById('openExpertOverrideBtn').onclick = () => {
+    if (!state.lastRun) {
+      showToast('请先完成一次任务后再进行专家改判');
+      return;
+    }
+    syncExpertPreset();
+    document.getElementById('expertOverrideNote').value = '';
+    document.getElementById('expertOverrideModal').classList.add('open');
+  };
+  document.getElementById('submitExpertOverrideBtn').onclick = async () => {
+    if (!state.lastRun) { closeExpertOverride(); return; }
+    let preferredDag = null;
+    try {
+      preferredDag = JSON.parse(document.getElementById('expertDagJsonInput').value);
+      if (!Array.isArray(preferredDag) || !preferredDag.length) throw new Error('阵型 JSON 必须为非空数组');
+    } catch (e) {
+      showToast('DAG JSON 格式错误: ' + e.message);
+      return;
+    }
+    try {
+      await api('/api/pacemaker/override', {
+        method: 'POST',
+        body: JSON.stringify({
+          episode_id: state.lastRun.episode_id || null,
+          prompt: state.lastRun.prompt,
+          preferred_dag: preferredDag,
+          original_dag: state.lastRun.formation || [],
+          note: document.getElementById('expertOverrideNote').value.trim() || '人类专家改判最优阵型',
+          project_id: state.projectId
+        })
+      });
+      closeExpertOverride();
+      await refreshPacemakerStats();
+      showToast('🩺 已保存高纯度人类专家改判样本，可一键导出 DPO 训练对');
+    } catch (e) { showToast('改判保存失败: ' + e.message); }
+  };
+
+  // Pacemaker DPO Export & Human Approval Gate Modal
+  document.getElementById('exportPacemakerDpoBtn').onclick = async () => {
+    try {
+      const r = await api('/api/pacemaker/dpo/export', { method: 'POST' });
+      await refreshPacemakerStats();
+      showToast(`📦 已导出 ${r.exported} 对起搏器 DPO 样本至 data/pacemaker_dpo_pairs.jsonl`);
+    } catch (e) { showToast(e.message); }
+  };
+
+  const closePacemakerApprove = () => document.getElementById('pacemakerApprovalModal').classList.remove('open');
+  document.getElementById('closePacemakerApproveBtn').onclick = closePacemakerApprove;
+  document.getElementById('cancelPacemakerApproveBtn').onclick = closePacemakerApprove;
+  const approveCheck = document.getElementById('pacemakerApproveCheck');
+  const confirmApproveBtn = document.getElementById('confirmPacemakerApproveBtn');
+  if (approveCheck && confirmApproveBtn) {
+    approveCheck.onchange = () => { confirmApproveBtn.disabled = !approveCheck.checked; };
+  }
+  document.getElementById('openPacemakerApproveBtn').onclick = async () => {
+    try {
+      const p = await api('/api/pacemaker/rules/preview');
+      const lines = (p.summary_lines || []).map(l => `<li>${escapeHtml(l)}</li>`).join('');
+      document.getElementById('pacemakerApprovalSummary').innerHTML = `
+        <div><strong>离线轨迹统计：</strong>共 ${p.total_episodes} 条 · DPO 偏好对 ${p.dpo_pairs_count} 对 · 均分 Reward ${p.avg_reward}</div>
+        <div style="margin-top:8px;"><strong>提炼出的调度规则变化摘要：</strong><ul style="margin:6px 0 0 18px;padding:0;">${lines}</ul></div>
+      `;
+      approveCheck.checked = false;
+      confirmApproveBtn.disabled = true;
+      document.getElementById('pacemakerApprovalModal').classList.add('open');
+    } catch (e) { showToast(e.message); }
+  };
+  document.getElementById('confirmPacemakerApproveBtn').onclick = async () => {
+    if (!approveCheck.checked) {
+      showToast('请先勾选确认批准框');
+      return;
+    }
+    try {
+      const res = await api('/api/pacemaker/rules/apply', {
+        method: 'POST',
+        body: JSON.stringify({ human_approved: true, project_id: state.projectId })
+      });
+      closePacemakerApprove();
+      await refreshEvolution();
+      await refreshPacemakerStats();
+      showToast(`✅ 人工审批通过：已导出 ${res.dpo_exported} 对 DPO 样本并升级至 Gen ${res.rules?.generation || ''}`);
+    } catch (e) { showToast('规则应用失败: ' + e.message); }
   };
 
   // ---------------- v0.2 Mid-Flight Steering Modal ----------------

@@ -29,6 +29,7 @@ from kernel.evolution import (
     retrieve_pitfall_warnings,
     retrieve_playbook_hints,
 )
+from kernel.extensions import ExtensionBus
 from kernel.memory import build_cloud_context, sanitize_for_cloud
 from kernel.orchestrator import (
     plan_dynamic_formation,
@@ -36,11 +37,15 @@ from kernel.orchestrator import (
     propagate_forward_compress,
     run_adversarial_critique,
     run_blind_parallel,
+    run_discussion_parallel,
+    run_isolated_parallel,
     run_minions_funnel_step,
     run_solo,
 )
+from kernel.pacemaker_rl import maybe_apply_epsilon_exploration, record_pacemaker_episode
 from kernel.plugin_loader import PluginRegistry
-from kernel.registry import list_registry_nodes
+from kernel.registry import is_local_mlx_node, list_registry_nodes
+from kernel.sessions import SLIDING_WINDOW_TURNS, SessionMemoryStore
 from kernel.skill_plasmids import SkillPlasmid, SkillPlasmidWorkshop
 
 
@@ -123,10 +128,14 @@ class SwarmRouter:
         adapter: DoctorsAdapter,
         plugins: PluginRegistry,
         skills: Optional[SkillPlasmidWorkshop] = None,
+        sessions: Optional[SessionMemoryStore] = None,
+        extensions: Optional[ExtensionBus] = None,
     ) -> None:
         self.adapter = adapter
         self.plugins = plugins
         self.skills = skills or SkillPlasmidWorkshop()
+        self.sessions = sessions or SessionMemoryStore()
+        self.extensions = extensions
 
     def check_budget_fuse(self, spent_cny: float, limit_cny: float) -> None:
         """Code-level hard gate for ATP budget."""
@@ -167,6 +176,7 @@ class SwarmRouter:
         prompt: str,
         skill_ids: Optional[List[str]] = None,
         settings_override: Optional[KernelSettings] = None,
+        session_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Mid-Flight Human Steering preview: lock contract, wake up Skills & pitfalls BEFORE cloud calls."""
         settings = settings_override or load_settings()
@@ -174,10 +184,30 @@ class SwarmRouter:
         local_only = self.skills.requires_local_only(active_skills)
         pitfalls = retrieve_pitfall_warnings(prompt, k=2)
 
+        rolling_summary = ""
+        history_messages: List[Dict[str, str]] = []
+        if session_id and session_id.strip():
+            wm = self.sessions.get_working_memory(session_id.strip(), window_turns=SLIDING_WINDOW_TURNS)
+            rolling_summary = wm["rolling_summary"]
+            for t in wm["recent_turns"]:
+                if t.get("user_message"):
+                    history_messages.append({"role": "user", "content": str(t["user_message"])})
+                if t.get("assistant_answer"):
+                    history_messages.append({"role": "assistant", "content": str(t["assistant_answer"])})
+
+        sys_prompt = "你是 Helix • Luma 本地大脑，负责术前契约拆解。"
+        if rolling_summary:
+            sys_prompt += f"\n\n【更早对话滚动摘要】\n{rolling_summary}"
+
+        call_kwargs: Dict[str, Any] = {}
+        if history_messages:
+            call_kwargs["history_messages"] = history_messages
+
         local_res = await self.adapter.call_local_mlx(
             prompt=f"请将以下任务拆解为 3 步执行计划与验收边界（150字内）：\n{prompt}",
-            system_prompt="你是 Helix • Luma 本地大脑，负责术前契约拆解。",
+            system_prompt=sys_prompt,
             settings=settings,
+            **call_kwargs,
         )
         contract = (
             local_res.content
@@ -204,6 +234,7 @@ class SwarmRouter:
         approved_contract: str = "",
         human_initial_judgment: str = "",
         settings_override: Optional[KernelSettings] = None,
+        session_id: Optional[str] = None,
     ) -> AsyncGenerator[Dict[str, Any], None]:
         """Execute a Chat or Swarm task and yield real-time SSE telemetry events."""
         settings = settings_override or load_settings()
@@ -215,6 +246,56 @@ class SwarmRouter:
         t_start = time.perf_counter()
         spent_cny = 0.0
         limit_cny = float(settings.budget_limit_cny)
+
+        # Two-Tier Working Memory (Sliding Window <=6 turns + Async <=200-char Rolling Summary)
+        persistent_session_id = (session_id or "").strip()
+        recent_turns: List[Dict[str, Any]] = []
+        rolling_summary = ""
+        total_history_turns = 0
+
+        if persistent_session_id:
+            self.sessions.ensure_session(persistent_session_id, project_id=project_id)
+            await self.sessions.await_pending_compression(persistent_session_id, timeout=3.0)
+            wm = self.sessions.get_working_memory(persistent_session_id, window_turns=SLIDING_WINDOW_TURNS)
+            if wm["unsummarized_older_turns"]:
+                await self.sessions.compress_if_needed(
+                    session_id=persistent_session_id,
+                    adapter=self.adapter,
+                    settings=settings,
+                    window_turns=SLIDING_WINDOW_TURNS,
+                )
+                wm = self.sessions.get_working_memory(persistent_session_id, window_turns=SLIDING_WINDOW_TURNS)
+            recent_turns = wm["recent_turns"]
+            rolling_summary = wm["rolling_summary"]
+            total_history_turns = wm["total_turns"]
+
+        history_turns_loaded = len(recent_turns)
+        has_rolling_summary = bool(rolling_summary.strip())
+        if has_rolling_summary:
+            working_memory_label = (
+                f"已载入历史记忆：{history_turns_loaded} 轮（+ 滚动摘要 {len(rolling_summary)} 字，累计 {total_history_turns} 轮）"
+            )
+        else:
+            working_memory_label = f"已载入历史记忆：{history_turns_loaded} 轮"
+
+        local_history_messages: List[Dict[str, str]] = []
+        cloud_history_messages: List[Dict[str, str]] = []
+        history_redactions = 0
+        for turn in recent_turns:
+            u_raw = str(turn.get("user_message", "")).strip()
+            a_raw = str(turn.get("assistant_answer", "")).strip()
+            if u_raw:
+                local_history_messages.append({"role": "user", "content": u_raw})
+                u_safe, r_u = sanitize_for_cloud(u_raw, strict_reject=False)
+                history_redactions += r_u
+                cloud_history_messages.append({"role": "user", "content": u_safe})
+            if a_raw:
+                local_history_messages.append({"role": "assistant", "content": a_raw})
+                a_safe, r_a = sanitize_for_cloud(a_raw, strict_reject=False)
+                history_redactions += r_a
+                cloud_history_messages.append({"role": "assistant", "content": a_safe})
+
+        safe_rolling_summary, summary_redactions = sanitize_for_cloud(rolling_summary, strict_reject=False)
 
         # SkillRL hierarchical retrieval (explicit + general + Top-K specialists)
         active_skills: List[SkillPlasmid] = self.skills.select_for_task(
@@ -230,13 +311,15 @@ class SwarmRouter:
         pitfalls = retrieve_pitfall_warnings(prompt, k=2) if effective_mode == "swarm" else []
 
         # BBB sanitization of user prompt before any cloud usage
-        safe_user_prompt, redactions = sanitize_for_cloud(prompt, strict_reject=False)
+        safe_user_prompt, prompt_redactions = sanitize_for_cloud(prompt, strict_reject=False)
+        redactions = prompt_redactions + history_redactions + summary_redactions
         shared_ctx = build_cloud_context(project_id=project_id)
 
         yield {
             "event": "run_start",
             "data": {
                 "run_id": run_id,
+                "session_id": persistent_session_id or None,
                 "mode": effective_mode,
                 "requested_mode": mode,
                 "project_id": project_id,
@@ -245,6 +328,10 @@ class SwarmRouter:
                 "budget_limit_cny": limit_cny,
                 "bbb_redactions": redactions,
                 "generation": rules.get("generation", 1),
+                "history_turns_loaded": history_turns_loaded,
+                "total_history_turns": total_history_turns,
+                "has_rolling_summary": has_rolling_summary,
+                "working_memory_label": working_memory_label,
             },
         }
         if active_skills:
@@ -297,11 +384,18 @@ class SwarmRouter:
                 "data": {"node_id": "local_mlx", "status": "running", "stage": "local_only_closed_loop", "latency_ms": 0, "cost_cny": 0.0},
             }
             local_prompt = f"{blackboard_text}\n\n【人类任务（物理断网本地执行）】\n{prompt}"
+            local_sys = "你是 Helix • Luma 本地大脑。当前处于 BBB local_only 物理断网闭环，请直接输出严谨、高提纯的最终答案。"
+            if rolling_summary:
+                local_sys += f"\n\n【更早对话滚动摘要】\n{rolling_summary}"
+            local_kwargs: Dict[str, Any] = {}
+            if local_history_messages:
+                local_kwargs["history_messages"] = local_history_messages
             local_res = await self.adapter.call_local_mlx(
                 prompt=local_prompt,
-                system_prompt="你是 Helix • Luma 本地大脑。当前处于 BBB local_only 物理断网闭环，请直接输出严谨、高提纯的最终答案。",
+                system_prompt=local_sys,
                 settings=settings,
                 max_tokens=1400,
+                **local_kwargs,
             )
             local_degraded = local_res.degraded
             local_error_detail = local_res.error
@@ -327,17 +421,38 @@ class SwarmRouter:
                     "请先启动本地 MLX 服务（`http://127.0.0.1:8080/v1`）后重试，或在「Skill 质粒工坊」关闭 `local_only` 质粒。"
                 )
             )
+            if persistent_session_id and local_res.ok:
+                self.sessions.append_turn(
+                    session_id=persistent_session_id,
+                    user_message=prompt,
+                    assistant_answer=final_md,
+                    mode="local_only",
+                    project_id=project_id,
+                )
+                self.sessions.schedule_async_compression(
+                    session_id=persistent_session_id,
+                    adapter=self.adapter,
+                    settings=settings,
+                    window_turns=SLIDING_WINDOW_TURNS,
+                )
             total_ms = int((time.perf_counter() - t_start) * 1000)
             yield {
                 "event": "diagnostic",
                 "data": {
                     "run_id": run_id,
+                    "session_id": persistent_session_id or None,
                     "total_ms": total_ms,
                     "spent_cny": 0.0,
                     "limit_cny": limit_cny,
                     "ok_nodes": 1 if local_res.ok else 0,
                     "total_nodes": 1,
+                    "history_turns_loaded": history_turns_loaded,
+                    "total_history_turns": total_history_turns,
+                    "has_rolling_summary": has_rolling_summary,
+                    "rolling_summary_chars": len(rolling_summary),
+                    "working_memory_label": working_memory_label,
                     "strengths": [
+                        working_memory_label,
                         "🔒 BBB `local_only` 硬拦截生效：100% 物理断网闭环，零云端 API 请求。",
                         "ATP 预算消耗 ¥0.0000。",
                     ],
@@ -348,6 +463,7 @@ class SwarmRouter:
                 "event": "final_artifact",
                 "data": {
                     "run_id": run_id,
+                    "session_id": persistent_session_id or None,
                     "mode": "local_only",
                     "title": "本地物理断网闭环成品",
                     "markdown": final_md,
@@ -356,6 +472,8 @@ class SwarmRouter:
                     "active_skill_ids": [s.id for s in active_skills],
                     "edges_used": [{"edge": "local_mlx->local_only", "latency_ms": local_res.latency_ms, "cost_cny": 0.0}],
                     "nodes_used": ["local_mlx"],
+                    "history_turns_loaded": history_turns_loaded,
+                    "has_rolling_summary": has_rolling_summary,
                     "spent_cny": 0.0,
                     "total_ms": total_ms,
                     "node_count": 1 if local_res.ok else 0,
@@ -385,10 +503,17 @@ class SwarmRouter:
                 f"请将以下人类任务提炼为简洁清晰的【执行契约】（目标、输入输出边界、验收标准，150字内）：\n"
                 f"{prompt}{few_shot_hint}"
             )
+            contract_sys = "你是 Helix • Luma 本地大脑，负责 0 成本任务拆解与契约锁定。"
+            if rolling_summary:
+                contract_sys += f"\n\n【更早对话滚动摘要】\n{rolling_summary}"
+            contract_kwargs: Dict[str, Any] = {}
+            if local_history_messages:
+                contract_kwargs["history_messages"] = local_history_messages
             local_res = await self.adapter.call_local_mlx(
                 prompt=contract_prompt,
-                system_prompt="你是 Helix • Luma 本地大脑，负责 0 成本任务拆解与契约锁定。",
+                system_prompt=contract_sys,
                 settings=settings,
+                **contract_kwargs,
             )
             local_degraded = local_res.degraded
             local_error_detail = local_res.error
@@ -434,10 +559,19 @@ class SwarmRouter:
             except Exception as exc:
                 yield {"event": "plugin_result", "data": {"plugin_id": plugin_id, "error": str(exc)}}
 
-        # Select target cloud nodes from Universal Compute Registry + settings + rules
+        # Select target cloud & local worker nodes from Universal Compute Registry + settings + rules
         pruned = set(rules.get("pruned_nodes", []))
         default_nodes: List[str] = rules.get("routing", {}).get("default_swarm_nodes", ["deepseek", "mimo", "kimi"])
-        reg_cloud_ids = [n.id for n in list_registry_nodes() if n.provider_type != "mlx_local"]
+        reg_nodes = list_registry_nodes()
+        reg_cloud_ids = [n.id for n in reg_nodes if n.provider_type != "mlx_local"]
+        available_local_nodes = [
+            n.id
+            for n in reg_nodes
+            if n.provider_type == "mlx_local"
+            and n.enabled
+            and settings.enabled_nodes.get(n.id, n.enabled)
+            and n.id not in pruned
+        ]
 
         active_cloud_nodes = [
             n
@@ -456,35 +590,45 @@ class SwarmRouter:
                 n for n, on in settings.enabled_nodes.items() if on and n != "local_mlx" and n not in pruned
             ][: (1 if effective_mode == "chat" else 3)]
 
-        # Stage 2: Dynamic 2x2 Organization Primitives + Hard Budget Fuse
+        # Live hot-mounted evolution_hook context (instant rollback when mod disabled)
+        evo_hooks_ctx = self.extensions.get_active_evolution_context() if self.extensions is not None else ""
+        if evo_hooks_ctx:
+            blackboard_text = (blackboard_text + "\n\n" if blackboard_text else "") + f"【热挂载进化插件策略】\n{evo_hooks_ctx}"
+
+        # Stage 2: Dynamic Serial/Parallel Hybrid DAG + 16GB Guard + Hard Budget Fuse
         cloud_results: List[NodeCallResult] = []
         edges_used: List[Dict[str, Any]] = []
         formation_trace: List[Dict[str, Any]] = []
         textual_gradient = ""
+        discussion_synthesis = ""
+        memory_guard_any = False
         fuse_tripped_msg: Optional[str] = None
         slow_nodes: List[str] = []
         slow_threshold = int(rules.get("routing", {}).get("slow_node_threshold_ms", 4500))
 
-        # Clean cloud prompts (ZERO internal architecture jargon like BBB/single-slide/budget!)
+        # Clean cloud prompts (ZERO internal architecture jargon)
         safe_blackboard, _ = sanitize_for_cloud(blackboard_text, strict_reject=False)
         compressed_blackboard = await propagate_forward_compress(safe_blackboard, self.adapter, settings)
+        summary_block = f"\n【更早对话滚动摘要】\n{safe_rolling_summary}" if safe_rolling_summary else ""
         if effective_mode == "chat":
             cloud_system = (
                 "你是一位简洁、自然、友善的智能助手。请用自然语言直接回复用户。"
                 + (f"\n{shared_ctx}" if shared_ctx else "")
+                + summary_block
                 + (f"\n{compressed_blackboard}" if compressed_blackboard else "")
             )
             cloud_prompt = safe_user_prompt
             formation_plan = {
                 "source": "chat_direct",
                 "rationale": "轻量对话直连单节点",
-                "steps": [{"primitive": "SOLO", "nodes": active_cloud_nodes[:1], "goal": "自然语言直接回复"}],
+                "steps": [{"layer": 1, "primitive": "SOLO", "nodes": active_cloud_nodes[:1], "goal": "自然语言直接回复"}],
             }
         else:
             cloud_system = (
                 "你是专业协作助手。请给出准确、精炼、结构化的高质量解答；"
                 "若存在证据缺口、混杂偏倚或反例，必须直白指出，切勿迎合。"
                 + (f"\n{shared_ctx}" if shared_ctx else "")
+                + summary_block
                 + (f"\n{compressed_blackboard}" if compressed_blackboard else "")
             )
             safe_contract, _ = sanitize_for_cloud(contract_text, strict_reject=False)
@@ -497,6 +641,16 @@ class SwarmRouter:
                 adapter=self.adapter,
                 settings=settings,
                 playbook_hints=playbook_hints,
+                rolling_summary=rolling_summary,
+                recent_turns=recent_turns,
+                available_local_nodes=available_local_nodes,
+                evolution_hooks_context=evo_hooks_ctx,
+            )
+            formation_plan = maybe_apply_epsilon_exploration(
+                prompt=prompt,
+                formation_plan=formation_plan,
+                available_cloud_nodes=active_cloud_nodes,
+                local_only_locked=local_only_locked,
             )
 
         yield {"event": "formation_plan", "data": formation_plan}
@@ -505,6 +659,13 @@ class SwarmRouter:
             for step_idx, step in enumerate(formation_plan.get("steps", [])[:3], start=1):
                 self.check_budget_fuse(spent_cny, limit_cny)
                 prim = str(step.get("primitive", "BLIND_PARALLEL")).upper()
+                pmode = step.get("parallel_mode")
+                if prim == "DISCUSSION_PARALLEL" or pmode == "discussion":
+                    prim = "DISCUSSION_PARALLEL"
+                    pmode = "discussion"
+                elif prim in ("BLIND_PARALLEL", "PARALLEL"):
+                    prim = "BLIND_PARALLEL"
+                    pmode = "isolated"
                 step_nodes = list(step.get("nodes") or active_cloud_nodes)
                 step_goal = str(step.get("goal") or prim)
                 step_t0 = time.perf_counter()
@@ -525,15 +686,60 @@ class SwarmRouter:
                     }
 
                 step_results: List[NodeCallResult] = []
+                step_mem_guard = False
+                step_discussion_rounds = 0
+
                 if prim == "SOLO":
-                    step_results = await run_solo(step_nodes[0], cloud_prompt, cloud_system, self.adapter, settings)
+                    step_results = await run_solo(
+                        step_nodes[0],
+                        cloud_prompt,
+                        cloud_system,
+                        self.adapter,
+                        settings,
+                        history_messages=cloud_history_messages or None,
+                    )
                 elif prim == "BLIND_PARALLEL":
-                    step_results = await run_blind_parallel(step_nodes, cloud_prompt, cloud_system, self.adapter, settings)
+                    iso_out = await run_isolated_parallel(
+                        step_nodes,
+                        cloud_prompt,
+                        cloud_system,
+                        self.adapter,
+                        settings,
+                        history_messages=cloud_history_messages or None,
+                    )
+                    step_results = iso_out["results"]
+                    step_mem_guard = bool(iso_out.get("memory_guard_serialized_local"))
+                elif prim == "DISCUSSION_PARALLEL":
+                    max_r = int(step.get("max_rounds") or 2)
+                    def _mid_budget_check(delta_cny: float) -> None:
+                        self.check_budget_fuse(round(spent_cny + delta_cny, 6), limit_cny)
+
+                    disc_out = await run_discussion_parallel(
+                        step_nodes,
+                        cloud_prompt,
+                        cloud_system,
+                        self.adapter,
+                        settings,
+                        history_messages=cloud_history_messages or None,
+                        max_rounds=max_r,
+                        budget_checker=_mid_budget_check,
+                    )
+                    step_results = disc_out["results"]
+                    step_mem_guard = bool(disc_out.get("memory_guard_serialized_local"))
+                    step_discussion_rounds = int(disc_out.get("rounds_executed") or 1)
+                    if disc_out.get("discussion_synthesis"):
+                        discussion_synthesis = str(disc_out["discussion_synthesis"])
                 elif prim == "ADVERSARIAL_CRITIQUE":
                     valid_prev = [r for r in cloud_results if r.ok and r.content.strip()]
                     candidate = max(valid_prev, key=lambda r: len(r.content)).content if valid_prev else cloud_prompt
                     critic_res = await run_adversarial_critique(
-                        step_nodes[0], safe_user_prompt, candidate, self.adapter, settings
+                        step_nodes[0],
+                        safe_user_prompt,
+                        candidate,
+                        self.adapter,
+                        settings,
+                        history_messages=cloud_history_messages or None,
+                        rolling_summary=safe_rolling_summary,
                     )
                     step_results = [critic_res]
                     if critic_res.ok and critic_res.content:
@@ -544,15 +750,33 @@ class SwarmRouter:
                         cloud_prompt = f"前向脱水要点：\n{funnel_res.content}\n\n原始问题：\n{safe_user_prompt}"
                     step_results = [funnel_res]
                 else:
-                    step_results = await run_blind_parallel(step_nodes, cloud_prompt, cloud_system, self.adapter, settings)
+                    iso_out = await run_isolated_parallel(
+                        step_nodes,
+                        cloud_prompt,
+                        cloud_system,
+                        self.adapter,
+                        settings,
+                        history_messages=cloud_history_messages or None,
+                    )
+                    step_results = iso_out["results"]
+                    step_mem_guard = bool(iso_out.get("memory_guard_serialized_local"))
+
+                if step_mem_guard:
+                    memory_guard_any = True
 
                 step_node_timings: List[Dict[str, Any]] = []
                 for res in step_results:
-                    if res.node_id != "local_mlx":
+                    if prim != "MINIONS_FUNNEL":
                         cloud_results.append(res)
                     spent_cny = round(spent_cny + res.cost_cny, 6)
                     step_node_timings.append(
-                        {"node_id": res.node_id, "latency_ms": res.latency_ms, "ok": res.ok, "cost_cny": res.cost_cny}
+                        {
+                            "node_id": res.node_id,
+                            "latency_ms": res.latency_ms,
+                            "ok": res.ok,
+                            "cost_cny": res.cost_cny,
+                            "is_local": is_local_mlx_node(res.node_id),
+                        }
                     )
 
                     edge_key = f"local_mlx->{res.node_id}"
@@ -605,7 +829,11 @@ class SwarmRouter:
                 formation_trace.append(
                     {
                         "step": step_idx,
+                        "layer": step_idx,
                         "primitive": prim,
+                        "parallel_mode": pmode or "serial",
+                        "rounds_executed": step_discussion_rounds or 1,
+                        "memory_guard_serialized_local": step_mem_guard,
                         "goal": step_goal,
                         "wall_ms": int((time.perf_counter() - step_t0) * 1000),
                         "nodes": step_node_timings,
@@ -647,8 +875,26 @@ class SwarmRouter:
             active_skills=active_skills,
             pitfalls=pitfalls,
         )
+        if discussion_synthesis:
+            final_markdown += f"\n\n#### 💬 共享黑板讨论汇总（本地 Gemma 4 收口）\n> {discussion_synthesis}"
         if textual_gradient:
             final_markdown += f"\n\n#### 🔬 对抗挑刺文本梯度\n> {textual_gradient}"
+
+        # Persist ONLY (user_message, final_assistant_answer) into SQLite & trigger async compression if >6 turns
+        if persistent_session_id:
+            self.sessions.append_turn(
+                session_id=persistent_session_id,
+                user_message=prompt,
+                assistant_answer=final_markdown,
+                mode=effective_mode,
+                project_id=project_id,
+            )
+            self.sessions.schedule_async_compression(
+                session_id=persistent_session_id,
+                adapter=self.adapter,
+                settings=settings,
+                window_turns=SLIDING_WINDOW_TURNS,
+            )
 
         growth_logged = False
         if human_initial_judgment.strip():
@@ -668,16 +914,43 @@ class SwarmRouter:
         total_ms = int((time.perf_counter() - t_start) * 1000)
         ok_count = sum(1 for r in cloud_results if r.ok)
 
+        # Record Pacemaker Offline RL Episode (`data/pacemaker_rl_episodes.jsonl`)
+        episode = record_pacemaker_episode(
+            prompt=prompt,
+            session_id=persistent_session_id or None,
+            project_id=project_id,
+            mode=effective_mode,
+            history_turns_loaded=history_turns_loaded,
+            has_rolling_summary=has_rolling_summary,
+            local_only_locked=local_only_locked,
+            formation_plan=formation_plan,
+            formation_trace=formation_trace,
+            total_ms=total_ms,
+            spent_cny=spent_cny,
+            ok_nodes=ok_count,
+            disagreement_count=len(disagreements),
+        )
+
         # Stage 4: Diagnostic Health Checkup
-        strengths: List[str] = []
+        strengths: List[str] = [working_memory_label]
         weaknesses: List[str] = []
         if redactions > 0:
             strengths.append(f"血脑屏障（BBB）成功脱敏拦截 {redactions} 处私密指纹，零私密数据出境。")
         else:
             strengths.append("血脑屏障全程锁定，云端请求仅携带脱敏共享上下文。")
         if formation_trace:
-            chain_str = " → ".join(f"{s['primitive']}({s['wall_ms']}ms)" for s in formation_trace)
-            strengths.append(f"动态 2×2 阵型执行：{chain_str}。")
+            chain_parts = []
+            for s in formation_trace:
+                pm = s.get("parallel_mode")
+                tag = f"[{pm}]" if pm and pm != "serial" else ""
+                chain_parts.append(f"L{s['step']}:{s['primitive']}{tag}({s['wall_ms']}ms)")
+            strengths.append(f"动态串并融合 DAG：{' → '.join(chain_parts)}。")
+        if memory_guard_any:
+            strengths.append("🛡️ 16GB 统一内存保护生效：检测到 ≥2 个本地 MLX 模型，本地分支已自动串行排队防 Swap。")
+        if formation_plan.get("exploration_forced"):
+            strengths.append("🎲 ε-greedy 探索锁触发：本次已执行 10% 云端抽检盲跑以防起搏器策略退化。")
+        if evo_hooks_ctx:
+            strengths.append("🧩 热挂载 evolution_hook 进化插件已实时生效。")
         if active_skills:
             strengths.append(f"SkillRL 自动唤醒 {len(active_skills)} 颗质粒：{', '.join(s.name for s in active_skills)}。")
         if pitfalls:
@@ -708,11 +981,21 @@ class SwarmRouter:
             "event": "diagnostic",
             "data": {
                 "run_id": run_id,
+                "episode_id": episode["episode_id"],
+                "pacemaker_reward": episode["reward"],
+                "exploration_forced": bool(formation_plan.get("exploration_forced", False)),
+                "memory_guard_triggered": memory_guard_any,
+                "session_id": persistent_session_id or None,
                 "total_ms": total_ms,
                 "spent_cny": spent_cny,
                 "limit_cny": limit_cny,
                 "ok_nodes": ok_count,
                 "total_nodes": len(active_cloud_nodes),
+                "history_turns_loaded": history_turns_loaded,
+                "total_history_turns": total_history_turns,
+                "has_rolling_summary": has_rolling_summary,
+                "rolling_summary_chars": len(rolling_summary),
+                "working_memory_label": working_memory_label,
                 "formation_trace": formation_trace,
                 "strengths": strengths,
                 "weaknesses": weaknesses,
@@ -724,6 +1007,9 @@ class SwarmRouter:
             "event": "final_artifact",
             "data": {
                 "run_id": run_id,
+                "episode_id": episode["episode_id"],
+                "pacemaker_reward": episode["reward"],
+                "session_id": persistent_session_id or None,
                 "mode": effective_mode,
                 "title": "载玻片提纯成品" if effective_mode == "swarm" else "极简对话回复",
                 "markdown": final_markdown,
@@ -731,12 +1017,15 @@ class SwarmRouter:
                 "plugin_view": plugin_payload,
                 "disagreements": disagreements,
                 "formation": formation_trace,
+                "formation_plan": formation_plan,
                 "textual_gradient": textual_gradient,
                 "active_skill_ids": [s.id for s in active_skills],
                 "pitfall_warnings": pitfalls,
                 "edges_used": edges_used,
                 "nodes_used": [r.node_id for r in cloud_results],
                 "growth_logged": growth_logged,
+                "history_turns_loaded": history_turns_loaded,
+                "has_rolling_summary": has_rolling_summary,
                 "spent_cny": spent_cny,
                 "total_ms": total_ms,
                 "node_count": ok_count,

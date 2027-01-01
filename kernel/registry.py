@@ -218,6 +218,14 @@ def find_nodes_by_role(role: str, enabled_only: bool = True) -> List[ComputeNode
     return out
 
 
+def is_local_mlx_node(node_id: str) -> bool:
+    """Return True if node_id maps to a local Apple MLX model (shares 16GB unified memory)."""
+    spec = get_node_spec(node_id)
+    if spec is not None:
+        return spec.provider_type == "mlx_local"
+    return node_id in ("local_mlx", "medgemma")
+
+
 def estimate_cost_cny(
     spec: Optional[ComputeNodeSpec],
     prompt_tokens: int,

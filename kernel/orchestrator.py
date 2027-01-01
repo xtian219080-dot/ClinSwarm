@@ -1,37 +1,51 @@
-"""Dynamic 2x2 Organization Primitives & Orchestrator/Propagator Engine (v0.2.1).
+"""Dynamic Hybrid Serial/Parallel DAG & Orchestrator/Propagator Engine (v0.2.2).
 
-4 Atomic Primitives (Serial/Parallel x Forward/Backward + Gating):
-1. SOLO: Single-node direct execution.
-2. BLIND_PARALLEL: Forward parallel via `asyncio.gather` with strict view isolation
-   (nodes NEVER see each other's outputs — eliminates serial relay bias).
-3. ADVERSARIAL_CRITIQUE: Backward strict peer review requiring >= 1 substantive
-   evidence gap or logical flaw (forbids generic rubber-stamping).
-4. MINIONS_FUNNEL: Forward serial dehydration + early stop gating.
+Supports 1~3 layer hybrid local+cloud Dynamic DAG with two explicit parallel modes:
+- `parallel_mode = "isolated"` (`BLIND_PARALLEL`):
+  Strict view isolation via `asyncio.gather` (nodes NEVER see peer outputs).
+- `parallel_mode = "discussion"` (`DISCUSSION_PARALLEL`):
+  Shared temporary blackboard with cross-supplementation / debate across at most
+  2 synchronous rounds (hard cap = 2 to prevent loops/budget burn), converged by
+  local Gemma 4.
 
-Dynamic Formation Planner:
-- Invokes the `orchestrator` node (default: local Gemma 4) with Active Playbook RAG
-  to emit a 1~3 step JSON formation.
-- Enforces max 3 steps and graceful fallback to `BLIND_PARALLEL` on parse error or offline.
-
-Propagator:
-- Forward: compresses verbose context before cloud dispatch.
-- Backward: distills critique outputs into concise "textual gradients" for the blackboard.
+16GB Unified Memory Redline Protection:
+- Within any parallel layer:
+  * 1 local MLX node + N cloud nodes -> TRUE physical concurrency via `asyncio.gather`.
+  * >=2 distinct local MLX models (e.g., Gemma 4 + MedGemma) -> local branch is
+    automatically serialized in a sequential queue while cloud nodes still run
+    concurrently, preventing macOS 16GB unified memory SSD Swap thrashing.
 """
 
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import re
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Callable, Dict, List, Literal, Optional, Tuple
 
 from kernel.config import KernelSettings
 from kernel.doctors_adapter import DoctorsAdapter, NodeCallResult
-from kernel.registry import find_nodes_by_role
+from kernel.registry import find_nodes_by_role, is_local_mlx_node
 
-PrimitiveName = Literal["SOLO", "BLIND_PARALLEL", "ADVERSARIAL_CRITIQUE", "MINIONS_FUNNEL"]
-VALID_PRIMITIVES = {"SOLO", "BLIND_PARALLEL", "ADVERSARIAL_CRITIQUE", "MINIONS_FUNNEL"}
+PrimitiveName = Literal[
+    "SOLO",
+    "BLIND_PARALLEL",
+    "DISCUSSION_PARALLEL",
+    "ADVERSARIAL_CRITIQUE",
+    "MINIONS_FUNNEL",
+]
+ParallelMode = Literal["isolated", "discussion"]
+VALID_PRIMITIVES = {
+    "SOLO",
+    "BLIND_PARALLEL",
+    "DISCUSSION_PARALLEL",
+    "PARALLEL",
+    "ADVERSARIAL_CRITIQUE",
+    "MINIONS_FUNNEL",
+}
 MAX_FORMATION_STEPS = 3
+MAX_DISCUSSION_ROUNDS = 2
 
 
 def _extract_json_any(raw: str) -> Optional[Any]:
@@ -52,12 +66,167 @@ def _default_blind_parallel_plan(cloud_nodes: List[str], reason: str = "默认�
         "rationale": reason,
         "steps": [
             {
+                "layer": 1,
                 "primitive": "BLIND_PARALLEL",
+                "parallel_mode": "isolated",
                 "nodes": cloud_nodes[:3] or ["deepseek", "mimo", "kimi"],
                 "goal": "视野隔离真并发独立求解",
             }
         ],
     }
+
+
+async def _call_cloud_with_optional_history(
+    adapter: DoctorsAdapter,
+    node_id: str,
+    prompt: str,
+    system_prompt: str,
+    settings: KernelSettings,
+    history_messages: Optional[List[Dict[str, str]]] = None,
+) -> NodeCallResult:
+    """Invoke adapter.call_cloud_node passing history_messages when supported and non-empty."""
+    if history_messages:
+        try:
+            sig = inspect.signature(adapter.call_cloud_node)
+            params = sig.parameters
+            accepts_history = "history_messages" in params or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+            )
+        except Exception:
+            accepts_history = True
+        if accepts_history:
+            return await adapter.call_cloud_node(
+                node_id=node_id,
+                prompt=prompt,
+                system_prompt=system_prompt,
+                settings=settings,
+                history_messages=history_messages,
+            )
+    return await adapter.call_cloud_node(
+        node_id=node_id,
+        prompt=prompt,
+        system_prompt=system_prompt,
+        settings=settings,
+    )
+
+
+async def _call_local_with_optional_history(
+    adapter: DoctorsAdapter,
+    node_id: str,
+    prompt: str,
+    system_prompt: str,
+    settings: KernelSettings,
+    history_messages: Optional[List[Dict[str, str]]] = None,
+    max_tokens: int = 1200,
+) -> NodeCallResult:
+    """Invoke adapter.call_local_mlx passing history_messages when supported and non-empty."""
+    kwargs: Dict[str, Any] = {"max_tokens": max_tokens, "node_id": node_id}
+    if history_messages:
+        try:
+            sig = inspect.signature(adapter.call_local_mlx)
+            params = sig.parameters
+            if "history_messages" in params or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+            ):
+                kwargs["history_messages"] = history_messages
+        except Exception:
+            kwargs["history_messages"] = history_messages
+    return await adapter.call_local_mlx(
+        prompt=prompt,
+        system_prompt=system_prompt,
+        settings=settings,
+        **kwargs,
+    )
+
+
+async def _dispatch_any_node(
+    adapter: DoctorsAdapter,
+    node_id: str,
+    prompt: str,
+    system_prompt: str,
+    settings: KernelSettings,
+    history_messages: Optional[List[Dict[str, str]]] = None,
+) -> NodeCallResult:
+    """Route seamlessly to either a local Apple MLX node or a cloud node."""
+    if is_local_mlx_node(node_id):
+        return await _call_local_with_optional_history(
+            adapter=adapter,
+            node_id=node_id,
+            prompt=prompt,
+            system_prompt=system_prompt,
+            settings=settings,
+            history_messages=history_messages,
+        )
+    return await _call_cloud_with_optional_history(
+        adapter=adapter,
+        node_id=node_id,
+        prompt=prompt,
+        system_prompt=system_prompt,
+        settings=settings,
+        history_messages=history_messages,
+    )
+
+
+async def _execute_hybrid_parallel(
+    node_ids: List[str],
+    prompt_by_node: Dict[str, str],
+    system_prompt: str,
+    adapter: DoctorsAdapter,
+    settings: KernelSettings,
+    history_messages: Optional[List[Dict[str, str]]] = None,
+) -> Tuple[List[NodeCallResult], bool]:
+    """Execute a hybrid local+cloud parallel layer with 16GB unified memory protection.
+
+    - 1 local MLX node + N cloud nodes: true concurrency via `asyncio.gather`.
+    - >=2 local MLX nodes: local nodes automatically queue serially while cloud
+      nodes run concurrently alongside the local queue (prevents 16GB Swap thrashing).
+    Returns `(ordered_results, memory_guard_serialized_local)`.
+    """
+    unique_nodes = list(dict.fromkeys(node_ids))
+    local_nodes = [n for n in unique_nodes if is_local_mlx_node(n)]
+    cloud_nodes = [n for n in unique_nodes if not is_local_mlx_node(n)]
+    memory_guard_serialized_local = len(local_nodes) >= 2
+
+    results_map: Dict[str, NodeCallResult] = {}
+
+    async def _safe_call(nid: str) -> NodeCallResult:
+        try:
+            return await _dispatch_any_node(
+                adapter=adapter,
+                node_id=nid,
+                prompt=prompt_by_node[nid],
+                system_prompt=system_prompt,
+                settings=settings,
+                history_messages=history_messages,
+            )
+        except Exception as exc:
+            return NodeCallResult(
+                node_id=nid,
+                content="",
+                latency_ms=0,
+                cost_cny=0.0,
+                ok=False,
+                degraded=True,
+                error=f"并发异常: {type(exc).__name__}: {exc}",
+            )
+
+    async def _run_local_branch() -> None:
+        # 1 local node executes immediately; >=2 local nodes serialize sequentially to protect 16GB RAM
+        for lnid in local_nodes:
+            results_map[lnid] = await _safe_call(lnid)
+
+    async def _run_cloud_node(cnid: str) -> None:
+        results_map[cnid] = await _safe_call(cnid)
+
+    tasks = [_run_cloud_node(cnid) for cnid in cloud_nodes]
+    if local_nodes:
+        tasks.append(_run_local_branch())
+
+    if tasks:
+        await asyncio.gather(*tasks)
+
+    ordered = [results_map[nid] for nid in unique_nodes if nid in results_map]
+    return ordered, memory_guard_serialized_local
 
 
 async def plan_dynamic_formation(
@@ -66,10 +235,17 @@ async def plan_dynamic_formation(
     adapter: DoctorsAdapter,
     settings: KernelSettings,
     playbook_hints: Optional[List[Dict[str, Any]]] = None,
+    rolling_summary: str = "",
+    recent_turns: Optional[List[Dict[str, Any]]] = None,
+    available_local_nodes: Optional[List[str]] = None,
+    evolution_hooks_context: str = "",
 ) -> Dict[str, Any]:
-    """Use local `orchestrator` node (Gemma 4) to dynamically plan a 1~3 step 2x2 formation."""
+    """Use local `orchestrator` node (Gemma 4) to dynamically plan a 1~3 layer hybrid DAG."""
     orch_nodes = find_nodes_by_role("orchestrator", enabled_only=True)
     orch_id = orch_nodes[0].id if orch_nodes else "local_mlx"
+
+    local_pool = list(dict.fromkeys(available_local_nodes or []))
+    all_allowed = list(dict.fromkeys(available_cloud_nodes + local_pool))
 
     hints_block = ""
     if playbook_hints:
@@ -79,56 +255,112 @@ async def plan_dynamic_formation(
         ]
         hints_block = "\n【历史编排避坑策略】\n" + "\n".join(lines)
 
+    evo_hook_block = ""
+    if evolution_hooks_context and evolution_hooks_context.strip():
+        evo_hook_block = f"\n【热挂载进化插件规则】\n{evolution_hooks_context.strip()[:1200]}\n"
+
+    memory_parts: List[str] = []
+    if rolling_summary and rolling_summary.strip():
+        memory_parts.append(f"【更早对话滚动摘要（≤200字）】\n{rolling_summary.strip()[:200]}")
+    if recent_turns:
+        turn_lines: List[str] = []
+        for idx, t in enumerate(recent_turns[-6:], start=1):
+            u = str(t.get("user_message", "")).strip().replace("\n", " ")[:180]
+            a = str(t.get("assistant_answer", "")).strip().replace("\n", " ")[:220]
+            turn_lines.append(f"第{idx}轮 User: {u}\n第{idx}轮 Assistant: {a}")
+        if turn_lines:
+            memory_parts.append("【近期对话上下文（最近6轮滑动窗口）】\n" + "\n".join(turn_lines))
+    memory_block = ("\n" + "\n".join(memory_parts) + "\n") if memory_parts else ""
+
+    local_desc = f"\n可用本地节点（免费，可与云端混编）：{local_pool}" if local_pool else ""
     planner_prompt = (
-        f"可用云端节点：{available_cloud_nodes}\n"
-        f"可选原语：SOLO, BLIND_PARALLEL, ADVERSARIAL_CRITIQUE, MINIONS_FUNNEL\n"
-        f"{hints_block}\n"
+        f"可用云端节点：{available_cloud_nodes}{local_desc}\n"
+        f"可选原语：SOLO, BLIND_PARALLEL (parallel_mode='isolated'), DISCUSSION_PARALLEL (parallel_mode='discussion'), ADVERSARIAL_CRITIQUE, MINIONS_FUNNEL\n"
+        f"规则：输出 1~3 层微型串并融合 DAG；并行层必须标明 parallel_mode ('isolated' 视野隔离防锚定 或 'discussion' 共享黑板最多2轮辩论)。\n"
+        f"{hints_block}"
+        f"{evo_hook_block}"
+        f"{memory_block}\n"
         f"用户任务：{prompt[:600]}\n\n"
-        '请输出 1~3 步最优协作阵型 JSON，严格格式：{"rationale": "一句理由", "steps": [{"primitive": "BLIND_PARALLEL", "nodes": ["deepseek", "mimo"], "goal": "步骤目标"}]}'
+        '请输出合法 JSON，严格格式：{"rationale": "一句理由", "steps": [{"primitive": "BLIND_PARALLEL", "parallel_mode": "isolated", "nodes": ["deepseek", "mimo"], "goal": "步骤目标"}]}'
     )
     res = await adapter.call_local_mlx(
         prompt=planner_prompt,
-        system_prompt="你是多智能体动态编排指挥官，只输出合法 JSON，最多 3 步。",
+        system_prompt="你是多智能体动态编排指挥官（DAG 起搏器），只输出合法 JSON，最多 3 层。",
         settings=settings,
-        max_tokens=360,
+        max_tokens=420,
         node_id=orch_id,
     )
     if not res.ok:
         return _default_blind_parallel_plan(
             available_cloud_nodes,
-            reason=f"指挥官离线/降级（{res.error or 'unavailable'}），自动启用 BLIND_PARALLEL 真并发",
+            reason=f"起搏器离线/降级（{res.error or 'unavailable'}），自动启用 BLIND_PARALLEL(isolated) 真并发",
         )
 
     parsed = _extract_json_any(res.content)
     if not isinstance(parsed, dict) or not isinstance(parsed.get("steps"), list) or not parsed["steps"]:
-        return _default_blind_parallel_plan(available_cloud_nodes, reason="阵型 JSON 解析异常，已优雅降级为 BLIND_PARALLEL")
+        return _default_blind_parallel_plan(
+            available_cloud_nodes,
+            reason="阵型 JSON 解析异常，已优雅降级为 BLIND_PARALLEL(isolated)",
+        )
 
     valid_steps: List[Dict[str, Any]] = []
-    avail_set = set(available_cloud_nodes)
-    for st in parsed["steps"][:MAX_FORMATION_STEPS]:
+    avail_set = set(all_allowed)
+    for idx, st in enumerate(parsed["steps"][:MAX_FORMATION_STEPS], start=1):
         if not isinstance(st, dict):
             continue
         prim = str(st.get("primitive", "")).upper()
         if prim not in VALID_PRIMITIVES:
             continue
+
+        raw_pmode = str(st.get("parallel_mode") or "").strip().lower()
+        if prim == "DISCUSSION_PARALLEL":
+            pmode: Optional[str] = "discussion"
+        elif prim == "BLIND_PARALLEL":
+            pmode = "discussion" if raw_pmode == "discussion" else "isolated"
+            if pmode == "discussion":
+                prim = "DISCUSSION_PARALLEL"
+        elif prim == "PARALLEL":
+            pmode = "discussion" if raw_pmode == "discussion" else "isolated"
+            prim = "DISCUSSION_PARALLEL" if pmode == "discussion" else "BLIND_PARALLEL"
+        else:
+            pmode = None
+
         raw_nodes = st.get("nodes") if isinstance(st.get("nodes"), list) else []
         picked = [str(n) for n in raw_nodes if str(n) in avail_set]
         if not picked:
-            picked = available_cloud_nodes[: (1 if prim in ("SOLO", "ADVERSARIAL_CRITIQUE") else 3)]
-        valid_steps.append(
-            {
-                "primitive": prim,
-                "nodes": picked,
-                "goal": str(st.get("goal") or prim)[:120],
-            }
-        )
+            fallback_pool = available_cloud_nodes or local_pool
+            picked = fallback_pool[: (1 if prim in ("SOLO", "ADVERSARIAL_CRITIQUE") else 3)]
+
+        # If a step has multiple nodes on a non-parallel primitive, promote to parallel explicitly
+        if len(picked) > 1 and pmode is None and prim == "SOLO":
+            prim = "DISCUSSION_PARALLEL" if raw_pmode == "discussion" else "BLIND_PARALLEL"
+            pmode = "discussion" if prim == "DISCUSSION_PARALLEL" else "isolated"
+
+        step_obj: Dict[str, Any] = {
+            "layer": idx,
+            "primitive": prim,
+            "nodes": picked,
+            "goal": str(st.get("goal") or prim)[:120],
+        }
+        if pmode is not None:
+            step_obj["parallel_mode"] = pmode
+        if pmode == "discussion":
+            raw_rounds = st.get("max_rounds", MAX_DISCUSSION_ROUNDS)
+            try:
+                step_obj["max_rounds"] = min(MAX_DISCUSSION_ROUNDS, max(1, int(raw_rounds)))
+            except Exception:
+                step_obj["max_rounds"] = MAX_DISCUSSION_ROUNDS
+        valid_steps.append(step_obj)
 
     if not valid_steps:
-        return _default_blind_parallel_plan(available_cloud_nodes, reason="无合法阵型步骤，已降级为 BLIND_PARALLEL")
+        return _default_blind_parallel_plan(
+            available_cloud_nodes,
+            reason="无合法阵型步骤，已降级为 BLIND_PARALLEL(isolated)",
+        )
 
     return {
         "source": f"orchestrator:{orch_id}",
-        "rationale": str(parsed.get("rationale") or "动态阵型规划完成")[:180],
+        "rationale": str(parsed.get("rationale") or "动态串并融合 DAG 规划完成")[:180],
         "steps": valid_steps,
     }
 
@@ -139,10 +371,44 @@ async def run_solo(
     system_prompt: str,
     adapter: DoctorsAdapter,
     settings: KernelSettings,
+    history_messages: Optional[List[Dict[str, str]]] = None,
 ) -> List[NodeCallResult]:
-    """Primitive 1: SOLO — single worker direct execution."""
-    res = await adapter.call_cloud_node(node_id=node_id, prompt=prompt, system_prompt=system_prompt, settings=settings)
+    """Primitive 1: SOLO — single local or cloud worker direct execution."""
+    res = await _dispatch_any_node(
+        adapter=adapter,
+        node_id=node_id,
+        prompt=prompt,
+        system_prompt=system_prompt,
+        settings=settings,
+        history_messages=history_messages,
+    )
     return [res]
+
+
+async def run_isolated_parallel(
+    node_ids: List[str],
+    prompt: str,
+    system_prompt: str,
+    adapter: DoctorsAdapter,
+    settings: KernelSettings,
+    history_messages: Optional[List[Dict[str, str]]] = None,
+) -> Dict[str, Any]:
+    """Isolated Parallel (`parallel_mode="isolated"`): strict view isolation + 16GB memory guard."""
+    unique_nodes = list(dict.fromkeys(node_ids))
+    prompt_map = {nid: prompt for nid in unique_nodes}
+    results, serialized_local = await _execute_hybrid_parallel(
+        node_ids=unique_nodes,
+        prompt_by_node=prompt_map,
+        system_prompt=system_prompt,
+        adapter=adapter,
+        settings=settings,
+        history_messages=history_messages,
+    )
+    return {
+        "results": results,
+        "parallel_mode": "isolated",
+        "memory_guard_serialized_local": serialized_local,
+    }
 
 
 async def run_blind_parallel(
@@ -151,37 +417,148 @@ async def run_blind_parallel(
     system_prompt: str,
     adapter: DoctorsAdapter,
     settings: KernelSettings,
+    history_messages: Optional[List[Dict[str, str]]] = None,
 ) -> List[NodeCallResult]:
     """Primitive 2: BLIND_PARALLEL — true physical concurrency via asyncio.gather with view isolation."""
+    out = await run_isolated_parallel(
+        node_ids=node_ids,
+        prompt=prompt,
+        system_prompt=system_prompt,
+        adapter=adapter,
+        settings=settings,
+        history_messages=history_messages,
+    )
+    return out["results"]
+
+
+async def run_discussion_parallel(
+    node_ids: List[str],
+    prompt: str,
+    system_prompt: str,
+    adapter: DoctorsAdapter,
+    settings: KernelSettings,
+    history_messages: Optional[List[Dict[str, str]]] = None,
+    max_rounds: int = MAX_DISCUSSION_ROUNDS,
+    budget_checker: Optional[Callable[[float], None]] = None,
+) -> Dict[str, Any]:
+    """Discussion Parallel (`parallel_mode="discussion"`):
+    Shared temporary blackboard with cross-supplementation & debate, hard-capped at 2 rounds,
+    followed by local Gemma 4 synthesis convergence. Enforces 16GB local memory serialization guard.
+    """
     unique_nodes = list(dict.fromkeys(node_ids))
-    # Every node receives the exact same isolated prompt and NEVER sees peer outputs
-    coros = [
-        adapter.call_cloud_node(
-            node_id=nid,
-            prompt=prompt,
-            system_prompt=system_prompt,
-            settings=settings,
-        )
-        for nid in unique_nodes
+    rounds_limit = min(MAX_DISCUSSION_ROUNDS, max(1, int(max_rounds)))
+
+    # Round 1: initial concurrent stances onto the shared blackboard
+    r1_prompt_map = {nid: prompt for nid in unique_nodes}
+    r1_results, guard_r1 = await _execute_hybrid_parallel(
+        node_ids=unique_nodes,
+        prompt_by_node=r1_prompt_map,
+        system_prompt=system_prompt,
+        adapter=adapter,
+        settings=settings,
+        history_messages=history_messages,
+    )
+    all_results: List[NodeCallResult] = list(r1_results)
+    blackboard_rounds: List[Dict[str, Any]] = [
+        {
+            "round": 1,
+            "entries": [
+                {"node_id": r.node_id, "ok": r.ok, "excerpt": r.content[:600]}
+                for r in r1_results
+                if r.ok and r.content.strip()
+            ],
+        }
     ]
-    results = await asyncio.gather(*coros, return_exceptions=True)
-    out: List[NodeCallResult] = []
-    for nid, r in zip(unique_nodes, results):
-        if isinstance(r, NodeCallResult):
-            out.append(r)
-        else:
-            out.append(
-                NodeCallResult(
-                    node_id=nid,
-                    content="",
-                    latency_ms=0,
-                    cost_cny=0.0,
-                    ok=False,
-                    degraded=True,
-                    error=f"并发异常: {type(r).__name__}: {r}",
-                )
+    memory_guard_triggered = guard_r1
+
+    r1_cost = sum(r.cost_cny for r in r1_results)
+    if budget_checker is not None:
+        budget_checker(r1_cost)
+
+    valid_r1 = [r for r in r1_results if r.ok and r.content.strip()]
+    rounds_executed = 1
+
+    # Round 2 (hard cap = 2): cross-supplementation & debate seeing peers' Round 1 blackboard entries
+    if rounds_limit >= 2 and len(valid_r1) >= 2:
+        r2_prompt_map: Dict[str, str] = {}
+        for nid in unique_nodes:
+            peer_lines = [
+                f"- [{r.node_id} 首轮观点]: {r.content[:700]}"
+                for r in valid_r1
+                if r.node_id != nid
+            ]
+            own = next((r.content[:400] for r in valid_r1 if r.node_id == nid), "")
+            board_text = "\n".join(peer_lines)
+            r2_prompt_map[nid] = (
+                f"【原始任务】\n{prompt}\n\n"
+                f"【共享黑板 · 同伴首轮观点】\n{board_text}\n\n"
+                + (f"【你的首轮观点】\n{own}\n\n" if own else "")
+                + "请基于共享黑板展开第 2 轮交叉补充与辩论：指出同伴盲点或分歧、吸纳合理证据，并给出你修订后的精炼结论："
             )
-    return out
+
+        r2_results, guard_r2 = await _execute_hybrid_parallel(
+            node_ids=unique_nodes,
+            prompt_by_node=r2_prompt_map,
+            system_prompt=system_prompt,
+            adapter=adapter,
+            settings=settings,
+            history_messages=history_messages,
+        )
+        all_results.extend(r2_results)
+        memory_guard_triggered = memory_guard_triggered or guard_r2
+        rounds_executed = 2
+        blackboard_rounds.append(
+            {
+                "round": 2,
+                "entries": [
+                    {"node_id": r.node_id, "ok": r.ok, "excerpt": r.content[:600]}
+                    for r in r2_results
+                    if r.ok and r.content.strip()
+                ],
+            }
+        )
+        r2_cost = sum(r.cost_cny for r in r2_results)
+        if budget_checker is not None:
+            budget_checker(r2_cost)
+
+    # Local Gemma 4 synthesis of shared blackboard discussion
+    final_entries = blackboard_rounds[-1]["entries"] or blackboard_rounds[0]["entries"]
+    synthesis_text = ""
+    if final_entries:
+        prop_nodes = find_nodes_by_role("orchestrator", enabled_only=True) or find_nodes_by_role("propagator", enabled_only=True)
+        synth_id = prop_nodes[0].id if prop_nodes else "local_mlx"
+        board_dump = "\n\n".join(
+            f"[{e['node_id']}]: {e['excerpt']}" for e in final_entries
+        )
+        synth_res = await adapter.call_local_mlx(
+            prompt=(
+                f"任务：{prompt[:400]}\n\n"
+                f"多节点 {rounds_executed} 轮共享黑板讨论结果：\n{board_dump[:3200]}\n\n"
+                "请汇总收口：提炼共识结论、保留未解决的关键分歧，并给出清晰可执行建议（300字内）："
+            ),
+            system_prompt="你是本地 Gemma 4 讨论汇总收口助手，客观整合多节点讨论并显式标出分歧。",
+            settings=settings,
+            max_tokens=480,
+            node_id=synth_id,
+        )
+        if synth_res.ok and synth_res.content.strip():
+            synthesis_text = synth_res.content.strip()
+        else:
+            # Deterministic concise synthesis fallback if local MLX is offline
+            synthesis_text = "；".join(
+                f"{e['node_id']}: {e['excerpt'].splitlines()[0][:90]}"
+                for e in final_entries[:3]
+                if e.get("excerpt")
+            )
+
+    return {
+        "results": all_results,
+        "parallel_mode": "discussion",
+        "rounds_executed": rounds_executed,
+        "blackboard_rounds": blackboard_rounds,
+        "discussion_synthesis": synthesis_text,
+        "memory_guard_serialized_local": memory_guard_triggered,
+    }
 
 
 async def run_adversarial_critique(
@@ -190,22 +567,28 @@ async def run_adversarial_critique(
     candidate_answer: str,
     adapter: DoctorsAdapter,
     settings: KernelSettings,
+    history_messages: Optional[List[Dict[str, str]]] = None,
+    rolling_summary: str = "",
 ) -> NodeCallResult:
     """Primitive 3: ADVERSARIAL_CRITIQUE — strict reviewer required to expose >=1 substantive flaw."""
     critic_system = (
         "你是严苛的同行审稿人。禁止客套赞美或敷衍放行，"
         "必须明确指出至少 1 条实质性的证据缺口、逻辑漏洞、混杂偏倚或边界风险，并给出可验证的修正建议。"
     )
+    if rolling_summary and rolling_summary.strip():
+        critic_system += f"\n\n【更早对话滚动摘要】\n{rolling_summary.strip()[:200]}"
     critic_prompt = (
         f"原始问题：\n{original_prompt}\n\n"
         f"待审查候选答案：\n{candidate_answer[:2400]}\n\n"
         "请给出精炼的对抗式挑刺审查（列出具体漏洞与修正要点）："
     )
-    return await adapter.call_cloud_node(
+    return await _dispatch_any_node(
+        adapter=adapter,
         node_id=critic_node_id,
         prompt=critic_prompt,
         system_prompt=critic_system,
         settings=settings,
+        history_messages=history_messages,
     )
 
 
@@ -269,3 +652,55 @@ async def propagate_backward_gradient(
     # Deterministic fallback
     lines = [ln.strip() for ln in critique_text.splitlines() if ln.strip()]
     return " / ".join(lines[:2])[:180]
+
+
+async def compress_session_rolling_summary(
+    previous_summary: str,
+    older_turns: List[Dict[str, Any]],
+    adapter: DoctorsAdapter,
+    settings: KernelSettings,
+    max_chars: int = 200,
+) -> str:
+    """Propagator (Working Memory): compress turns older than the sliding window into <=200 chars."""
+    if not older_turns:
+        return (previous_summary or "").strip()[:max_chars]
+
+    prop_nodes = find_nodes_by_role("propagator", enabled_only=True)
+    nid = prop_nodes[0].id if prop_nodes else "local_mlx"
+
+    turn_lines: List[str] = []
+    for t in older_turns:
+        u = str(t.get("user_message", "")).strip().replace("\n", " ")[:240]
+        a = str(t.get("assistant_answer", "")).strip().replace("\n", " ")[:320]
+        turn_lines.append(f"User: {u}\nAssistant: {a}")
+    turns_block = "\n---\n".join(turn_lines)
+
+    prev_block = f"【已有滚动摘要】\n{previous_summary.strip()}\n\n" if previous_summary and previous_summary.strip() else ""
+    prompt = (
+        f"{prev_block}"
+        f"【待压缩的更早对话轮次】\n{turns_block[:4000]}\n\n"
+        f"请将以上更早对话与已有摘要融合压缩为一段高密度中文摘要（严格不超过 {max_chars} 字），"
+        "保留核心事实、约束、关键结论与用户偏好，禁止寒暄与冗余描述："
+    )
+    res = await adapter.call_local_mlx(
+        prompt=prompt,
+        system_prompt=f"你是工作记忆压缩传播子（Propagator），只输出不超过 {max_chars} 字的精炼滚动摘要。",
+        settings=settings,
+        max_tokens=260,
+        node_id=nid,
+    )
+    if res.ok and res.content and res.content.strip():
+        return res.content.strip()[:max_chars]
+
+    # Deterministic fallback when local Gemma 4 / MLX is offline
+    fallback_parts: List[str] = []
+    if previous_summary and previous_summary.strip():
+        fallback_parts.append(previous_summary.strip())
+    for t in older_turns:
+        u = str(t.get("user_message", "")).strip().replace("\n", " ")[:36]
+        a = str(t.get("assistant_answer", "")).strip().replace("\n", " ")[:48]
+        fallback_parts.append(f"问:{u}→答:{a}")
+    combined = "；".join(fallback_parts)
+    if len(combined) > max_chars:
+        combined = combined[: max_chars - 1] + "…"
+    return combined

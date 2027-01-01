@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import os
@@ -11,8 +12,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse, PlainTextResponse, StreamingResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, PlainTextResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -54,6 +55,16 @@ from kernel.memory import (
     list_private_memory,
     list_shared_memory,
 )
+from kernel.pacemaker_rl import (
+    PAIN_TAG_LABELS,
+    apply_pacemaker_rule_update,
+    ensure_pacemaker_files,
+    export_pacemaker_dpo_pairs,
+    list_pacemaker_dpo_pairs,
+    list_pacemaker_episodes,
+    preview_pacemaker_rule_update,
+    update_episode_feedback,
+)
 from kernel.plugin_loader import PluginRegistry
 from kernel.registry import (
     ComputeNodeSpec,
@@ -64,6 +75,7 @@ from kernel.registry import (
     upsert_registry_node,
 )
 from kernel.router import SwarmRouter
+from kernel.sessions import SessionMemoryStore
 from kernel.skill_plasmids import SkillPlasmidWorkshop
 
 # Configure transparent file logging to ~/ClinSwarm/logs/studio.log (or HELIX_LUMA_LOG_FILE)
@@ -86,7 +98,14 @@ adapter = DoctorsAdapter()
 plugins = PluginRegistry()
 skills_workshop = SkillPlasmidWorkshop()
 extension_bus = ExtensionBus()
-router_engine = SwarmRouter(adapter=adapter, plugins=plugins, skills=skills_workshop)
+session_store = SessionMemoryStore()
+router_engine = SwarmRouter(
+    adapter=adapter,
+    plugins=plugins,
+    skills=skills_workshop,
+    sessions=session_store,
+    extensions=extension_bus,
+)
 job_manager = BatchJobManager(adapter=adapter)
 
 
@@ -127,6 +146,7 @@ async def lifespan(_app: FastAPI):
     ensure_memory_files()
     ensure_evolution_files()
     ensure_registry_file()
+    ensure_pacemaker_files()
     _ensure_projects()
     # Auto-resume unfinished SQLite MinionS batch jobs after restart/sleep
     if os.environ.get("HELIX_LUMA_SKIP_AUTO_RESUME", "0") != "1":
@@ -137,7 +157,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Helix • Luma (ClinSwarm Studio v0.2)", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="Helix • Luma (ClinSwarm Studio v0.2.2)", version="0.2.2", lifespan=lifespan)
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
@@ -147,10 +167,12 @@ if STATIC_DIR.exists():
 class PlanSteeringRequest(BaseModel):
     prompt: str = Field(..., min_length=1, max_length=16000)
     skill_ids: List[str] = Field(default_factory=list)
+    session_id: Optional[str] = None
 
 
 class StreamTaskRequest(BaseModel):
     prompt: str = Field(..., min_length=1, max_length=16000)
+    session_id: Optional[str] = None
     mode: str = Field(default="auto", pattern="^(auto|chat|swarm)$")
     project_id: str = Field(default="global")
     plugin_id: Optional[str] = None
@@ -197,6 +219,7 @@ class PositiveFeedbackRequest(BaseModel):
     project_id: str = Field(default="global")
     skill_ids: List[str] = Field(default_factory=list)
     edges: List[Dict[str, Any]] = Field(default_factory=list)
+    episode_id: Optional[str] = None
 
 
 class NegativeFeedbackRequest(BaseModel):
@@ -254,9 +277,10 @@ async def serve_index() -> HTMLResponse:
 async def api_bootstrap() -> Dict[str, Any]:
     settings = load_settings()
     nodes = await adapter.get_nodes_status(settings)
+    pm_preview = preview_pacemaker_rule_update()
     return {
         "app": "Helix • Luma",
-        "version": "ClinSwarm Studio v0.2.1",
+        "version": "ClinSwarm Studio v0.2.2",
         "settings": settings.model_dump(),
         "nodes_status": nodes,
         "registry": [n.model_dump() for n in list_registry_nodes()],
@@ -265,6 +289,7 @@ async def api_bootstrap() -> Dict[str, Any]:
         "extensions": extension_bus.list_extensions(),
         "active_theme_css": extension_bus.get_active_theme_css(),
         "projects": _ensure_projects(),
+        "sessions": session_store.list_sessions(limit=30),
         "rules": get_rules(),
         "rules_history": get_rules_history(),
         "routing_weights": get_routing_weights(),
@@ -272,6 +297,10 @@ async def api_bootstrap() -> Dict[str, Any]:
         "error_kb": list_error_kb(limit=20),
         "playbook_count": len(list_playbook(limit=500)),
         "dpo_count": len(list_dpo_preferences(limit=500)),
+        "pacemaker_episodes_count": pm_preview["total_episodes"],
+        "pacemaker_dpo_count": pm_preview["dpo_pairs_count"],
+        "pacemaker_preview": pm_preview,
+        "pain_tags": PAIN_TAG_LABELS,
         "evolution_dataset_count": len(list_evolution_dataset(limit=500)),
         "teaching_cases_count": len(list_teaching_cases(limit=500)),
         "jobs": job_manager.list_jobs(limit=20),
@@ -287,6 +316,7 @@ async def api_plan_steering(req: PlanSteeringRequest) -> Dict[str, Any]:
     return await router_engine.plan_steering_contract(
         prompt=req.prompt,
         skill_ids=req.skill_ids,
+        session_id=req.session_id,
     )
 
 
@@ -303,6 +333,7 @@ async def api_stream(req: StreamTaskRequest) -> StreamingResponse:
                 human_hypothesis=req.human_hypothesis,
                 approved_contract=req.approved_contract,
                 human_initial_judgment=req.human_initial_judgment,
+                session_id=req.session_id,
             ):
                 event_name = ev.get("event", "message")
                 payload = json.dumps(ev.get("data", {}), ensure_ascii=False)
@@ -574,7 +605,19 @@ async def api_feedback_positive(req: PositiveFeedbackRequest) -> Dict[str, Any]:
     )
     if req.skill_ids:
         skills_workshop.record_outcome(req.skill_ids, "accepted")
-    return {"saved": True, "record": rec, "total": len(list_evolution_dataset(limit=500))}
+    ep = update_episode_feedback(
+        episode_id=req.episode_id,
+        prompt=req.prompt,
+        rating="positive",
+        note=req.note,
+        project_id=req.project_id,
+    )
+    return {
+        "saved": True,
+        "record": rec,
+        "episode": ep,
+        "total": len(list_evolution_dataset(limit=500)),
+    }
 
 
 @app.post("/api/evolution/feedback/negative")
@@ -719,21 +762,38 @@ async def api_export_job_jsonl(job_id: str, model: str = "deepseek-chat") -> Pla
         raise HTTPException(status_code=404, detail=str(exc))
 
 
-# --- v0.2.1 Pain-Driven Preference Evolution Endpoints ---
+# --- v0.2.1 / v0.2.2 Pain-Driven Preference Evolution & Pacemaker RL Endpoints ---
 
 class PainFeedbackRequest(BaseModel):
     prompt: str = Field(..., min_length=1)
     rejected_output: str = Field(..., min_length=1)
     pain_reason: str = Field(..., min_length=1, max_length=1000)
+    pain_tag: Optional[str] = None
+    episode_id: Optional[str] = None
+    expert_override_dag: Optional[List[Dict[str, Any]]] = None
     formation: List[Dict[str, Any]] = Field(default_factory=list)
     project_id: str = Field(default="global")
     skill_ids: List[str] = Field(default_factory=list)
     edges: List[Dict[str, Any]] = Field(default_factory=list)
 
 
+class PacemakerOverrideRequest(BaseModel):
+    episode_id: Optional[str] = None
+    prompt: str = Field(..., min_length=1)
+    preferred_dag: List[Dict[str, Any]] = Field(..., min_length=1)
+    original_dag: List[Dict[str, Any]] = Field(default_factory=list)
+    note: str = Field(default="人类专家改判最优阵型", max_length=500)
+    project_id: str = Field(default="global")
+
+
+class PacemakerRuleApplyRequest(BaseModel):
+    human_approved: bool = False
+    project_id: str = Field(default="global")
+
+
 @app.post("/api/evolution/pain-feedback")
 async def api_pain_feedback(req: PainFeedbackRequest) -> Dict[str, Any]:
-    """10-second micro-correction card: propagator distills -> Playbook (fast) + DPO (slow)."""
+    """10-second micro-correction card: propagator distills -> Playbook (fast) + DPO (slow) + Pacemaker RL Reward."""
     settings = load_settings()
     prop_nodes = find_nodes_by_role("propagator", enabled_only=True)
     prop_id = prop_nodes[0].id if prop_nodes else "local_mlx"
@@ -764,10 +824,25 @@ async def api_pain_feedback(req: PainFeedbackRequest) -> Dict[str, Any]:
     )
     if req.skill_ids:
         skills_workshop.record_outcome(req.skill_ids, "rejected")
+
+    # Update Pacemaker RL episode & compute anti-reward-hacking conditional reward (incl. -10.0 local-SOLO veto)
+    episode = update_episode_feedback(
+        episode_id=req.episode_id,
+        prompt=req.prompt,
+        rating="negative",
+        pain_tag=req.pain_tag,
+        note=req.pain_reason,
+        expert_override_dag=req.expert_override_dag,
+        fallback_formation=req.formation,
+        project_id=req.project_id,
+    )
+
     return {
         "saved": True,
         "distilled_by": prop_res.model_used if prop_res.ok else "deterministic_fallback",
         **saved,
+        "episode": episode,
+        "pacemaker_reward": episode["reward"],
         "playbook_count": len(list_playbook(limit=500)),
         "dpo_count": len(list_dpo_preferences(limit=500)),
     }
@@ -783,7 +858,60 @@ async def api_list_dpo() -> List[Dict[str, Any]]:
     return list_dpo_preferences(limit=50)
 
 
-# --- v0.2.1 Dual-Track Extension Bus (Track B: ui_theme & external_tool) ---
+@app.get("/api/pacemaker/episodes")
+async def api_list_pacemaker_episodes(limit: int = 40) -> Dict[str, Any]:
+    return {
+        "episodes": list_pacemaker_episodes(limit=limit),
+        "preview": preview_pacemaker_rule_update(),
+    }
+
+
+@app.post("/api/pacemaker/override")
+async def api_pacemaker_override(req: PacemakerOverrideRequest) -> Dict[str, Any]:
+    ep = update_episode_feedback(
+        episode_id=req.episode_id,
+        prompt=req.prompt,
+        rating="none",
+        note=req.note,
+        expert_override_dag=req.preferred_dag,
+        fallback_formation=req.original_dag,
+        project_id=req.project_id,
+    )
+    return {"saved": True, "episode": ep}
+
+
+@app.post("/api/pacemaker/dpo/export")
+async def api_export_pacemaker_dpo() -> Dict[str, Any]:
+    return export_pacemaker_dpo_pairs()
+
+
+@app.get("/api/pacemaker/dpo")
+async def api_list_pacemaker_dpo(limit: int = 50) -> List[Dict[str, Any]]:
+    return list_pacemaker_dpo_pairs(limit=limit)
+
+
+@app.get("/api/pacemaker/rules/preview")
+async def api_preview_pacemaker_rules() -> Dict[str, Any]:
+    return preview_pacemaker_rule_update()
+
+
+@app.post("/api/pacemaker/rules/apply")
+async def api_apply_pacemaker_rules(req: PacemakerRuleApplyRequest) -> Dict[str, Any]:
+    try:
+        return apply_pacemaker_rule_update(
+            human_approved=req.human_approved,
+            project_id=req.project_id,
+        )
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=403,
+            detail={"requires_human_approval": True, "message": str(exc)},
+        )
+    except EvolutionFrozenError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+
+
+# --- v0.2.1 / v0.2.2 Universal Drag-and-Drop Mod Loader & Extension Bus ---
 
 class ExtensionImportRequest(BaseModel):
     manifest: Dict[str, Any]
@@ -797,6 +925,11 @@ class ExtensionToggleRequest(BaseModel):
 class ExtensionRunRequest(BaseModel):
     payload: Dict[str, Any] = Field(default_factory=dict)
     human_approved: bool = False
+
+
+class PluginDropConfirmRequest(BaseModel):
+    pending_token: str = Field(..., min_length=1)
+    approved: bool = False
 
 
 @app.get("/api/extensions")
@@ -815,6 +948,87 @@ async def api_import_extension(req: ExtensionImportRequest) -> Dict[str, Any]:
         return extension_bus.import_extension(req.manifest, req.entry_content)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/plugins/drop")
+async def api_drop_plugin(request: Request) -> Dict[str, Any]:
+    """Universal Drag-and-Drop Mod Loader endpoint.
+    Accepts either multipart/form-data (`file`) or JSON (`{filename, content_b64 | content, confirmed}`).
+    Never silently activates `tool_hook` / sensitive mods without passing the Security Gate.
+    """
+    ctype = (request.headers.get("content-type") or "").lower()
+    filename = ""
+    raw_bytes = b""
+    confirmed = False
+
+    if "multipart/form-data" in ctype:
+        form = await request.form()
+        upload = form.get("file")
+        if upload is None or not hasattr(upload, "read"):
+            raise HTTPException(status_code=400, detail="请拖入或选择插件文件 (`file`)")
+        filename = str(getattr(upload, "filename", "") or "mod.bin")
+        raw_bytes = await upload.read()
+        confirmed = str(form.get("confirmed", "")).lower() in ("1", "true", "yes")
+    else:
+        try:
+            body = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"请求体解析失败: {exc}")
+        filename = str(body.get("filename") or "").strip()
+        if not filename:
+            raise HTTPException(status_code=400, detail="缺少 filename 字段")
+        if body.get("content_b64") is not None:
+            try:
+                raw_bytes = base64.b64decode(str(body["content_b64"]))
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=f"Base64 解码失败: {exc}")
+        elif body.get("content") is not None:
+            raw_bytes = str(body["content"]).encode("utf-8")
+        else:
+            raise HTTPException(status_code=400, detail="缺少 content_b64 或 content 内容")
+        confirmed = bool(body.get("confirmed", False))
+
+    try:
+        return extension_bus.ingest_dropped_file(
+            filename=filename,
+            raw_bytes=raw_bytes,
+            confirmed=confirmed,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/plugins/drop/confirm")
+async def api_confirm_drop_plugin(req: PluginDropConfirmRequest) -> Dict[str, Any]:
+    try:
+        return extension_bus.confirm_pending_drop(req.pending_token, approved=req.approved)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/plugins/export-playbook-mod")
+async def api_export_playbook_mod() -> Response:
+    fname, archive_bytes = extension_bus.export_playbook_as_mod(list_playbook(limit=200))
+    return Response(
+        content=archive_bytes,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
+@app.get("/api/extensions/{ext_id}/export")
+async def api_export_extension(ext_id: str) -> Response:
+    try:
+        fname, archive_bytes = extension_bus.export_extension_archive(ext_id)
+        return Response(
+            content=archive_bytes,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
 
 
 @app.post("/api/extensions/{ext_id}/toggle")
@@ -861,4 +1075,54 @@ async def api_run_extension(ext_id: str, req: ExtensionRunRequest) -> Dict[str, 
         raise HTTPException(status_code=404, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+# --- Multi-Turn Working Memory Sessions (`/api/sessions`) ---
+
+class SessionCreateRequest(BaseModel):
+    session_id: Optional[str] = None
+    title: str = Field(default="", max_length=80)
+    project_id: str = Field(default="global")
+
+
+class SessionRenameRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=80)
+
+
+@app.get("/api/sessions")
+async def api_list_sessions(limit: int = 30) -> List[Dict[str, Any]]:
+    return session_store.list_sessions(limit=limit)
+
+
+@app.post("/api/sessions")
+async def api_create_session(req: SessionCreateRequest) -> Dict[str, Any]:
+    return session_store.ensure_session(
+        session_id=req.session_id,
+        project_id=req.project_id,
+        title=req.title,
+    )
+
+
+@app.get("/api/sessions/{session_id}")
+async def api_get_session(session_id: str) -> Dict[str, Any]:
+    sess = session_store.get_session(session_id)
+    if not sess:
+        raise HTTPException(status_code=404, detail="未找到该会话")
+    return sess
+
+
+@app.put("/api/sessions/{session_id}")
+async def api_rename_session(session_id: str, req: SessionRenameRequest) -> Dict[str, Any]:
+    ok = session_store.rename_session(session_id, req.title)
+    if not ok:
+        # Ensure session exists so renaming an unpersisted fresh session succeeds cleanly
+        session_store.ensure_session(session_id=session_id, title=req.title)
+    return session_store.get_session(session_id) or {"session_id": session_id, "title": req.title}
+
+
+@app.delete("/api/sessions/{session_id}")
+async def api_delete_session(session_id: str) -> Dict[str, Any]:
+    deleted = session_store.delete_session(session_id)
+    return {"deleted": deleted, "session_id": session_id}
+
 

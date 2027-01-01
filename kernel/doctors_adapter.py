@@ -337,6 +337,7 @@ class DoctorsAdapter:
         timeout_sec: Optional[float] = None,
         max_tokens: int = 1024,
         node_id: str = "local_mlx",
+        history_messages: Optional[List[Dict[str, str]]] = None,
     ) -> NodeCallResult:
         t0 = time.perf_counter()
         spec = get_node_spec(node_id) or get_node_spec("local_mlx")
@@ -379,12 +380,18 @@ class DoctorsAdapter:
         else:
             active_model = settings.mlx_model
 
+        messages: List[Dict[str, str]] = [{"role": "system", "content": system_prompt}]
+        if history_messages:
+            for msg in history_messages:
+                role = str(msg.get("role", "")).strip()
+                content = str(msg.get("content", "")).strip()
+                if role in ("user", "assistant") and content:
+                    messages.append({"role": role, "content": content})
+        messages.append({"role": "user", "content": prompt})
+
         payload = {
             "model": active_model,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": prompt},
-            ],
+            "messages": messages,
             "temperature": 0.3,
             "max_tokens": max_tokens,
         }
@@ -456,6 +463,7 @@ class DoctorsAdapter:
         system_prompt: str,
         settings: KernelSettings,
         timeout_sec: Optional[float] = None,
+        history_messages: Optional[List[Dict[str, str]]] = None,
     ) -> NodeCallResult:
         """Dispatch to cloud model via `openai_compat` or `doctors.py:call_doctor` with strict BBB check."""
         # Hard BBB enforcement right before leaving the process
@@ -464,26 +472,38 @@ class DoctorsAdapter:
         assert_cloud_payload_clean(safe_prompt)
         assert_cloud_payload_clean(safe_sys)
 
+        safe_history: List[Dict[str, str]] = []
+        history_chars = 0
+        if history_messages:
+            for msg in history_messages:
+                role = str(msg.get("role", "")).strip()
+                raw_content = str(msg.get("content", "")).strip()
+                if role in ("user", "assistant") and raw_content:
+                    safe_c, _ = sanitize_for_cloud(raw_content, strict_reject=False)
+                    assert_cloud_payload_clean(safe_c)
+                    safe_history.append({"role": role, "content": safe_c})
+                    history_chars += len(safe_c)
+
         spec = get_node_spec(node_id)
         t0 = time.perf_counter()
         timeout = timeout_sec or settings.node_timeout_sec
 
         # Path 1: Custom OpenAI-compatible provider registered in models_registry.json
         if spec and spec.provider_type == "openai_compat":
-            return await self._call_openai_compat(spec, safe_prompt, safe_sys, timeout)
+            return await self._call_openai_compat(spec, safe_prompt, safe_sys, timeout, history_messages=safe_history)
 
         # Path 2: Local `doctors.py:call_doctor`
         if self.doctors_available and self._call_doctor_fn is not None:
             try:
                 ok_flag, text, usage = await asyncio.wait_for(
-                    self._invoke_call_doctor(node_id, safe_prompt, safe_sys),
+                    self._invoke_call_doctor(node_id, safe_prompt, safe_sys, history_messages=safe_history),
                     timeout=timeout,
                 )
                 latency = int((time.perf_counter() - t0) * 1000)
                 tokens, cost = self._compute_usage_cost(
                     node_id=node_id,
                     usage=usage,
-                    prompt_len=len(safe_prompt) + len(safe_sys),
+                    prompt_len=len(safe_prompt) + len(safe_sys) + history_chars,
                     reply_len=len(text),
                     spec=spec,
                 )
@@ -542,7 +562,7 @@ class DoctorsAdapter:
         await asyncio.sleep(simulated_delays.get(node_id, 0.35))
         latency = int((time.perf_counter() - t0) * 1000)
         demo_reply = self._build_sandbox_reply(node_id, safe_prompt)
-        tokens = max(180, (len(safe_prompt) + len(demo_reply)) // 2)
+        tokens = max(180, (len(safe_prompt) + history_chars + len(demo_reply)) // 2)
         cost = round((tokens / 1000.0) * MODEL_PRICE_CNY_PER_1K.get(node_id, 0.002), 6)
         return NodeCallResult(
             node_id=node_id,
@@ -561,6 +581,7 @@ class DoctorsAdapter:
         prompt: str,
         system_prompt: str,
         timeout: float,
+        history_messages: Optional[List[Dict[str, str]]] = None,
     ) -> NodeCallResult:
         t0 = time.perf_counter()
         api_key = resolve_api_key(spec.api_key_env)
@@ -576,6 +597,14 @@ class DoctorsAdapter:
                 model_used=spec.model_id,
             )
         url = spec.base_url.rstrip("/") + "/chat/completions"
+        messages: List[Dict[str, str]] = [{"role": "system", "content": system_prompt}]
+        history_chars = 0
+        if history_messages:
+            for m in history_messages:
+                messages.append({"role": m["role"], "content": m["content"]})
+                history_chars += len(m["content"])
+        messages.append({"role": "user", "content": prompt})
+
         try:
             async with httpx.AsyncClient(timeout=timeout) as client:
                 resp = await client.post(
@@ -583,10 +612,7 @@ class DoctorsAdapter:
                     headers={"Authorization": f"Bearer {api_key}"},
                     json={
                         "model": spec.model_id,
-                        "messages": [
-                            {"role": "system", "content": system_prompt},
-                            {"role": "user", "content": prompt},
-                        ],
+                        "messages": messages,
                         "temperature": 0.4,
                     },
                 )
@@ -608,7 +634,7 @@ class DoctorsAdapter:
                 tokens, cost = self._compute_usage_cost(
                     node_id=spec.id,
                     usage=usage,
-                    prompt_len=len(prompt) + len(system_prompt),
+                    prompt_len=len(prompt) + len(system_prompt) + history_chars,
                     reply_len=len(text),
                     spec=spec,
                 )
@@ -687,31 +713,55 @@ class DoctorsAdapter:
         return tokens, cost
 
     async def _invoke_call_doctor(
-        self, node_id: str, prompt: str, system_prompt: str
+        self,
+        node_id: str,
+        prompt: str,
+        system_prompt: str,
+        history_messages: Optional[List[Dict[str, str]]] = None,
     ) -> tuple[bool, str, Dict[str, Any]]:
         fn = self._call_doctor_fn
         assert fn is not None
         sig = inspect.signature(fn)
         params = list(sig.parameters.keys())
+        has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+
+        full_messages: List[Dict[str, str]] = [{"role": "system", "content": system_prompt}]
+        if history_messages:
+            full_messages.extend(history_messages)
+        full_messages.append({"role": "user", "content": prompt})
+
+        effective_prompt = prompt
+        extra_kwargs: Dict[str, Any] = {}
+        if history_messages:
+            if "messages" in params or has_var_kw:
+                extra_kwargs["messages"] = full_messages
+            elif "history" in params:
+                extra_kwargs["history"] = history_messages
+            else:
+                hist_lines = [
+                    f"{'User' if m['role'] == 'user' else 'Assistant'}: {m['content']}"
+                    for m in history_messages
+                ]
+                effective_prompt = "【历史对话上下文】\n" + "\n".join(hist_lines) + "\n\n【当前输入】\n" + prompt
 
         def _sync_call() -> Any:
-            kwargs: Dict[str, Any] = {}
+            kwargs: Dict[str, Any] = dict(extra_kwargs)
             if "system" in params:
                 kwargs["system"] = system_prompt
             elif "system_prompt" in params:
                 kwargs["system_prompt"] = system_prompt
 
             if len(params) >= 2:
-                return fn(node_id, prompt, **kwargs)
-            return fn(prompt)
+                return fn(node_id, effective_prompt, **kwargs)
+            return fn(effective_prompt)
 
         if inspect.iscoroutinefunction(fn):
+            kwargs = dict(extra_kwargs)
             if "system" in params:
-                res = await fn(node_id, prompt, system=system_prompt)
+                kwargs["system"] = system_prompt
             elif "system_prompt" in params:
-                res = await fn(node_id, prompt, system_prompt=system_prompt)
-            else:
-                res = await fn(node_id, prompt)
+                kwargs["system_prompt"] = system_prompt
+            res = await fn(node_id, effective_prompt, **kwargs)
         else:
             res = await asyncio.to_thread(_sync_call)
 
