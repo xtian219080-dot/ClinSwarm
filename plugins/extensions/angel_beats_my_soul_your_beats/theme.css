@@ -1,0 +1,475 @@
+/* ==========================================================================
+   Kanade · Luma Appearance Mod v2.0: Angel Beats! — "My Soul, Your Beats"
+   Aesthetic: Celestial Piano Twilight (Dark) & Chapel Dawn Mist (Light)
+   Features:
+   - Native Canvas Calligraphic Heart-Wave ECG (--ecg-heart-wave: "1")
+   - Curated Restrained Classic Quotes (--theme-quote-1..5)
+   - Borderless Luminous Heartbeat Halo & Whisper-Thin Wing Hairlines
+   - Harmonized with Option A Segmented Glass Topbar
+   Pure CSS ui_hook · Zero JS in package · Instant 1-click rollback
+   ========================================================================== */
+
+/* 1. Palette, Native ECG Heart-Wave Tokens & Poetic Quotes */
+html {
+  --ecg-heart-wave: "1";
+  --ecg-heart-every: "3";
+  --theme-quote-1: "「谢谢你，把生命给了我。」 | 立华奏 · Angel Beats!";
+  --theme-quote-2: "「就算忘了一切，心跳也会记得。」 | My Soul, Your Beats";
+  --theme-quote-3: "「这就是，我最珍贵的宝物。」 | 一番の宝物";
+  --theme-quote-4: "「哪怕终会消失，此刻也真实地活过。」 | 岩泽雅美 · My Song";
+  --theme-quote-5: "「无论多少次，我都会再次找到你。」 | 死后世界战线";
+}
+
+html[data-theme="dark"] {
+  --bg: #070C18;
+  --bg-elevated: rgba(12, 20, 38, 0.80);
+  --bg-card: rgba(15, 25, 46, 0.62);
+  --bg-pill: rgba(16, 27, 50, 0.74);
+  --border: rgba(186, 230, 253, 0.12);
+  --border-strong: rgba(186, 230, 253, 0.24);
+  --text: #F1F6FF;
+  --text-muted: rgba(186, 214, 245, 0.58);
+  --text-soft: rgba(224, 242, 254, 0.84);
+  --emerald: #7DD3FC;
+  --emerald-dim: rgba(125, 211, 252, 0.15);
+  --amber: #FDE68A;
+  --amber-dim: rgba(253, 230, 138, 0.13);
+  --coral: #FDA4AF;
+  --coral-dim: rgba(253, 164, 175, 0.14);
+  --sky: #F9A8D4;
+  --shadow-lg: 0 24px 64px rgba(2, 6, 18, 0.58), 0 0 0 1px rgba(186, 230, 253, 0.06);
+  --glow-top: radial-gradient(62% 40% at 50% -4%, rgba(125, 211, 252, 0.16), rgba(56, 189, 248, 0.04) 52%, transparent 76%);
+  --glow-bottom: radial-gradient(56% 34% at 50% 106%, rgba(249, 168, 212, 0.09), rgba(125, 211, 252, 0.04) 50%, transparent 74%);
+  --ecg-stroke-color: "#7DD3FC";
+  --ecg-heart-color: "#F9A8D4";
+}
+
+html[data-theme="light"] {
+  --bg: #F5F9FF;
+  --bg-elevated: rgba(255, 255, 255, 0.88);
+  --bg-card: rgba(255, 255, 255, 0.78);
+  --bg-pill: rgba(255, 255, 255, 0.88);
+  --border: rgba(14, 116, 144, 0.10);
+  --border-strong: rgba(2, 132, 199, 0.22);
+  --text: #0F1D35;
+  --text-muted: rgba(30, 58, 95, 0.52);
+  --text-soft: rgba(15, 41, 76, 0.78);
+  --emerald: #0284C7;
+  --emerald-dim: rgba(2, 132, 199, 0.11);
+  --amber: #D97706;
+  --amber-dim: rgba(217, 119, 6, 0.10);
+  --coral: #E11D48;
+  --coral-dim: rgba(225, 29, 72, 0.10);
+  --sky: #E879A9;
+  --shadow-lg: 0 20px 52px rgba(14, 48, 96, 0.09), 0 0 0 1px rgba(14, 165, 233, 0.07);
+  --glow-top: radial-gradient(62% 40% at 50% -4%, rgba(56, 189, 248, 0.15), transparent 72%);
+  --glow-bottom: radial-gradient(54% 32% at 50% 104%, rgba(244, 114, 182, 0.09), transparent 72%);
+  --ecg-stroke-color: "#0284C7";
+  --ecg-heart-color: "#E879A9";
+}
+
+/* 2. Serene Starlight & Whisper-Light Drifting Feathers (Restrained, Zero Noise) */
+html body .ambient-layer {
+  overflow: hidden;
+  background-image:
+    var(--glow-top),
+    var(--glow-bottom),
+    radial-gradient(1.4px 1.4px at 14% 22%, rgba(224, 242, 254, 0.52), transparent),
+    radial-gradient(1.2px 1.2px at 84% 18%, rgba(249, 168, 212, 0.42), transparent),
+    radial-gradient(1.2px 1.2px at 26% 74%, rgba(186, 230, 253, 0.36), transparent),
+    radial-gradient(1.5px 1.5px at 78% 68%, rgba(224, 242, 254, 0.40), transparent),
+    radial-gradient(1px 1px at 62% 30%, rgba(255, 255, 255, 0.45), transparent);
+}
+
+html[data-theme="light"] body .ambient-layer {
+  background-image:
+    var(--glow-top),
+    var(--glow-bottom),
+    radial-gradient(2px 2px at 18% 24%, rgba(2, 132, 199, 0.14), transparent),
+    radial-gradient(2px 2px at 82% 20%, rgba(232, 121, 169, 0.16), transparent),
+    radial-gradient(1.8px 1.8px at 76% 72%, rgba(14, 165, 233, 0.12), transparent);
+}
+
+html body .ambient-layer::before,
+html body .ambient-layer::after {
+  content: "";
+  position: absolute;
+  inset: -12% -6%;
+  pointer-events: none;
+  background-repeat: no-repeat;
+  will-change: transform, opacity;
+}
+
+/* Feather Layer A: translucent floating crystal feathers */
+html body .ambient-layer::before {
+  opacity: 0.22;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='22' viewBox='0 0 48 22' fill='none'%3E%3Cpath d='M3 16C13 4 29 2 45 7C33 14 19 18 3 16Z' fill='%23BAE6FD' fill-opacity='0.34'/%3E%3Cpath d='M5 15.5C17 10 29 8 42 7.5' stroke='%23F0F9FF' stroke-opacity='0.52' stroke-width='0.8' stroke-linecap='round'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='16' viewBox='0 0 36 16' fill='none'%3E%3Cpath d='M2 12C10 3 22 2 34 5C25 11 14 14 2 12Z' fill='%23FBCFE8' fill-opacity='0.30'/%3E%3Cpath d='M4 11.5C13 7.5 22 6 31 5.5' stroke='%23FDF2F8' stroke-opacity='0.48' stroke-width='0.7' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-position: 16% 24%, 84% 32%;
+  background-size: 46px 21px, 34px 15px;
+  animation: abFeatherDriftA 26s ease-in-out infinite alternate;
+}
+
+/* Feather Layer B: distant smaller soft glint */
+html body .ambient-layer::after {
+  opacity: 0.16;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='14' viewBox='0 0 32 14' fill='none'%3E%3Cpath d='M2 10C9 2 20 1 30 5C22 10 12 12 2 10Z' fill='%23E0F2FE' fill-opacity='0.34'/%3E%3C/svg%3E");
+  background-position: 74% 72%;
+  background-size: 30px 13px;
+  animation: abFeatherDriftB 30s ease-in-out infinite alternate;
+}
+
+html[data-theme="light"] body .ambient-layer::before {
+  opacity: 0.34;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='22' viewBox='0 0 48 22' fill='none'%3E%3Cpath d='M3 16C13 4 29 2 45 7C33 14 19 18 3 16Z' fill='%2338BDF8' fill-opacity='0.22'/%3E%3Cpath d='M5 15.5C17 10 29 8 42 7.5' stroke='%230284C7' stroke-opacity='0.30' stroke-width='0.8' stroke-linecap='round'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='16' viewBox='0 0 36 16' fill='none'%3E%3Cpath d='M2 12C10 3 22 2 34 5C25 11 14 14 2 12Z' fill='%23F472B6' fill-opacity='0.20'/%3E%3Cpath d='M4 11.5C13 7.5 22 6 31 5.5' stroke='%23EC4899' stroke-opacity='0.28' stroke-width='0.7' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+
+html[data-theme="light"] body .ambient-layer::after {
+  opacity: 0.24;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='14' viewBox='0 0 32 14' fill='none'%3E%3Cpath d='M2 10C9 2 20 1 30 5C22 10 12 12 2 10Z' fill='%230EA5E9' fill-opacity='0.22'/%3E%3C/svg%3E");
+}
+
+@keyframes abFeatherDriftA {
+  0%   { transform: translate3d(-12px, -10px, 0) rotate(-3deg); }
+  50%  { transform: translate3d(14px, 16px, 0) rotate(2deg); }
+  100% { transform: translate3d(-8px, 28px, 0) rotate(-1.5deg); }
+}
+
+@keyframes abFeatherDriftB {
+  0%   { transform: translate3d(12px, 14px, 0) rotate(2deg); }
+  50%  { transform: translate3d(-14px, -10px, 0) rotate(-2.5deg); }
+  100% { transform: translate3d(10px, -22px, 0) rotate(1.5deg); }
+}
+
+/* 3. Borderless Celestial Heartbeat Stage & Whisper-Thin Luminous Wing Arcs */
+html body .ecg-hero-stage {
+  gap: 14px;
+}
+
+html body .ecg-hero-canvas-wrap {
+  border-radius: 0;
+  background: radial-gradient(46% 48% at 50% 54%, rgba(125, 211, 252, 0.075), rgba(249, 168, 212, 0.035) 44%, transparent 72%);
+  overflow: visible;
+}
+
+html[data-theme="light"] body .ecg-hero-canvas-wrap {
+  background: radial-gradient(46% 48% at 50% 54%, rgba(56, 189, 248, 0.09), rgba(244, 114, 182, 0.045) 44%, transparent 72%);
+}
+
+/* Ultra-delicate symmetric wing hairlines framing the heartbeat */
+html body .ecg-hero-canvas-wrap::before,
+html body .ecg-hero-canvas-wrap::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  width: 96px;
+  height: 96px;
+  pointer-events: none;
+  background-repeat: no-repeat;
+  background-size: contain;
+  background-position: center;
+  opacity: 0.34;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' fill='none'%3E%3Cpath d='M88 58C68 56 48 44 30 26C22 18 16 14 10 11C17 24 26 37 42 48' stroke='%23BAE6FD' stroke-width='1.15' stroke-linecap='round'/%3E%3Cpath d='M84 64C64 64 44 56 26 42C19 36 14 32 9 27C16 39 25 50 40 58' stroke='%23F9A8D4' stroke-opacity='0.65' stroke-width='1.0' stroke-linecap='round'/%3E%3Cpath d='M78 70C60 72 44 68 28 60' stroke='%23E0F2FE' stroke-opacity='0.45' stroke-width='0.9' stroke-linecap='round'/%3E%3C/svg%3E");
+  animation: abWingBreatheL 5.2s ease-in-out infinite;
+}
+
+html[data-theme="light"] body .ecg-hero-canvas-wrap::before,
+html[data-theme="light"] body .ecg-hero-canvas-wrap::after {
+  opacity: 0.40;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' fill='none'%3E%3Cpath d='M88 58C68 56 48 44 30 26C22 18 16 14 10 11C17 24 26 37 42 48' stroke='%230284C7' stroke-opacity='0.52' stroke-width='1.15' stroke-linecap='round'/%3E%3Cpath d='M84 64C64 64 44 56 26 42C19 36 14 32 9 27C16 39 25 50 40 58' stroke='%23E879A9' stroke-opacity='0.50' stroke-width='1.0' stroke-linecap='round'/%3E%3Cpath d='M78 70C60 72 44 68 28 60' stroke='%2338BDF8' stroke-opacity='0.36' stroke-width='0.9' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+
+html body .ecg-hero-canvas-wrap::before {
+  left: -62px;
+  transform: translateY(-54%);
+}
+
+html body .ecg-hero-canvas-wrap::after {
+  right: -62px;
+  transform: translateY(-54%) scaleX(-1);
+  animation-name: abWingBreatheR;
+}
+
+@keyframes abWingBreatheL {
+  0%, 100% { transform: translateY(-54%) rotate(-1.5deg) scale(0.98); opacity: 0.24; }
+  50%      { transform: translateY(-57%) rotate(2deg) scale(1.02); opacity: 0.44; }
+}
+@keyframes abWingBreatheR {
+  0%, 100% { transform: translateY(-54%) scaleX(-1) rotate(-1.5deg) scale(0.98); opacity: 0.24; }
+  50%      { transform: translateY(-57%) scaleX(-1) rotate(2deg) scale(1.02); opacity: 0.44; }
+}
+
+@media (max-width: 820px) {
+  html body .ecg-hero-canvas-wrap::before,
+  html body .ecg-hero-canvas-wrap::after {
+    display: none;
+  }
+}
+
+/* Native True-Color Canvas Glow (zero hue-rotate distortion!) */
+html[data-theme="dark"] body #ecgHeroCanvas {
+  filter:
+    drop-shadow(0 0 7px rgba(125, 211, 252, 0.52))
+    drop-shadow(0 0 18px rgba(249, 168, 212, 0.26));
+}
+
+html[data-theme="light"] body #ecgHeroCanvas {
+  filter:
+    drop-shadow(0 2px 8px rgba(2, 132, 199, 0.22))
+    drop-shadow(0 0 10px rgba(232, 121, 169, 0.18));
+}
+
+html[data-theme="dark"] body #ecgMiniCanvas {
+  filter: drop-shadow(0 0 4px rgba(125, 211, 252, 0.55));
+}
+
+html[data-theme="light"] body #ecgMiniCanvas {
+  filter: drop-shadow(0 1px 3px rgba(2, 132, 199, 0.22));
+}
+
+/* 4. Poetic Title & Restrained Rotating Quote Inscription */
+html body .hero-title {
+  font-weight: 400;
+  font-size: 27px;
+  letter-spacing: 0.16em;
+  background: linear-gradient(112deg, #F8FAFC 10%, #BAE6FD 54%, #FBCFE8 94%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+html[data-theme="light"] body .hero-title {
+  background: linear-gradient(112deg, #0F1D35 12%, #0284C7 56%, #BE185D 96%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+html body .hero-quote-wrap {
+  gap: 7px;
+  margin-top: 2px;
+}
+
+html body .hero-quote-text {
+  font-family: "Songti SC", "STSong", "Noto Serif SC", "Hiragino Mincho ProN", Georgia, serif;
+  font-size: 14.5px;
+  font-weight: 400;
+  letter-spacing: 0.12em;
+  color: var(--text-soft);
+  text-shadow: 0 0 24px rgba(125, 211, 252, 0.18);
+}
+
+html[data-theme="light"] body .hero-quote-text {
+  color: rgba(15, 35, 68, 0.78);
+  text-shadow: none;
+}
+
+html body .hero-quote-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.26em;
+  color: var(--text-muted);
+  opacity: 0.74;
+}
+
+html body .hero-quote-meta::before,
+html body .hero-quote-meta::after {
+  content: "";
+  width: 22px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(186, 230, 253, 0.55), transparent);
+}
+
+html[data-theme="light"] body .hero-quote-meta::before,
+html[data-theme="light"] body .hero-quote-meta::after {
+  background: linear-gradient(90deg, transparent, rgba(2, 132, 199, 0.36), transparent);
+}
+
+html body .hero-quote-wrap:hover .hero-quote-text {
+  color: var(--text);
+}
+
+/* 5. Harmonized Option A Topbar & Piano-Key Crystal Glass Surfaces */
+html body .brand-dot,
+html body .synapse-pulse-dot {
+  background: var(--emerald);
+  box-shadow: 0 0 11px var(--emerald), 0 0 4px rgba(240, 249, 255, 0.85);
+}
+
+html body .icon-btn,
+html body .topbar-action-btn,
+html body .topbar-seg-group,
+html body .topbar-status-group,
+html body .vital-pill,
+html body .synapse-capsule,
+html body .settings-fab {
+  border-color: var(--border);
+  box-shadow:
+    0 6px 20px rgba(2, 8, 23, 0.16),
+    inset 0 1px 0 rgba(224, 242, 254, 0.14);
+}
+
+html[data-theme="light"] body .icon-btn,
+html[data-theme="light"] body .topbar-action-btn,
+html[data-theme="light"] body .topbar-seg-group,
+html[data-theme="light"] body .topbar-status-group,
+html[data-theme="light"] body .vital-pill,
+html[data-theme="light"] body .synapse-capsule,
+html[data-theme="light"] body .settings-fab {
+  box-shadow:
+    0 4px 16px rgba(14, 48, 96, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+html body .topbar-seg-btn.active,
+html body .topbar-status-btn.active {
+  background: linear-gradient(135deg, rgba(125, 211, 252, 0.18), rgba(249, 168, 212, 0.12));
+  color: var(--emerald);
+}
+
+html[data-theme="light"] body .topbar-seg-btn.active,
+html[data-theme="light"] body .topbar-status-btn.active {
+  background: linear-gradient(135deg, rgba(2, 132, 199, 0.12), rgba(232, 121, 169, 0.10));
+  color: var(--emerald);
+}
+
+html body .plugin-pill .dot {
+  background: var(--sky);
+  box-shadow: 0 0 8px var(--sky);
+}
+
+html body .bbb-shield {
+  background: var(--amber-dim);
+  border-color: rgba(253, 230, 138, 0.28);
+}
+
+html[data-theme="light"] body .bbb-shield {
+  border-color: rgba(217, 119, 6, 0.22);
+}
+
+/* Composer & Delivery Cards — Crystalline Calm */
+html body .composer-card {
+  border-radius: 22px;
+  border-color: var(--border-strong);
+  background: linear-gradient(180deg, rgba(16, 28, 52, 0.84), rgba(10, 18, 36, 0.88));
+  box-shadow:
+    var(--shadow-lg),
+    inset 0 1px 0 rgba(224, 242, 254, 0.20);
+  transition: border-color 0.28s ease, box-shadow 0.32s var(--spring);
+}
+
+html[data-theme="light"] body .composer-card {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(245, 250, 255, 0.92));
+  box-shadow:
+    var(--shadow-lg),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+html body .composer-card:focus-within {
+  border-color: rgba(125, 211, 252, 0.52);
+  box-shadow:
+    0 24px 64px rgba(2, 8, 23, 0.48),
+    0 0 0 3px rgba(125, 211, 252, 0.13),
+    inset 0 1px 0 rgba(240, 249, 255, 0.30);
+}
+
+html[data-theme="light"] body .composer-card:focus-within {
+  border-color: rgba(2, 132, 199, 0.40);
+  box-shadow:
+    0 20px 52px rgba(14, 48, 96, 0.12),
+    0 0 0 3px rgba(56, 189, 248, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+}
+
+html body .send-btn {
+  background: linear-gradient(135deg, #E0F2FE 0%, #7DD3FC 55%, #F9A8D4 100%);
+  color: #071428;
+  box-shadow: 0 4px 16px rgba(125, 211, 252, 0.36);
+}
+
+html[data-theme="light"] body .send-btn {
+  background: linear-gradient(135deg, #0EA5E9 0%, #0284C7 62%, #E879A9 100%);
+  color: #FFFFFF;
+  box-shadow: 0 4px 14px rgba(2, 132, 199, 0.28);
+}
+
+html body .send-btn:hover:not(:disabled) {
+  transform: scale(1.06);
+  box-shadow: 0 0 22px rgba(186, 230, 253, 0.62);
+}
+
+html body .glass-slide {
+  border-color: var(--border-strong);
+  box-shadow:
+    var(--shadow-lg),
+    inset 0 1px 0 rgba(224, 242, 254, 0.16);
+}
+
+html body .glass-slide blockquote {
+  border-left: 2.5px solid var(--emerald);
+  background: linear-gradient(90deg, rgba(125, 211, 252, 0.09), transparent 90%);
+  border-radius: 0 10px 10px 0;
+  padding: 8px 14px;
+}
+
+html body .stimulus-chip {
+  background: linear-gradient(135deg, rgba(125, 211, 252, 0.15), rgba(249, 168, 212, 0.10));
+  border-color: rgba(186, 230, 253, 0.26);
+}
+
+html[data-theme="light"] body .stimulus-chip {
+  background: linear-gradient(135deg, rgba(224, 242, 254, 0.82), rgba(252, 231, 243, 0.52));
+  border-color: rgba(2, 132, 199, 0.20);
+}
+
+html body .ghost-btn.primary {
+  background: linear-gradient(135deg, rgba(125, 211, 252, 0.20), rgba(249, 168, 212, 0.12));
+  border-color: rgba(125, 211, 252, 0.40);
+  color: var(--text);
+}
+
+html body .ghost-btn.primary:hover {
+  border-color: rgba(224, 242, 254, 0.68);
+  box-shadow: 0 0 14px rgba(125, 211, 252, 0.22);
+}
+
+html body .left-drawer,
+html body .synapse-drawer,
+html body .modal-panel {
+  border-color: var(--border-strong);
+  box-shadow:
+    var(--shadow-lg),
+    inset 0 1px 0 rgba(224, 242, 254, 0.14);
+}
+
+html body .nav-item.active {
+  background: linear-gradient(90deg, rgba(125, 211, 252, 0.16), rgba(249, 168, 212, 0.06));
+  border-color: rgba(125, 211, 252, 0.30);
+  color: var(--emerald);
+}
+
+html body .atp-fill {
+  background: linear-gradient(90deg, #7DD3FC, #F9A8D4);
+}
+
+html[data-theme="light"] body .atp-fill {
+  background: linear-gradient(90deg, #0284C7, #E879A9);
+}
+
+/* Accessibility: respect reduced-motion preference */
+@media (prefers-reduced-motion: reduce) {
+  html body .ambient-layer::before,
+  html body .ambient-layer::after,
+  html body .ecg-hero-canvas-wrap::before,
+  html body .ecg-hero-canvas-wrap::after {
+    animation: none !important;
+  }
+}

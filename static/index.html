@@ -72,27 +72,36 @@
     z-index: 0;
   }
 
-  /* Top Vital Bar */
+  /* Top Vital Bar — Option A: Balanced Segmented Glass */
   .topbar {
     position: fixed;
     top: 0; left: 0; right: 0;
-    height: 64px;
+    height: 60px;
     padding: 0 20px;
-    display: grid;
-    grid-template-columns: 1fr auto 1fr;
-    align-items: center;
-    z-index: 30;
-  }
-
-  .topbar-left {
     display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: 12px;
+    z-index: 30;
+    pointer-events: none;
+  }
+  .topbar > * {
+    pointer-events: auto;
+  }
+
+  .topbar-left,
+  .topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex-shrink: 0;
   }
 
   .icon-btn {
-    width: 36px; height: 36px;
-    border-radius: 12px;
+    width: 34px; height: 34px;
+    flex-shrink: 0;
+    border-radius: 10px;
     border: 1px solid var(--border);
     background: var(--bg-pill);
     backdrop-filter: blur(20px);
@@ -102,7 +111,7 @@
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    transition: all 0.22s var(--spring);
+    transition: all 0.2s var(--spring);
   }
   .icon-btn:hover {
     border-color: var(--border-strong);
@@ -111,61 +120,223 @@
   }
 
   .brand-mark {
-    display: flex;
+    display: inline-flex;
     align-items: center;
-    gap: 8px;
+    gap: 7px;
+    height: 34px;
+    padding: 0 8px 0 6px;
+    border-radius: 10px;
     font-weight: 500;
     letter-spacing: 0.02em;
-    font-size: 14px;
+    font-size: 13.5px;
     color: var(--text);
     cursor: pointer;
     user-select: none;
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: background 0.18s ease, opacity 0.18s ease;
+  }
+  .brand-mark:hover {
+    background: var(--bg-card);
   }
   .brand-dot {
     width: 7px; height: 7px;
+    flex-shrink: 0;
     border-radius: 50%;
     background: var(--emerald);
-    box-shadow: 0 0 12px var(--emerald);
+    box-shadow: 0 0 10px var(--emerald);
+  }
+  .brand-sep {
+    opacity: 0.36;
+    font-weight: 400;
+  }
+  .brand-kanji {
+    font-weight: 400;
+    opacity: 0.84;
+  }
+
+  .topbar-divider {
+    width: 1px;
+    height: 16px;
+    background: var(--border-strong);
+    opacity: 0.65;
+    flex-shrink: 0;
+    margin: 0 2px;
+  }
+
+  .topbar-action-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    height: 34px;
+    padding: 0 11px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--bg-pill);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    color: var(--text-soft);
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    flex-shrink: 0;
+    cursor: pointer;
+    transition: all 0.2s var(--spring);
+  }
+  .topbar-action-btn svg {
+    flex-shrink: 0;
+    opacity: 0.82;
+  }
+  .topbar-action-btn:hover {
+    border-color: var(--border-strong);
+    color: var(--text);
+    transform: translateY(-1px);
+  }
+  .topbar-action-btn:hover svg {
+    opacity: 1;
+  }
+
+  /* Unified Segmented Glass Bar (Workspace & Kernel Status) */
+  .topbar-seg-group,
+  .topbar-status-group {
+    display: inline-flex;
+    align-items: center;
+    height: 34px;
+    padding: 3px;
+    gap: 2px;
+    border-radius: 11px;
+    background: var(--bg-pill);
+    border: 1px solid var(--border);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04);
+    flex-shrink: 0;
+  }
+
+  .topbar-seg-btn,
+  .topbar-status-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5.5px;
+    height: 26px;
+    padding: 0 9px;
+    border-radius: 8px;
+    border: none;
+    background: transparent;
+    color: var(--text-soft);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 450;
+    line-height: 1;
+    white-space: nowrap;
+    flex-shrink: 0;
+    cursor: pointer;
+    transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+  }
+  .topbar-seg-btn svg,
+  .topbar-status-btn svg {
+    flex-shrink: 0;
+    opacity: 0.76;
+    transition: opacity 0.18s ease;
+  }
+  .topbar-seg-btn:hover,
+  .topbar-status-btn:hover {
+    background: var(--bg-card);
+    color: var(--text);
+  }
+  .topbar-seg-btn:hover svg,
+  .topbar-status-btn:hover svg {
+    opacity: 1;
+  }
+  .topbar-seg-btn.active,
+  .topbar-status-btn.active {
+    background: var(--emerald-dim);
+    color: var(--emerald);
+    font-weight: 500;
+  }
+  .topbar-seg-btn.active svg,
+  .topbar-status-btn.active svg {
+    opacity: 1;
+  }
+
+  .seg-sep {
+    width: 1px;
+    height: 14px;
+    background: var(--border);
+    flex-shrink: 0;
+    opacity: 0.9;
+  }
+
+  .seg-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 17px;
+    padding: 0 5px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
+    font-weight: 500;
+    background: var(--border);
+    color: var(--text-muted);
+    line-height: 1;
+    flex-shrink: 0;
+  }
+  .topbar-seg-btn.active .seg-count {
+    background: rgba(52, 211, 153, 0.22);
+    color: var(--emerald);
   }
 
   .plugin-pill {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 5px 11px;
-    border-radius: 999px;
     font-size: 12px;
     color: var(--text-soft);
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    backdrop-filter: blur(20px);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .plugin-pill .btn-label {
+    max-width: 112px;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .plugin-pill .dot {
-    width: 6px; height: 6px; border-radius: 50%; background: var(--sky);
+    width: 6px; height: 6px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background: var(--sky);
+    box-shadow: 0 0 8px var(--sky);
   }
 
-  /* Center Vital Pill (Dock target for ECG) */
+  /* Center Vital Pill (Dock target for ECG — floats cleanly without squeezing sides) */
   .vital-pill {
+    position: absolute;
+    left: 50%;
     display: flex;
     align-items: center;
-    gap: 12px;
-    height: 40px;
-    padding: 4px 14px 4px 10px;
+    gap: 10px;
+    height: 36px;
+    padding: 4px 13px 4px 9px;
     border-radius: 999px;
     background: var(--bg-pill);
     border: 1px solid var(--border);
     backdrop-filter: blur(20px);
     -webkit-backdrop-filter: blur(20px);
-    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22);
+    box-shadow: 0 8px 26px rgba(0, 0, 0, 0.16);
     cursor: pointer;
     transition: all 0.55s var(--spring);
     opacity: 0;
-    transform: translateY(-14px) scale(0.92);
+    transform: translateX(-50%) translateY(-14px) scale(0.92);
     pointer-events: none;
+    white-space: nowrap;
   }
   body.state-active .vital-pill {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateX(-50%) translateY(0) scale(1);
     pointer-events: auto;
   }
   .vital-pill:hover {
@@ -173,28 +344,30 @@
   }
 
   .vital-ecg-slot {
-    width: 112px;
-    height: 28px;
+    width: 104px;
+    height: 26px;
     position: relative;
+    flex-shrink: 0;
   }
   .vital-divider {
     width: 1px;
-    height: 16px;
+    height: 15px;
     background: var(--border-strong);
+    flex-shrink: 0;
   }
   .atp-meter {
     display: flex;
     flex-direction: column;
     gap: 3px;
-    min-width: 108px;
+    min-width: 96px;
   }
   .atp-text {
-    font-size: 11px;
+    font-size: 10.5px;
     font-variant-numeric: tabular-nums;
     color: var(--text-soft);
     display: flex;
     justify-content: space-between;
-    gap: 8px;
+    gap: 6px;
   }
   .atp-track {
     width: 100%;
@@ -211,33 +384,56 @@
     transition: width 0.35s var(--spring), background 0.3s ease;
   }
 
-  .topbar-right {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 10px;
-  }
-
   /* BBB Shield */
   .bbb-shield {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
-    height: 36px;
-    padding: 0 13px;
-    border-radius: 999px;
+    justify-content: center;
+    gap: 6px;
+    height: 34px;
+    padding: 0 12px;
+    border-radius: 10px;
     background: var(--amber-dim);
-    border: 1px solid rgba(251, 191, 36, 0.28);
+    border: 1px solid rgba(251, 191, 36, 0.26);
     color: var(--amber);
+    font-family: inherit;
     font-size: 12px;
     font-weight: 500;
+    white-space: nowrap;
+    flex-shrink: 0;
     cursor: pointer;
     backdrop-filter: blur(20px);
-    transition: all 0.22s var(--spring);
+    -webkit-backdrop-filter: blur(20px);
+    transition: all 0.2s var(--spring);
+  }
+  .bbb-shield svg {
+    flex-shrink: 0;
   }
   .bbb-shield:hover {
-    background: rgba(251, 191, 36, 0.2);
+    background: rgba(251, 191, 36, 0.18);
     transform: translateY(-1px);
+  }
+
+  /* Responsive Topbar Graceful Compaction (never wraps, never squishes dots) */
+  @media (max-width: 1140px) {
+    .topbar { padding: 0 14px; }
+    .brand-sep, .brand-kanji { display: none; }
+    .vital-ecg-slot { width: 82px; }
+    .atp-meter { min-width: 78px; }
+  }
+  @media (max-width: 940px) {
+    #topNewChatBtn .btn-label,
+    #liveCanvasToggleBtn .btn-label { display: none; }
+    #topNewChatBtn { width: 34px; padding: 0; }
+    .topbar-divider { display: none; }
+    .bbb-shield { padding: 0 10px; }
+    body.state-active .vital-pill { top: 54px; height: 30px; padding: 3px 11px 3px 8px; }
+  }
+  @media (max-width: 720px) {
+    #brainTopoBtn .btn-label,
+    #bbbBtn .btn-label { display: none; }
+    #bbbBtn { width: 34px; padding: 0; }
+    .topbar-seg-btn, .topbar-status-btn { padding: 0 7px; }
   }
 
   /* Collapsible Luma Synapse Capsule */
@@ -314,8 +510,8 @@
     display: block;
   }
   #ecgMiniCanvas {
-    width: 112px;
-    height: 28px;
+    width: 100%;
+    height: 100%;
     display: block;
   }
 
@@ -326,10 +522,44 @@
     color: var(--text);
   }
   .hero-sub {
-    font-size: 14px;
+    font-size: 13.5px;
     color: var(--text-muted);
     letter-spacing: 0.04em;
     animation: breathe 3.8s ease-in-out infinite;
+    text-align: center;
+  }
+  .hero-quote-wrap {
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    max-width: min(520px, 84vw);
+    text-align: center;
+    pointer-events: auto;
+    cursor: pointer;
+    user-select: none;
+    transition: opacity 0.55s ease, transform 0.55s var(--spring);
+  }
+  .hero-quote-wrap.active {
+    display: flex;
+  }
+  .hero-quote-wrap.fading {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  .hero-quote-text {
+    font-size: 14px;
+    font-weight: 400;
+    letter-spacing: 0.1em;
+    line-height: 1.6;
+    color: var(--text-soft);
+  }
+  .hero-quote-meta {
+    font-size: 10.5px;
+    letter-spacing: 0.24em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    opacity: 0.72;
   }
   @keyframes breathe {
     0%, 100% { opacity: 0.55; }
@@ -1329,26 +1559,49 @@
   </div>
   <div class="ambient-layer"></div>
 
-  <!-- Top Vital Bar -->
+  <!-- Top Vital Bar — Option A: Balanced Segmented Glass -->
   <header class="topbar">
     <div class="topbar-left">
-      <button class="icon-btn" id="drawerToggleBtn" title="项目与对话抽屉">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-          <line x1="4" y1="9" x2="20" y2="9"></line>
-          <line x1="4" y1="15" x2="20" y2="15"></line>
+      <button class="icon-btn" id="drawerToggleBtn" title="项目与对话抽屉" aria-label="项目与对话抽屉">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+          <line x1="4" y1="8.5" x2="20" y2="8.5"></line>
+          <line x1="4" y1="15.5" x2="16" y2="15.5"></line>
         </svg>
       </button>
+
       <div class="brand-mark" id="resetHeroBtn" title="回到静息心跳态">
         <span class="brand-dot"></span>
-        <span>Kanade · 奏</span>
+        <span class="brand-name">Kanade</span>
+        <span class="brand-sep">·</span>
+        <span class="brand-kanji">奏</span>
       </div>
-      <button class="ghost-btn" id="topNewChatBtn" style="padding:4px 10px;font-size:12px;" title="开启全新对话并重置工作记忆">＋ 新建对话</button>
-      <button class="ghost-btn" id="notebookDrawerBtn" style="padding:4px 10px;font-size:12px;border-color:rgba(56,189,248,0.35);" title="打开 Notebook 项目资料源、对话导入、笔记与 MEMORY.md">📚 资料舱 <span id="nbSourceCountBadge" style="opacity:0.8;">(0)</span></button>
-      <button class="ghost-btn" id="brainTopoBtn" style="padding:4px 10px;font-size:12px;border-color:rgba(52,211,153,0.35);" title="配置动态拓扑基本大脑与双轨本地进化">🧠 <span id="brainModeBadge">动态大脑</span></button>
-      <button class="ghost-btn" id="liveCanvasToggleBtn" style="padding:4px 10px;font-size:12px;" title="打开/收起右侧 Live Canvas 实时互动画布（Vibe Coding）">⚡ 画布</button>
-      <div class="plugin-pill" id="activePluginBadge" style="cursor:pointer;" title="点击打开双轨质粒与插件工坊">
-        <span class="dot"></span>
-        <span id="activePluginLabel">质粒自动唤醒</span>
+
+      <span class="topbar-divider" aria-hidden="true"></span>
+
+      <button class="topbar-action-btn" id="topNewChatBtn" type="button" title="开启全新对话并重置工作记忆">
+        <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <line x1="12" y1="5" x2="12" y2="19"></line>
+          <line x1="5" y1="12" x2="19" y2="12"></line>
+        </svg>
+        <span class="btn-label">新对话</span>
+      </button>
+
+      <div class="topbar-seg-group" role="group" aria-label="工作区面板">
+        <button class="topbar-seg-btn" id="notebookDrawerBtn" type="button" title="打开 Notebook 项目资料源、对话导入、笔记与 MEMORY.md">
+          <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"></path>
+          </svg>
+          <span class="btn-label">资料舱</span>
+          <span class="seg-count" id="nbSourceCountBadge">0</span>
+        </button>
+        <span class="seg-sep" aria-hidden="true"></span>
+        <button class="topbar-seg-btn" id="liveCanvasToggleBtn" type="button" title="打开/收起右侧 Live Canvas 实时互动画布（Vibe Coding）">
+          <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="3"></rect>
+            <line x1="15" y1="3" x2="15" y2="21"></line>
+          </svg>
+          <span class="btn-label">画布</span>
+        </button>
       </div>
     </div>
 
@@ -1368,11 +1621,30 @@
     </div>
 
     <div class="topbar-right">
-      <button class="bbb-shield" id="bbbBtn" title="血脑屏障 · 管理私密与共享记忆">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <div class="topbar-status-group" role="group" aria-label="大脑与质粒状态">
+        <button class="topbar-status-btn" id="brainTopoBtn" type="button" title="配置动态拓扑基本大脑与双轨本地进化">
+          <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="5" r="2.2"></circle>
+            <circle cx="5.5" cy="17.5" r="2.2"></circle>
+            <circle cx="18.5" cy="17.5" r="2.2"></circle>
+            <line x1="10.9" y1="7" x2="6.6" y2="15.5"></line>
+            <line x1="13.1" y1="7" x2="17.4" y2="15.5"></line>
+            <line x1="7.7" y1="17.5" x2="16.3" y2="17.5"></line>
+          </svg>
+          <span class="btn-label" id="brainModeBadge">动态大脑</span>
+        </button>
+        <span class="seg-sep" aria-hidden="true"></span>
+        <button class="topbar-status-btn plugin-pill" id="activePluginBadge" type="button" title="点击打开双轨质粒与插件工坊（质粒自动唤醒 · SkillRL）">
+          <span class="dot"></span>
+          <span class="btn-label" id="activePluginLabel">SkillRL</span>
+        </button>
+      </div>
+
+      <button class="bbb-shield" id="bbbBtn" type="button" title="血脑屏障 · 管理私密与共享记忆">
+        <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
         </svg>
-        <span id="bbbLabel">BBB 锁定</span>
+        <span class="btn-label" id="bbbLabel">BBB 锁定</span>
       </button>
     </div>
   </header>
@@ -1390,7 +1662,11 @@
       <canvas id="ecgHeroCanvas" width="1360" height="300"></canvas>
     </div>
     <div class="hero-title">Kanade · 奏</div>
-    <div class="hero-sub">My Soul, Your Beats · 动态拓扑大脑 · Notebook 知识舱 · 学习与 Vibe Coding</div>
+    <div class="hero-sub" id="heroSubDefault">My Soul, Your Beats · 动态拓扑大脑 · Notebook 知识舱 · 学习与 Vibe Coding</div>
+    <div class="hero-quote-wrap" id="heroQuoteWrap" title="点击切换下一句">
+      <div class="hero-quote-text" id="heroQuoteText"></div>
+      <div class="hero-quote-meta" id="heroQuoteMeta"></div>
+    </div>
   </section>
 
   <!-- Main Stage: Single Purified Glass Slide -->
@@ -2390,6 +2666,50 @@
   };
 
   // ---------------- 60fps Phosphor Persistence ECG Engine ----------------
+  const THEME_VISUAL_HOOKS = {
+    heartWave: false,
+    heartEvery: 3,
+    strokeColor: '',
+    heartColor: '',
+    quotes: [],
+    quoteIndex: 0,
+    quoteTimer: null,
+  };
+
+  function stripCssQuotes(val) {
+    const s = String(val || '').trim();
+    if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+      return s.slice(1, -1).replace(/\\"/g, '"').replace(/\\'/g, "'");
+    }
+    return s;
+  }
+
+  function parseHexRgb(hex) {
+    const clean = String(hex || '#34D399').trim().replace('#', '');
+    if (clean.length === 3) {
+      return [
+        parseInt(clean[0] + clean[0], 16) || 0,
+        parseInt(clean[1] + clean[1], 16) || 0,
+        parseInt(clean[2] + clean[2], 16) || 0,
+      ];
+    }
+    return [
+      parseInt(clean.slice(0, 2), 16) || 0,
+      parseInt(clean.slice(2, 4), 16) || 0,
+      parseInt(clean.slice(4, 6), 16) || 0,
+    ];
+  }
+
+  function mixHexRgba(hexA, hexB, t, alpha) {
+    const a = parseHexRgb(hexA);
+    const b = parseHexRgb(hexB);
+    const k = Math.max(0, Math.min(1, t));
+    const r = Math.round(a[0] + (b[0] - a[0]) * k);
+    const g = Math.round(a[1] + (b[1] - a[1]) * k);
+    const bl = Math.round(a[2] + (b[2] - a[2]) * k);
+    return `rgba(${r}, ${g}, ${bl}, ${alpha.toFixed(3)})`;
+  }
+
   function ecgSample(phase) {
     // Realistic P-QRS-T synthetic cardiac potential for phase in [0, 1)
     let v = 0;
@@ -2406,16 +2726,72 @@
     return v;
   }
 
+  // Single-stroke symmetric calligraphic heart curve (golden-ratio width:height balance)
+  const HEART_BEZIER_SEGS = [
+    { w: 0.11, hf0: 0.0, hf1: 0.35, pts: [[-1.30, 0.0], [-0.88, 0.0], [-0.36, 0.08], [0.0, 0.32]] },
+    { w: 0.195, hf0: 0.35, hf1: 1.0, pts: [[0.0, 0.32], [-0.52, 0.04], [-1.02, -0.32], [-0.78, -0.72]] },
+    { w: 0.195, hf0: 1.0, hf1: 1.0, pts: [[-0.78, -0.72], [-0.52, -1.04], [-0.12, -0.90], [0.0, -0.44]] },
+    { w: 0.195, hf0: 1.0, hf1: 1.0, pts: [[0.0, -0.44], [0.12, -0.90], [0.52, -1.04], [0.78, -0.72]] },
+    { w: 0.195, hf0: 1.0, hf1: 0.35, pts: [[0.78, -0.72], [1.02, -0.32], [0.52, 0.04], [0.0, 0.32]] },
+    { w: 0.11, hf0: 0.35, hf1: 0.0, pts: [[0.0, 0.32], [0.36, 0.08], [0.88, 0.0], [1.30, 0.0]] },
+  ];
+
+  function sampleHeartCurve(u) {
+    let acc = 0;
+    const clamped = Math.max(0, Math.min(1, u));
+    for (let i = 0; i < HEART_BEZIER_SEGS.length; i++) {
+      const seg = HEART_BEZIER_SEGS[i];
+      const next = acc + seg.w;
+      if (clamped <= next || i === HEART_BEZIER_SEGS.length - 1) {
+        const t = Math.max(0, Math.min(1, (clamped - acc) / seg.w));
+        const inv = 1 - t;
+        const [p0, p1, p2, p3] = seg.pts;
+        const x = inv ** 3 * p0[0] + 3 * inv ** 2 * t * p1[0] + 3 * inv * t ** 2 * p2[0] + t ** 3 * p3[0];
+        const y = inv ** 3 * p0[1] + 3 * inv ** 2 * t * p1[1] + 3 * inv * t ** 2 * p2[1] + t ** 3 * p3[1];
+        const hf = seg.hf0 + (seg.hf1 - seg.hf0) * t;
+        return { x, y, hf };
+      }
+      acc = next;
+    }
+    return { x: 1.30, y: 0, hf: 0 };
+  }
+
   class PhosphorECG {
     constructor(canvas, opts = {}) {
       this.canvas = canvas;
       this.ctx = canvas.getContext('2d');
       this.lineWidth = opts.lineWidth || 2.4;
       this.speed = opts.speed || 2.6;
+      this.allowHeart = opts.allowHeart !== false;
+      this.allowSparkles = Boolean(opts.allowSparkles);
       this.points = [];
+      this.sparkles = [];
       this.headX = 0;
       this.phase = 0;
+      this.beatIndex = 0;
+      this.pendingHeart = false;
+      this.heartActive = false;
+      this.heartAnchorX = 0;
+      this.heartSpanPx = 120;
+      this.heartSparkleStage = 0;
       this.lastTs = performance.now();
+    }
+
+    spawnSparkles(x, y, hexColor, count = 2) {
+      if (!this.allowSparkles) return;
+      for (let i = 0; i < count; i++) {
+        this.sparkles.push({
+          x: x + (Math.random() - 0.5) * 14,
+          y: y + (Math.random() - 0.5) * 10,
+          vx: (Math.random() - 0.5) * 14,
+          vy: -(12 + Math.random() * 18),
+          r: 1.5 + Math.random() * 1.5,
+          life: 1.0,
+          decay: 0.55 + Math.random() * 0.35,
+          color: hexColor,
+        });
+      }
+      if (this.sparkles.length > 24) this.sparkles.splice(0, this.sparkles.length - 24);
     }
 
     draw(ts, bpm, amp, hexColor) {
@@ -2423,22 +2799,84 @@
       this.lastTs = ts;
       const w = this.canvas.width;
       const h = this.canvas.height;
-      const midY = h * 0.56;
-      const scaleY = h * 0.34 * amp;
+      const midY = h * 0.58;
+      const scaleY = h * 0.33 * amp;
+
+      const useHeart = this.allowHeart && THEME_VISUAL_HOOKS.heartWave;
+      const baseStrokeHex = (useHeart && state.ecg.color === 'emerald' && THEME_VISUAL_HOOKS.strokeColor)
+        ? THEME_VISUAL_HOOKS.strokeColor
+        : hexColor;
+      const heartAccentHex = (useHeart && THEME_VISUAL_HOOKS.heartColor) ? THEME_VISUAL_HOOKS.heartColor : baseStrokeHex;
 
       const beatsPerSec = bpm / 60;
-      const stepPx = this.speed * (w / 680) * (dt * 60);
-      const subSteps = Math.max(1, Math.ceil(stepPx));
+      const pxPerSec = this.speed * (w / 680) * 60;
+      const stepPx = pxPerSec * dt;
+      const subSteps = Math.max(1, Math.ceil(stepPx * (this.heartActive ? 2.2 : 1.0)));
+
+      const heartStartPhase = 0.20;
+      const heartEndPhase = 0.64;
+      const heartPhaseSpan = heartEndPhase - heartStartPhase;
 
       for (let i = 0; i < subSteps; i++) {
-        this.phase = (this.phase + (beatsPerSec * dt) / subSteps) % 1;
+        const prevPhase = this.phase;
+        this.phase += (beatsPerSec * dt) / subSteps;
+        if (this.phase >= 1) {
+          this.phase %= 1;
+          this.beatIndex += 1;
+          this.heartActive = false;
+          this.heartSparkleStage = 0;
+          if (useHeart && (this.beatIndex % THEME_VISUAL_HOOKS.heartEvery === 1)) {
+            this.pendingHeart = true;
+          }
+        }
+
+        const prevHeadX = this.headX;
         this.headX = (this.headX + stepPx / subSteps) % w;
-        const y = midY - ecgSample(this.phase) * scaleY;
-        this.points.push({ x: this.headX, y, born: ts });
+        const wrapped = this.headX < prevHeadX;
+        if (wrapped) {
+          this.heartActive = false;
+        }
+
+        // Trigger heart beat cleanly only if full heart fits inside canvas without edge clipping
+        if (useHeart && this.pendingHeart && !this.heartActive && prevPhase < heartStartPhase && this.phase >= heartStartPhase) {
+          const estSpan = Math.max(68 * (w / 1360), (heartPhaseSpan / Math.max(0.4, beatsPerSec)) * pxPerSec);
+          if (this.headX > w * 0.08 && this.headX + estSpan < w * 0.90) {
+            this.heartActive = true;
+            this.pendingHeart = false;
+            this.heartAnchorX = this.headX;
+            this.heartSpanPx = estSpan;
+            this.heartSparkleStage = 0;
+          }
+        }
+
+        let px = this.headX;
+        let py = midY - ecgSample(this.phase) * scaleY;
+        let heartFactor = 0;
+
+        if (this.heartActive && this.phase >= heartStartPhase && this.phase <= heartEndPhase) {
+          const u = (this.phase - heartStartPhase) / heartPhaseSpan;
+          const pt = sampleHeartCurve(u);
+          const heartRadiusY = Math.min(scaleY * 0.88, this.heartSpanPx * 0.45);
+          const heartHalfW = this.heartSpanPx * 0.5;
+          px = this.heartAnchorX + heartHalfW + (pt.x / 1.30) * heartHalfW;
+          py = midY + pt.y * heartRadiusY;
+          heartFactor = pt.hf;
+          if (this.allowSparkles && this.heartSparkleStage === 0 && u >= 0.50) {
+            this.heartSparkleStage = 1;
+            this.spawnSparkles(px, py - 6, heartAccentHex, 2);
+          } else if (this.allowSparkles && this.heartSparkleStage === 1 && u >= 0.86) {
+            this.heartSparkleStage = 2;
+            this.spawnSparkles(px, py - 4, baseStrokeHex, 2);
+          }
+        } else if (this.heartActive && this.phase > heartEndPhase) {
+          this.heartActive = false;
+        }
+
+        this.points.push({ x: px, y: py, born: ts, wrap: wrapped, hf: heartFactor });
       }
 
       // Keep ~3.2 seconds of phosphor trail
-      const lifeMs = 3000;
+      const lifeMs = 3100;
       while (this.points.length && ts - this.points[0].born > lifeMs) {
         this.points.shift();
       }
@@ -2447,36 +2885,74 @@
       ctx.clearRect(0, 0, w, h);
 
       // Subtle baseline
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.12)';
+      ctx.strokeStyle = useHeart ? mixHexRgba(baseStrokeHex, heartAccentHex, 0.2, 0.14) : 'rgba(148, 163, 184, 0.12)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(0, midY);
       ctx.lineTo(w, midY);
       ctx.stroke();
 
-      // Draw phosphor trail segments with smooth opacity decay
+      // Draw phosphor trail segments with smooth opacity decay & luminous heart glow
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       for (let i = 1; i < this.points.length; i++) {
         const p0 = this.points[i - 1];
         const p1 = this.points[i];
-        if (p1.x < p0.x) continue; // wrap break
+        if (p1.wrap) continue;
         const age = (ts - p1.born) / lifeMs;
-        const alpha = Math.max(0, Math.pow(1 - age, 1.8));
-        ctx.strokeStyle = hexToRgba(hexColor, alpha * 0.95);
-        ctx.lineWidth = this.lineWidth;
+        const alpha = Math.max(0, Math.pow(1 - age, 1.75));
+        const hf = p1.hf || 0;
+
+        if (hf > 0.12 && useHeart) {
+          // Soft pearlescent outer halo on the heart contour
+          ctx.strokeStyle = mixHexRgba(baseStrokeHex, heartAccentHex, hf, alpha * 0.22);
+          ctx.lineWidth = this.lineWidth * 2.8;
+          ctx.beginPath();
+          ctx.moveTo(p0.x, p0.y);
+          ctx.lineTo(p1.x, p1.y);
+          ctx.stroke();
+        }
+
+        ctx.strokeStyle = hf > 0
+          ? mixHexRgba(baseStrokeHex, heartAccentHex, hf, alpha * 0.96)
+          : hexToRgba(baseStrokeHex, alpha * 0.95);
+        ctx.lineWidth = hf > 0.35 ? this.lineWidth * 1.08 : this.lineWidth;
         ctx.beginPath();
         ctx.moveTo(p0.x, p0.y);
         ctx.lineTo(p1.x, p1.y);
         ctx.stroke();
       }
 
+      // Delicate rising starlight sparkles when tracing the heart
+      if (this.sparkles.length) {
+        for (let i = this.sparkles.length - 1; i >= 0; i--) {
+          const sp = this.sparkles[i];
+          sp.x += sp.vx * dt;
+          sp.y += sp.vy * dt;
+          sp.life -= sp.decay * dt;
+          if (sp.life <= 0) {
+            this.sparkles.splice(i, 1);
+            continue;
+          }
+          const a = Math.sin(sp.life * Math.PI) * 0.85;
+          ctx.save();
+          ctx.fillStyle = hexToRgba(sp.color, a);
+          ctx.shadowColor = sp.color;
+          ctx.shadowBlur = 8;
+          ctx.beginPath();
+          ctx.arc(sp.x, sp.y, sp.r * (0.5 + 0.5 * sp.life), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
       // Glowing phosphor scanning tip
       if (this.points.length) {
         const tip = this.points[this.points.length - 1];
+        const tipGlow = (tip.hf && tip.hf > 0.35) ? heartAccentHex : baseStrokeHex;
         ctx.save();
-        ctx.shadowColor = hexColor;
-        ctx.shadowBlur = 14;
+        ctx.shadowColor = tipGlow;
+        ctx.shadowBlur = tip.hf > 0.35 ? 18 : 14;
         ctx.fillStyle = '#FFFFFF';
         ctx.beginPath();
         ctx.arc(tip.x, tip.y, this.lineWidth * 1.15, 0, Math.PI * 2);
@@ -2488,7 +2964,7 @@
     drawFlatline(hexColor = '#64748B') {
       const w = this.canvas.width;
       const h = this.canvas.height;
-      const midY = h * 0.56;
+      const midY = h * 0.58;
       const ctx = this.ctx;
       ctx.clearRect(0, 0, w, h);
       ctx.strokeStyle = hexToRgba(hexColor, 0.55);
@@ -2501,16 +2977,96 @@
   }
 
   function hexToRgba(hex, a) {
-    const clean = hex.replace('#', '');
-    const r = parseInt(clean.slice(0, 2), 16);
-    const g = parseInt(clean.slice(2, 4), 16);
-    const b = parseInt(clean.slice(4, 6), 16);
+    const [r, g, b] = parseHexRgb(hex);
     return `rgba(${r}, ${g}, ${b}, ${a.toFixed(3)})`;
   }
 
-  const heroECG = new PhosphorECG(document.getElementById('ecgHeroCanvas'), { lineWidth: 3.0, speed: 3.2 });
-  const miniECG = new PhosphorECG(document.getElementById('ecgMiniCanvas'), { lineWidth: 2.0, speed: 2.2 });
+  const heroECG = new PhosphorECG(document.getElementById('ecgHeroCanvas'), { lineWidth: 3.0, speed: 3.1, allowHeart: true, allowSparkles: true });
+  const miniECG = new PhosphorECG(document.getElementById('ecgMiniCanvas'), { lineWidth: 2.0, speed: 2.2, allowHeart: true, allowSparkles: false });
   const leadECGs = {};
+
+  function renderCurrentHeroQuote(instant = false) {
+    const wrap = document.getElementById('heroQuoteWrap');
+    const textEl = document.getElementById('heroQuoteText');
+    const metaEl = document.getElementById('heroQuoteMeta');
+    const subEl = document.getElementById('heroSubDefault');
+    if (!wrap || !textEl || !metaEl) return;
+
+    const quotes = THEME_VISUAL_HOOKS.quotes;
+    if (!quotes.length) {
+      wrap.classList.remove('active', 'fading');
+      if (subEl) subEl.style.display = '';
+      return;
+    }
+
+    if (subEl) subEl.style.display = 'none';
+    wrap.classList.add('active');
+    const raw = quotes[THEME_VISUAL_HOOKS.quoteIndex % quotes.length] || '';
+    const [line, meta] = raw.split('|').map(s => (s || '').trim());
+
+    const commit = () => {
+      textEl.textContent = line || '';
+      metaEl.textContent = meta || '';
+      wrap.classList.remove('fading');
+    };
+
+    if (instant) {
+      commit();
+    } else {
+      wrap.classList.add('fading');
+      clearTimeout(renderCurrentHeroQuote._swap);
+      renderCurrentHeroQuote._swap = setTimeout(commit, 420);
+    }
+  }
+
+  function syncThemeVisualHooks() {
+    const cs = getComputedStyle(document.documentElement);
+    const heartFlag = stripCssQuotes(cs.getPropertyValue('--ecg-heart-wave')).toLowerCase();
+    const prevHeart = THEME_VISUAL_HOOKS.heartWave;
+    THEME_VISUAL_HOOKS.heartWave = (heartFlag === '1' || heartFlag === 'true' || heartFlag === 'heart');
+    const every = parseInt(stripCssQuotes(cs.getPropertyValue('--ecg-heart-every')), 10);
+    THEME_VISUAL_HOOKS.heartEvery = (!Number.isNaN(every) && every >= 1) ? every : 3;
+    THEME_VISUAL_HOOKS.strokeColor = stripCssQuotes(cs.getPropertyValue('--ecg-stroke-color'));
+    THEME_VISUAL_HOOKS.heartColor = stripCssQuotes(cs.getPropertyValue('--ecg-heart-color'));
+
+    // Trigger an immediate heart on next beat when switching on so the user sees it right away
+    if (THEME_VISUAL_HOOKS.heartWave && !prevHeart) {
+      heroECG.pendingHeart = true;
+      miniECG.pendingHeart = true;
+    }
+
+    // Collect declarative poetic quotes (--theme-quote-1 .. --theme-quote-8)
+    const quotes = [];
+    for (let i = 1; i <= 8; i++) {
+      const q = stripCssQuotes(cs.getPropertyValue(`--theme-quote-${i}`));
+      if (q) quotes.push(q);
+    }
+    const sig = quotes.join('\n');
+    const prevSig = THEME_VISUAL_HOOKS.quotes.join('\n');
+    THEME_VISUAL_HOOKS.quotes = quotes;
+
+    if (sig !== prevSig) {
+      clearInterval(THEME_VISUAL_HOOKS.quoteTimer);
+      THEME_VISUAL_HOOKS.quoteTimer = null;
+      THEME_VISUAL_HOOKS.quoteIndex = 0;
+      renderCurrentHeroQuote(true);
+      if (quotes.length > 1) {
+        THEME_VISUAL_HOOKS.quoteTimer = setInterval(() => {
+          if (!document.body.classList.contains('state-active')) {
+            THEME_VISUAL_HOOKS.quoteIndex = (THEME_VISUAL_HOOKS.quoteIndex + 1) % THEME_VISUAL_HOOKS.quotes.length;
+            renderCurrentHeroQuote(false);
+          }
+        }, 8800);
+      }
+    }
+  }
+
+  document.getElementById('heroQuoteWrap')?.addEventListener('click', () => {
+    if (THEME_VISUAL_HOOKS.quotes.length > 1) {
+      THEME_VISUAL_HOOKS.quoteIndex = (THEME_VISUAL_HOOKS.quoteIndex + 1) % THEME_VISUAL_HOOKS.quotes.length;
+      renderCurrentHeroQuote(false);
+    }
+  });
 
   function isLeadOffline(nid) {
     const info = (state.nodesStatus?.nodes || {})[nid] || {};
@@ -2606,6 +3162,7 @@
   function applyExternalThemeCSS(cssText) {
     const el = document.getElementById('externalThemeStyle');
     if (el) el.textContent = cssText || '';
+    requestAnimationFrame(syncThemeVisualHooks);
   }
 
   // ---------------- Bootstrap & Rendering ----------------
@@ -2662,6 +3219,7 @@
 
   function applyTheme(theme) {
     document.documentElement.setAttribute('data-theme', theme === 'light' ? 'light' : 'dark');
+    requestAnimationFrame(syncThemeVisualHooks);
   }
 
   function renderPlugins() {
@@ -2669,11 +3227,21 @@
     const hasLocalOnly = mounted.some(s => s.bbb_scope === 'local_only');
     const dot = document.getElementById('plusLocalDot');
     if (dot) dot.classList.toggle('show', hasLocalOnly);
+    const badgeBtn = document.getElementById('activePluginBadge');
+    const labelEl = document.getElementById('activePluginLabel');
     if (mounted.length > 0) {
-      const label = (hasLocalOnly ? '🔒 ' : '🧬 ') + mounted.map(s => s.name).join(' + ');
-      document.getElementById('activePluginLabel').textContent = label.slice(0, 26);
+      const fullLabel = mounted.map(s => s.name).join(' + ');
+      if (labelEl) labelEl.textContent = (hasLocalOnly ? '🔒 ' : '') + (mounted.length === 1 ? mounted[0].name.slice(0, 14) : `已挂 ${mounted.length} 质粒`);
+      if (badgeBtn) {
+        badgeBtn.title = `已挂载质粒：${fullLabel} · 点击打开质粒与插件工坊`;
+        badgeBtn.classList.add('active');
+      }
     } else {
-      document.getElementById('activePluginLabel').textContent = '质粒自动唤醒 (SkillRL)';
+      if (labelEl) labelEl.textContent = 'SkillRL';
+      if (badgeBtn) {
+        badgeBtn.title = '点击打开双轨质粒与插件工坊（质粒自动唤醒 · SkillRL）';
+        badgeBtn.classList.remove('active');
+      }
     }
   }
 
@@ -5442,11 +6010,16 @@
   const liveCanvasToggleBtn = document.getElementById('liveCanvasToggleBtn');
   if (liveCanvasToggleBtn) liveCanvasToggleBtn.onclick = () => {
     const drawer = document.getElementById('liveCanvasDrawer');
-    if (drawer) drawer.classList.toggle('open');
+    if (drawer) {
+      const isOpen = drawer.classList.toggle('open');
+      liveCanvasToggleBtn.classList.toggle('active', isOpen);
+    }
   };
   const liveCanvasCloseBtn = document.getElementById('liveCanvasCloseBtn');
-  if (liveCanvasCloseBtn) liveCanvasCloseBtn.onclick = () =>
+  if (liveCanvasCloseBtn) liveCanvasCloseBtn.onclick = () => {
     document.getElementById('liveCanvasDrawer')?.classList.remove('open');
+    document.getElementById('liveCanvasToggleBtn')?.classList.remove('active');
+  };
   const liveCanvasReloadBtn = document.getElementById('liveCanvasReloadBtn');
   if (liveCanvasReloadBtn) liveCanvasReloadBtn.onclick = () => {
     if (_lastCanvasCode) openLiveCanvas(_lastCanvasCode);
@@ -5473,7 +6046,7 @@
       const notes = data.notes || [];
       const enabledCount = sources.filter(s => s.enabled !== false).length;
       const badge = document.getElementById('nbSourceCountBadge');
-      if (badge) badge.textContent = `(${enabledCount}/${sources.length})`;
+      if (badge) badge.textContent = sources.length ? `${enabledCount}/${sources.length}` : '0';
 
       const listEl = document.getElementById('nbSourcesList');
       if (listEl) {

@@ -1,0 +1,12 @@
+{
+  "id": "angel_beats_my_soul_your_beats",
+  "name": "Angel Beats! · My Soul, Your Beats",
+  "type": "ui_theme",
+  "entry": "theme.css",
+  "permissions": ["ui_css"],
+  "hooks": ["ui_hook"],
+  "files": ["theme.css"],
+  "enabled": false,
+  "protocol": "css",
+  "description": "以《Angel Beats!》心跳共鸣、星夜钢琴与立华奏光羽为灵感的极简晶透外观主题 v2.0：心电图原生一笔爱心脉动、星尘微光、克制轮播经典台词与暗夜/晨曦双模式，纯 CSS 钩子、关闭即秒回滚。"
+}
