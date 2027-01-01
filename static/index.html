@@ -2705,6 +2705,7 @@
   const THEME_VISUAL_HOOKS = {
     heartWave: false,
     heartEvery: 3,
+    heroMode: '',
     strokeColor: '',
     heartColor: '',
     quotes: [],
@@ -2792,6 +2793,159 @@
     return { x: 1.30, y: 0, hf: 0 };
   }
 
+  // Continuous calligraphic "Angel Beats!" dual-trace ECG path generator (1080 x 224 design space)
+  let _AB_ECG_CACHE = null;
+  function getAngelBeatsEcgPaths() {
+    if (_AB_ECG_CACHE) return _AB_ECG_CACHE;
+    const SL = 0.20;
+    const baseY = 148;
+    const sampleCubic = (p0, p1, p2, p3, steps) => {
+      const out = [];
+      for (let i = 1; i <= steps; i++) {
+        const t = i / steps;
+        const u = 1 - t;
+        out.push([
+          u * u * u * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t * t * t * p3[0],
+          u * u * u * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t * t * t * p3[1],
+        ]);
+      }
+      return out;
+    };
+    const build = (segments) => {
+      const pts = [];
+      for (const seg of segments) {
+        const slant = seg.slant || 0;
+        const raw = [];
+        let cur = [0, baseY];
+        for (const op of seg.ops) {
+          const cmd = op[0];
+          if (cmd === 'M') {
+            cur = [op[1], op[2]];
+            raw.push(cur);
+          } else if (cmd === 'L') {
+            const nxt = [op[1], op[2]];
+            const dist = Math.hypot(nxt[0] - cur[0], nxt[1] - cur[1]);
+            const steps = Math.max(2, Math.ceil(dist / 5.5));
+            for (let i = 1; i <= steps; i++) {
+              const t = i / steps;
+              raw.push([cur[0] + (nxt[0] - cur[0]) * t, cur[1] + (nxt[1] - cur[1]) * t]);
+            }
+            cur = nxt;
+          } else if (cmd === 'C') {
+            const p1 = [op[1], op[2]], p2 = [op[3], op[4]], p3 = [op[5], op[6]];
+            const approx = Math.hypot(p1[0] - cur[0], p1[1] - cur[1]) + Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) + Math.hypot(p3[0] - p2[0], p3[1] - p2[1]);
+            const steps = Math.max(6, Math.ceil(approx / 5.2));
+            raw.push(...sampleCubic(cur, p1, p2, p3, steps));
+            cur = p3;
+          }
+        }
+        const sub = slant ? raw.map(([x, y]) => [x + (baseY - y) * slant, y]) : raw;
+        if (pts.length && sub.length) {
+          const last = pts[pts.length - 1];
+          const first = sub[0];
+          if (Math.hypot(first[0] - last[0], first[1] - last[1]) < 1.2) sub.shift();
+        }
+        pts.push(...sub);
+      }
+      const cum = [0];
+      for (let i = 1; i < pts.length; i++) {
+        cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+      }
+      return { pts, cum, total: cum[cum.length - 1] || 1 };
+    };
+
+    const primary = build([
+      // 1) Left authentic medical P-QRS-T heartbeat
+      {
+        slant: 0,
+        ops: [
+          ['M', 22, 148], ['L', 58, 148],
+          ['C', 64, 148, 69, 136, 76, 136], ['C', 83, 136, 88, 148, 94, 148],
+          ['L', 106, 148], ['L', 112, 160], ['L', 122, 70], ['L', 131, 180], ['L', 139, 148],
+          ['L', 150, 148], ['C', 158, 148, 164, 131, 173, 131], ['C', 182, 131, 188, 148, 196, 148],
+          ['L', 214, 148],
+        ]
+      },
+      // 2) Continuous calligraphic "Angel"
+      {
+        slant: SL,
+        ops: [
+          ['M', 214, 148],
+          ['C', 226, 148, 236, 126, 250, 86], ['C', 258, 62, 264, 48, 268, 46],
+          ['C', 270, 45, 272, 48, 274, 56], ['C', 280, 86, 286, 126, 290, 142],
+          ['C', 292, 149, 299, 150, 308, 136],
+          ['C', 314, 125, 318, 106, 322, 98], ['C', 323, 118, 321, 138, 320, 148],
+          ['C', 325, 122, 334, 98, 348, 98], ['C', 360, 98, 361, 116, 360, 138],
+          ['C', 360, 147, 366, 150, 375, 143],
+          ['C', 382, 137, 386, 110, 401, 100], ['C', 412, 94, 422, 100, 421, 112],
+          ['C', 420, 98, 406, 95, 395, 104], ['C', 384, 113, 382, 134, 390, 144],
+          ['C', 398, 152, 414, 144, 422, 118], ['C', 425, 106, 426, 99, 426, 98],
+          ['C', 424, 126, 420, 162, 413, 180], ['C', 407, 194, 392, 196, 389, 186],
+          ['C', 386, 176, 400, 162, 424, 146], ['C', 434, 139, 442, 133, 448, 127],
+          ['C', 460, 117, 470, 107, 467, 100], ['C', 464, 94, 452, 97, 445, 109],
+          ['C', 438, 121, 439, 140, 450, 147], ['C', 460, 152, 474, 144, 484, 130],
+          ['C', 494, 114, 506, 76, 510, 54], ['C', 512, 43, 504, 42, 500, 52],
+          ['C', 494, 72, 488, 116, 490, 138], ['C', 492, 149, 502, 150, 518, 148],
+        ]
+      },
+      // 3) Center ECG heartbeat jewel
+      {
+        slant: 0,
+        ops: [
+          ['M', 518, 148], ['L', 534, 148], ['L', 539, 158], ['L', 546, 110],
+          ['L', 553, 168], ['L', 559, 148], ['L', 576, 148],
+        ]
+      },
+      // 4) Continuous calligraphic "Beats"
+      {
+        slant: SL,
+        ops: [
+          ['M', 576, 148],
+          ['C', 583, 148, 588, 141, 590, 126], ['C', 593, 100, 596, 68, 599, 48],
+          ['C', 613, 44, 637, 46, 640, 64], ['C', 643, 80, 626, 93, 603, 95],
+          ['C', 628, 95, 647, 107, 644, 128], ['C', 641, 146, 619, 152, 601, 146],
+          ['C', 593, 143, 598, 136, 608, 140], ['C', 623, 146, 646, 149, 661, 134],
+          ['C', 674, 123, 684, 110, 681, 101], ['C', 678, 94, 666, 97, 659, 110],
+          ['C', 652, 123, 654, 141, 665, 147], ['C', 675, 152, 688, 144, 698, 134],
+          ['C', 708, 122, 718, 102, 731, 98], ['C', 740, 96, 746, 102, 745, 110],
+          ['C', 743, 98, 728, 95, 716, 106], ['C', 704, 117, 703, 138, 713, 146],
+          ['C', 722, 152, 736, 143, 744, 118], ['C', 746, 109, 748, 101, 748, 99],
+          ['C', 746, 118, 745, 136, 748, 144], ['C', 750, 150, 759, 148, 768, 134],
+          ['C', 777, 118, 785, 86, 790, 59], ['C', 786, 88, 781, 124, 783, 141],
+          ['C', 785, 150, 796, 149, 808, 134],
+          ['C', 816, 123, 822, 106, 827, 98], ['C', 831, 103, 842, 118, 840, 134],
+          ['C', 838, 147, 822, 151, 813, 143], ['C', 822, 149, 842, 150, 864, 148],
+        ]
+      },
+      // 5) Closing bold ECG heartbeat exit
+      {
+        slant: 0,
+        ops: [
+          ['M', 864, 148], ['L', 930, 148],
+          ['L', 937, 161], ['L', 947, 64], ['L', 957, 184], ['L', 966, 148],
+          ['L', 980, 148], ['C', 988, 148, 995, 132, 1005, 132],
+          ['C', 1015, 132, 1022, 148, 1030, 148], ['L', 1058, 148],
+        ]
+      }
+    ]);
+
+    const accents = [
+      { phase: 0.21, path: build([{ slant: SL, ops: [['M', 235, 114], ['C', 252, 112, 272, 109, 290, 108]] }]) },
+      { phase: 0.77, path: build([{ slant: SL, ops: [['M', 770, 86], ['C', 785, 84, 801, 81, 815, 80]] }]) },
+      { phase: 0.85, path: build([{ slant: SL, ops: [['M', 866, 48], ['C', 864, 75, 861, 102, 859, 123]] }]) },
+    ];
+    const exclamDot = [857 + (148 - 140) * SL, 140];
+    const twinLower = build([{
+      slant: 0,
+      ops: [
+        ['M', 66, 165], ['L', 636, 165], ['L', 643, 155], ['L', 651, 138],
+        ['L', 661, 192], ['L', 670, 165], ['L', 1014, 165],
+      ]
+    }]);
+    _AB_ECG_CACHE = { primary, accents, exclamDot, twinLower, designW: 1080, designH: 224 };
+    return _AB_ECG_CACHE;
+  }
+
   class PhosphorECG {
     constructor(canvas, opts = {}) {
       this.canvas = canvas;
@@ -2799,6 +2953,7 @@
       this.lineWidth = opts.lineWidth || 2.4;
       this.speed = opts.speed || 2.6;
       this.allowHeart = opts.allowHeart !== false;
+      this.allowWordmark = Boolean(opts.allowWordmark);
       this.allowSparkles = Boolean(opts.allowSparkles);
       this.points = [];
       this.sparkles = [];
@@ -2810,6 +2965,8 @@
       this.heartAnchorX = 0;
       this.heartSpanPx = 120;
       this.heartSparkleStage = 0;
+      this.wordmarkProgress = 0.08;
+      this.wordmarkSparkAccum = 0;
       this.lastTs = performance.now();
     }
 
@@ -2830,9 +2987,219 @@
       if (this.sparkles.length > 24) this.sparkles.splice(0, this.sparkles.length - 24);
     }
 
+    drawAngelBeatsSignature(dt, bpm) {
+      const ctx = this.ctx;
+      const w = this.canvas.width;
+      const h = this.canvas.height;
+      const data = getAngelBeatsEcgPaths();
+      const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
+      const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      // Uniform aspect-preserving transform centered cleanly in canvas
+      const scale = Math.min((w * 0.96) / data.designW, (h * 0.92) / data.designH);
+      const offX = (w - data.designW * scale) * 0.5;
+      const offY = (h - data.designH * scale) * 0.5;
+      const tx = (x) => offX + x * scale;
+      const ty = (y) => offY + y * scale;
+
+      ctx.clearRect(0, 0, w, h);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      // Advance oscilloscope sweep (calm ~5.8s cycle, gently responsive to BPM)
+      const cycleSec = Math.max(3.6, Math.min(6.4, 5.8 * (64 / Math.max(48, bpm || 64))));
+      if (!reducedMotion) {
+        this.wordmarkProgress = (this.wordmarkProgress + dt / cycleSec) % 1.0;
+      }
+      const prog = reducedMotion ? 0.945 : this.wordmarkProgress;
+
+      const grad = ctx.createLinearGradient(tx(0), 0, tx(data.designW), 0);
+      if (isDark) {
+        grad.addColorStop(0.0, 'rgba(125, 211, 252, 0.14)');
+        grad.addColorStop(0.10, '#7DD3FC');
+        grad.addColorStop(0.48, '#E0F2FE');
+        grad.addColorStop(0.76, '#F9A8D4');
+        grad.addColorStop(0.91, '#7DD3FC');
+        grad.addColorStop(1.0, 'rgba(125, 211, 252, 0.12)');
+      } else {
+        grad.addColorStop(0.0, 'rgba(2, 132, 199, 0.12)');
+        grad.addColorStop(0.10, '#0284C7');
+        grad.addColorStop(0.48, '#0369A1');
+        grad.addColorStop(0.76, '#DB2777');
+        grad.addColorStop(0.91, '#0284C7');
+        grad.addColorStop(1.0, 'rgba(2, 132, 199, 0.10)');
+      }
+
+      const twinGrad = ctx.createLinearGradient(tx(0), 0, tx(data.designW), 0);
+      if (isDark) {
+        twinGrad.addColorStop(0.06, 'rgba(249, 168, 212, 0)');
+        twinGrad.addColorStop(0.22, 'rgba(249, 168, 212, 0.30)');
+        twinGrad.addColorStop(0.62, 'rgba(249, 168, 212, 0.54)');
+        twinGrad.addColorStop(0.84, 'rgba(125, 211, 252, 0.32)');
+        twinGrad.addColorStop(0.95, 'rgba(125, 211, 252, 0)');
+      } else {
+        twinGrad.addColorStop(0.06, 'rgba(219, 39, 119, 0)');
+        twinGrad.addColorStop(0.22, 'rgba(219, 39, 119, 0.22)');
+        twinGrad.addColorStop(0.62, 'rgba(219, 39, 119, 0.44)');
+        twinGrad.addColorStop(0.84, 'rgba(2, 132, 199, 0.24)');
+        twinGrad.addColorStop(0.95, 'rgba(2, 132, 199, 0)');
+      }
+
+      const lwScale = scale / 1.85;
+      const strokeSlice = (pathObj, startIdx, endIdx, width, style, alpha) => {
+        const pts = pathObj.pts;
+        const s = Math.max(0, startIdx);
+        const e = Math.min(pts.length - 1, endIdx);
+        if (e <= s) return;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = style;
+        ctx.lineWidth = width * lwScale;
+        ctx.beginPath();
+        ctx.moveTo(tx(pts[s][0]), ty(pts[s][1]));
+        for (let i = s + 1; i <= e; i++) ctx.lineTo(tx(pts[i][0]), ty(pts[i][1]));
+        ctx.stroke();
+        ctx.restore();
+      };
+
+      const findIndexAtFrac = (pathObj, frac) => {
+        const target = Math.max(0, Math.min(1, frac)) * pathObj.total;
+        const cum = pathObj.cum;
+        let lo = 0, hi = cum.length - 1;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (cum[mid] < target) lo = mid + 1;
+          else hi = mid;
+        }
+        return lo;
+      };
+
+      // 1) Delicate twin lower harmonic ECG trace (always visible with gentle live pulse)
+      const tPts = data.twinLower.pts;
+      strokeSlice(data.twinLower, 0, tPts.length - 1, 5.2, twinGrad, isDark ? 0.20 : 0.14);
+      strokeSlice(data.twinLower, 0, tPts.length - 1, 2.0, twinGrad, 0.92);
+
+      const twinHeadIdx = findIndexAtFrac(data.twinLower, prog);
+      const twinTrailStart = findIndexAtFrac(data.twinLower, Math.max(0, prog - 0.18));
+      strokeSlice(data.twinLower, twinTrailStart, twinHeadIdx, 3.6, isDark ? '#FBCFE8' : '#EC4899', isDark ? 0.55 : 0.40);
+
+      // 2) Persistent resting crystal-phosphor floor of full "Angel Beats!" trace (always readable!)
+      const pPts = data.primary.pts;
+      const floorAlpha = isDark ? 0.52 : 0.56;
+      strokeSlice(data.primary, 0, pPts.length - 1, 13.0, grad, isDark ? 0.08 : 0.05);
+      strokeSlice(data.primary, 0, pPts.length - 1, 4.4, grad, floorAlpha);
+      strokeSlice(data.primary, 0, pPts.length - 1, 1.5, isDark ? '#FFFFFF' : 'rgba(255,255,255,0.6)', floorAlpha * 0.55);
+
+      // 3) Live high-radiance sweeping phosphor wake behind the moving beam
+      const headIdx = findIndexAtFrac(data.primary, prog);
+      const wakeSpan = 0.34;
+      const wakeStartFrac = prog - wakeSpan;
+      const drawWakeSegment = (fromIdx, toIdx) => {
+        if (toIdx <= fromIdx) return;
+        strokeSlice(data.primary, fromIdx, toIdx, 18.0, grad, isDark ? 0.15 : 0.09);
+        strokeSlice(data.primary, fromIdx, toIdx, 9.2, grad, isDark ? 0.34 : 0.20);
+        strokeSlice(data.primary, fromIdx, toIdx, 4.6, grad, 0.98);
+        strokeSlice(data.primary, fromIdx, toIdx, 1.8, '#FFFFFF', isDark ? 0.85 : 0.52);
+      };
+      if (wakeStartFrac >= 0) {
+        drawWakeSegment(findIndexAtFrac(data.primary, wakeStartFrac), headIdx);
+      } else {
+        // Wrap tail softly from the right edge so the sweep feels endless
+        drawWakeSegment(findIndexAtFrac(data.primary, 1 + wakeStartFrac), pPts.length - 1);
+        drawWakeSegment(0, headIdx);
+      }
+
+      // 4) Calligraphic accents (A crossbar, t crossbar, '!' stem + glowing star-dot)
+      const pulseFactor = (targetPhase) => {
+        let d = (prog - targetPhase + 1) % 1;
+        return d < 0.30 ? Math.max(0, 1 - d / 0.30) : 0;
+      };
+      for (const acc of data.accents) {
+        const boost = pulseFactor(acc.phase);
+        const aBase = floorAlpha + (1 - floorAlpha) * boost;
+        const n = acc.path.pts.length - 1;
+        strokeSlice(acc.path, 0, n, 14.0, grad, (isDark ? 0.08 : 0.05) + boost * (isDark ? 0.10 : 0.05));
+        strokeSlice(acc.path, 0, n, 8.0, grad, (isDark ? 0.14 : 0.08) + boost * (isDark ? 0.22 : 0.12));
+        strokeSlice(acc.path, 0, n, 4.2, grad, aBase);
+        strokeSlice(acc.path, 0, n, 1.6, '#FFFFFF', (isDark ? 0.48 : 0.30) + boost * 0.40);
+      }
+
+      // Exclamation glowing star-dot
+      const dotBoost = pulseFactor(0.86);
+      const dx = tx(data.exclamDot[0]), dy = ty(data.exclamDot[1]);
+      ctx.save();
+      const dotR = (12 + dotBoost * 7) * lwScale;
+      const dg = ctx.createRadialGradient(dx, dy, 0.5, dx, dy, dotR);
+      dg.addColorStop(0, '#FFFFFF');
+      dg.addColorStop(0.35, isDark ? 'rgba(249,168,212,0.85)' : 'rgba(219,39,119,0.75)');
+      dg.addColorStop(1, 'transparent');
+      ctx.fillStyle = dg;
+      ctx.beginPath();
+      ctx.arc(dx, dy, dotR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = isDark ? '#FBCFE8' : '#DB2777';
+      ctx.beginPath();
+      ctx.arc(dx, dy, (3.8 + dotBoost * 0.9) * lwScale, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(dx, dy, 1.8 * lwScale, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // 5) Drifting luminous micro-sparks & bright phosphor comet head
+      const headPt = pPts[Math.min(pPts.length - 1, headIdx)];
+      const hx = tx(headPt[0]), hy = ty(headPt[1]);
+      if (!reducedMotion && this.allowSparkles) {
+        this.wordmarkSparkAccum += dt;
+        if (this.wordmarkSparkAccum > 0.14) {
+          this.wordmarkSparkAccum = 0;
+          const sparkCol = prog > 0.55 ? (isDark ? '#F9A8D4' : '#DB2777') : (isDark ? '#7DD3FC' : '#0284C7');
+          this.spawnSparkles(hx, hy, sparkCol, 1);
+        }
+      }
+      if (this.sparkles.length) {
+        for (let i = this.sparkles.length - 1; i >= 0; i--) {
+          const sp = this.sparkles[i];
+          sp.x += sp.vx * dt;
+          sp.y += sp.vy * dt;
+          sp.life -= sp.decay * dt;
+          if (sp.life <= 0) {
+            this.sparkles.splice(i, 1);
+            continue;
+          }
+          const a = Math.sin(sp.life * Math.PI) * (isDark ? 0.78 : 0.55);
+          ctx.fillStyle = hexToRgba(sp.color, a);
+          ctx.beginPath();
+          ctx.arc(sp.x, sp.y, sp.r * (0.45 + 0.55 * sp.life), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // Glowing comet head
+      ctx.save();
+      const headR = 24 * lwScale;
+      const rg = ctx.createRadialGradient(hx, hy, 0.8, hx, hy, headR);
+      rg.addColorStop(0, '#FFFFFF');
+      rg.addColorStop(0.25, isDark ? 'rgba(186,230,253,0.92)' : 'rgba(2,132,199,0.82)');
+      rg.addColorStop(0.62, isDark ? 'rgba(249,168,212,0.34)' : 'rgba(232,121,169,0.26)');
+      rg.addColorStop(1, 'transparent');
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.arc(hx, hy, headR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
     draw(ts, bpm, amp, hexColor) {
       const dt = Math.min(0.05, (ts - this.lastTs) / 1000);
       this.lastTs = ts;
+
+      if (this.allowWordmark && THEME_VISUAL_HOOKS.heroMode === 'angel-beats-ecg') {
+        this.drawAngelBeatsSignature(dt, bpm);
+        return;
+      }
+
       const w = this.canvas.width;
       const h = this.canvas.height;
       const midY = h * 0.58;
@@ -3017,7 +3384,7 @@
     return `rgba(${r}, ${g}, ${b}, ${a.toFixed(3)})`;
   }
 
-  const heroECG = new PhosphorECG(document.getElementById('ecgHeroCanvas'), { lineWidth: 3.0, speed: 3.1, allowHeart: true, allowSparkles: true });
+  const heroECG = new PhosphorECG(document.getElementById('ecgHeroCanvas'), { lineWidth: 3.0, speed: 3.1, allowHeart: true, allowWordmark: true, allowSparkles: true });
   const miniECG = new PhosphorECG(document.getElementById('ecgMiniCanvas'), { lineWidth: 2.0, speed: 2.2, allowHeart: true, allowSparkles: false });
   const leadECGs = {};
 
@@ -3062,8 +3429,17 @@
     THEME_VISUAL_HOOKS.heartWave = (heartFlag === '1' || heartFlag === 'true' || heartFlag === 'heart');
     const every = parseInt(stripCssQuotes(cs.getPropertyValue('--ecg-heart-every')), 10);
     THEME_VISUAL_HOOKS.heartEvery = (!Number.isNaN(every) && every >= 1) ? every : 3;
+    const prevHeroMode = THEME_VISUAL_HOOKS.heroMode;
+    THEME_VISUAL_HOOKS.heroMode = stripCssQuotes(cs.getPropertyValue('--ecg-hero-mode')).toLowerCase();
     THEME_VISUAL_HOOKS.strokeColor = stripCssQuotes(cs.getPropertyValue('--ecg-stroke-color'));
     THEME_VISUAL_HOOKS.heartColor = stripCssQuotes(cs.getPropertyValue('--ecg-heart-color'));
+
+    // Reset trace cleanly when entering or leaving wordmark mode
+    if (THEME_VISUAL_HOOKS.heroMode !== prevHeroMode) {
+      heroECG.points = [];
+      heroECG.sparkles = [];
+      heroECG.wordmarkProgress = 0.06;
+    }
 
     // Trigger an immediate heart on next beat when switching on so the user sees it right away
     if (THEME_VISUAL_HOOKS.heartWave && !prevHeart) {
