@@ -437,3 +437,83 @@ def test_v023_frontend_html_controls_and_isolated_plugin_drop():
         "本月当前账单",
     ):
         assert token in html, f"Missing expected v0.2.3 UI token: {token}"
+
+
+def test_multipart_upload_fallback_without_python_multipart_and_cjk_pdf(monkeypatch):
+    """Regression test: uploading `《军事理论》知识点汇总（2026）.pdf` via multipart/form-data
+    must succeed even when `python-multipart` is absent (no 500 Internal Server Error).
+    """
+    assert multimodal._safe_filename("《军事理论》知识点汇总（2026）.pdf") == "军事理论_知识点汇总_2026.pdf"
+    assert multimodal._safe_filename("《》.pdf") == "attachment.pdf"
+    assert multimodal._safe_filename("a" * 130 + ".pdf").endswith(".pdf")
+
+    boundary = "----WebKitFormBoundaryClinSwarmTest123"
+    pdf_bytes = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n(Military Theory 2026) Tj\n%%EOF"
+    raw_body = (
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="file"; filename="《军事理论》知识点汇总（2026）.pdf"\r\n'
+        "Content-Type: application/pdf\r\n\r\n"
+    ).encode("utf-8") + pdf_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
+
+    # 1) Direct stdlib parser verification (UTF-8 filename & RFC 5987 filename*)
+    files, fields = studio_app._parse_multipart_body(
+        f"multipart/form-data; boundary={boundary}", raw_body
+    )
+    assert "file" in files
+    fname, mime, payload = files["file"]
+    assert fname == "《军事理论》知识点汇总（2026）.pdf"
+    assert mime == "application/pdf"
+    assert payload == pdf_bytes
+    assert fields == {}
+
+    # 2) Simulate Starlette missing python-multipart (`AssertionError` in request.form())
+    from starlette.requests import Request
+
+    async def _broken_form(self, *args, **kwargs):
+        raise AssertionError('The `python-multipart` library must be installed to use form parsing.')
+
+    monkeypatch.setattr(Request, "form", _broken_form)
+
+    async def _invoke_asgi():
+        sent = False
+
+        async def receive():
+            nonlocal sent
+            if not sent:
+                sent = True
+                return {"type": "http.request", "body": raw_body, "more_body": False}
+            return {"type": "http.disconnect"}
+
+        messages: List[Dict[str, Any]] = []
+
+        async def send(msg):
+            messages.append(msg)
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/api/attachments",
+            "raw_path": b"/api/attachments",
+            "query_string": b"",
+            "headers": [
+                (b"content-type", f"multipart/form-data; boundary={boundary}".encode("latin-1")),
+                (b"content-length", str(len(raw_body)).encode("latin-1")),
+            ],
+        }
+        await studio_app.app(scope, receive, send)
+        return messages
+
+    msgs = asyncio.run(_invoke_asgi())
+    start_msg = next(m for m in msgs if m["type"] == "http.response.start")
+    body_bytes = b"".join(m.get("body", b"") for m in msgs if m["type"] == "http.response.body")
+    assert start_msg["status"] == 200, f"Expected 200, got {start_msg['status']}: {body_bytes!r}"
+    rec = json.loads(body_bytes.decode("utf-8"))
+    assert rec["kind"] == "document"
+    assert rec["ext"] == ".pdf"
+    assert rec["filename"] == "军事理论_知识点汇总_2026.pdf"
+    assert "Military Theory 2026" in rec["extracted_text"]
+    assert multimodal.delete_attachment(rec["id"]) is True
+

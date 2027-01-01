@@ -4340,9 +4340,12 @@
       form.append('file', file, file.name);
       try {
         const resp = await fetch('/api/plugins/drop', { method: 'POST', body: form });
-        const data = await resp.json().catch(() => ({}));
+        const rawText = await resp.text().catch(() => '');
+        let data = {};
+        try { data = rawText ? JSON.parse(rawText) : {}; } catch (_) {}
         if (!resp.ok) {
-          showToast(`拖入失败 (${file.name}): ${data?.detail || resp.statusText}`);
+          const reason = data?.detail || (rawText && rawText.trim().slice(0, 160)) || resp.statusText;
+          showToast(`拖入失败 (${file.name}): ${reason}`);
           continue;
         }
         if (data.status === 'pending_security_gate' && data.requires_security_gate) {
@@ -4447,9 +4450,12 @@
       form.append('file', file, file.name || 'pasted_file.png');
       try {
         const resp = await fetch('/api/attachments', { method: 'POST', body: form });
-        const data = await resp.json().catch(() => ({}));
+        const rawText = await resp.text().catch(() => '');
+        let data = {};
+        try { data = rawText ? JSON.parse(rawText) : {}; } catch (_) {}
         if (!resp.ok) {
-          showToast(`附件上传失败 (${file.name}): ${data?.detail || resp.statusText}`);
+          const reason = data?.detail || (rawText && rawText.trim().slice(0, 160)) || resp.statusText;
+          showToast(`附件上传失败 (${file.name}): ${reason}`);
           continue;
         }
         state.pendingAttachments.push(data);

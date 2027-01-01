@@ -75,8 +75,14 @@ def _write_index(items: List[Dict[str, Any]]) -> None:
 
 def _safe_filename(name: str) -> str:
     base = Path(name or "attachment.bin").name
-    cleaned = re.sub(r"[^A-Za-z0-9._\-\u4e00-\u9fff]+", "_", base).strip("._")
-    return cleaned[:100] or "attachment.bin"
+    p = Path(base)
+    raw_ext = re.sub(r"[^A-Za-z0-9.]+", "", p.suffix.lower())[:16]
+    if raw_ext and not raw_ext.startswith("."):
+        raw_ext = "." + raw_ext
+    stem = p.stem if raw_ext else base
+    cleaned_stem = re.sub(r"[^A-Za-z0-9._\-\u4e00-\u9fff]+", "_", stem).strip("._")
+    cleaned_stem = cleaned_stem[:84] or "attachment"
+    return f"{cleaned_stem}{raw_ext}" if raw_ext else cleaned_stem
 
 
 def classify_kind(ext: str, mime_type: str = "") -> str:
@@ -247,6 +253,26 @@ def _extract_pdf_text(path: Path, raw: bytes) -> Tuple[str, Optional[int]]:
                 return proc.stdout.strip(), None
         except Exception:
             pass
+
+    # 2.5) macOS native PDFKit (Quartz via PyObjC, bundled with pywebview on macOS)
+    try:
+        from Foundation import NSURL  # type: ignore
+        from Quartz import PDFDocument  # type: ignore
+
+        doc = PDFDocument.alloc().initWithURL_(NSURL.fileURLWithPath_(str(path)))
+        if doc is not None:
+            pages = int(doc.pageCount())
+            pdfkit_chunks: List[str] = []
+            for i in range(min(pages, 30)):
+                pg = doc.pageAtIndex_(i)
+                if pg is not None:
+                    txt = str(pg.string() or "").strip()
+                    if txt:
+                        pdfkit_chunks.append(f"[第 {i + 1} 页]\n{txt}")
+            if pdfkit_chunks:
+                return "\n\n".join(pdfkit_chunks), pages
+    except Exception:
+        pass
 
     # 3) Pure-Python PDF text object & FlateDecode stream extractor
     chunks: List[str] = []

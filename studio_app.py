@@ -6,11 +6,13 @@ import base64
 import json
 import logging
 import os
+import re
 import time
+import urllib.parse
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, Response, StreamingResponse
@@ -108,6 +110,7 @@ try:
     )
 except Exception:
     logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("clinswarm.studio")
 
 PROJECTS_PATH = DATA_DIR / "projects.json"
 STATIC_DIR = BASE_DIR / "static"
@@ -980,6 +983,126 @@ async def api_import_extension(req: ExtensionImportRequest) -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+def _parse_multipart_body(
+    content_type: str,
+    body: bytes,
+) -> Tuple[Dict[str, Tuple[str, str, bytes]], Dict[str, str]]:
+    """Pure-Python stdlib multipart/form-data parser fallback.
+
+    Works even when `python-multipart` is not installed in the user's Python venv
+    (avoiding Starlette's `AssertionError` / HTTP 500 on `await request.form()`).
+    Preserves UTF-8 / RFC 5987 Chinese filenames and exact binary file payloads.
+    """
+    m = re.search(r'boundary=(?:"([^"]+)"|([^;\s]+))', content_type, re.IGNORECASE)
+    if not m:
+        raise HTTPException(status_code=400, detail="无效的 multipart/form-data 边界")
+    boundary = (m.group(1) or m.group(2)).encode("latin-1")
+    delimiter = b"--" + boundary
+    if delimiter not in body:
+        raise HTTPException(status_code=400, detail="multipart 请求体缺少有效分隔边界")
+
+    files: Dict[str, Tuple[str, str, bytes]] = {}
+    fields: Dict[str, str] = {}
+
+    parts = body.split(delimiter)
+    for part in parts[1:]:
+        if part.startswith(b"--"):
+            break
+        if part.startswith(b"\r\n"):
+            part = part[2:]
+        elif part.startswith(b"\n"):
+            part = part[1:]
+        if part.endswith(b"\r\n"):
+            part = part[:-2]
+        elif part.endswith(b"\n"):
+            part = part[:-1]
+
+        sep_idx = part.find(b"\r\n\r\n")
+        sep_len = 4
+        if sep_idx == -1:
+            sep_idx = part.find(b"\n\n")
+            sep_len = 2
+        if sep_idx == -1:
+            continue
+
+        raw_headers = part[:sep_idx]
+        payload = part[sep_idx + sep_len :]
+
+        headers: Dict[str, str] = {}
+        for line in raw_headers.splitlines():
+            if b":" not in line:
+                continue
+            hk, hv = line.split(b":", 1)
+            try:
+                hv_str = hv.decode("utf-8").strip()
+            except UnicodeDecodeError:
+                hv_str = hv.decode("latin-1").strip()
+            headers[hk.decode("latin-1").strip().lower()] = hv_str
+
+        disp = headers.get("content-disposition", "")
+        name_m = re.search(r'\bname="([^"]*)"', disp) or re.search(r"\bname=([^;\s]+)", disp)
+        if not name_m:
+            continue
+        field_name = name_m.group(1)
+
+        filename: Optional[str] = None
+        fn_star = re.search(r"\bfilename\*\s*=\s*([^'\s]*)'[^']*'([^;\s]+)", disp, re.IGNORECASE)
+        if fn_star:
+            enc = fn_star.group(1) or "utf-8"
+            try:
+                filename = urllib.parse.unquote(fn_star.group(2), encoding=enc, errors="replace")
+            except LookupError:
+                filename = urllib.parse.unquote(fn_star.group(2), encoding="utf-8", errors="replace")
+        else:
+            fn_m = re.search(r'\bfilename="((?:\\.|[^"\\])*)"', disp) or re.search(
+                r"\bfilename=([^;\s]+)", disp
+            )
+            if fn_m:
+                filename = fn_m.group(1).replace('\\"', '"').replace("\\\\", "\\")
+
+        if filename is not None:
+            part_mime = headers.get("content-type", "")
+            files[field_name] = (filename, part_mime, payload)
+        else:
+            fields[field_name] = payload.decode("utf-8", errors="replace")
+
+    return files, fields
+
+
+async def _read_multipart_upload(
+    request: Request,
+    file_field: str = "file",
+    default_filename: str = "attachment.bin",
+    missing_detail: str = "请选择或拖入文件 (`file`)",
+) -> Tuple[str, str, bytes, Dict[str, str]]:
+    """Read an uploaded file from multipart/form-data, falling back to stdlib parser if needed."""
+    try:
+        form = await request.form()
+        upload = form.get(file_field)
+        if upload is None or not hasattr(upload, "read"):
+            raise HTTPException(status_code=400, detail=missing_detail)
+        filename = str(getattr(upload, "filename", "") or default_filename)
+        mime_type = str(getattr(upload, "content_type", "") or "")
+        raw_bytes = await upload.read()
+        fields = {
+            str(k): str(v)
+            for k, v in form.multi_items()
+            if k != file_field and not hasattr(v, "read")
+        }
+        return filename, mime_type, raw_bytes, fields
+    except HTTPException:
+        raise
+    except (AssertionError, RuntimeError, ImportError) as exc:
+        logger.info("request.form() unavailable (%s); using built-in multipart parser", exc)
+        body = await request.body()
+        files, fields = _parse_multipart_body(request.headers.get("content-type") or "", body)
+        item = files.get(file_field)
+        if item is None:
+            raise HTTPException(status_code=400, detail=missing_detail)
+        filename, mime_type, raw_bytes = item
+        return filename or default_filename, mime_type, raw_bytes, fields
+
+
 @app.post("/api/plugins/drop")
 async def api_drop_plugin(request: Request) -> Dict[str, Any]:
     """Universal Drag-and-Drop Mod Loader endpoint.
@@ -992,13 +1115,13 @@ async def api_drop_plugin(request: Request) -> Dict[str, Any]:
     confirmed = False
 
     if "multipart/form-data" in ctype:
-        form = await request.form()
-        upload = form.get("file")
-        if upload is None or not hasattr(upload, "read"):
-            raise HTTPException(status_code=400, detail="请拖入或选择插件文件 (`file`)")
-        filename = str(getattr(upload, "filename", "") or "mod.bin")
-        raw_bytes = await upload.read()
-        confirmed = str(form.get("confirmed", "")).lower() in ("1", "true", "yes")
+        filename, _mime, raw_bytes, fields = await _read_multipart_upload(
+            request,
+            file_field="file",
+            default_filename="mod.bin",
+            missing_detail="请拖入或选择插件文件 (`file`)",
+        )
+        confirmed = str(fields.get("confirmed", "")).lower() in ("1", "true", "yes")
     else:
         try:
             body = await request.json()
@@ -1026,6 +1149,9 @@ async def api_drop_plugin(request: Request) -> Dict[str, Any]:
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        logger.exception("Plugin drop failed for %s", filename)
+        raise HTTPException(status_code=500, detail=f"插件装载失败 ({type(exc).__name__}): {exc}")
 
 
 @app.post("/api/plugins/drop/confirm")
@@ -1285,13 +1411,12 @@ async def api_upload_attachment(request: Request) -> Dict[str, Any]:
     mime_type = ""
 
     if "multipart/form-data" in ctype:
-        form = await request.form()
-        upload = form.get("file")
-        if upload is None or not hasattr(upload, "read"):
-            raise HTTPException(status_code=400, detail="请选择或拖入附件文件 (`file`)")
-        filename = str(getattr(upload, "filename", "") or "attachment.bin")
-        mime_type = str(getattr(upload, "content_type", "") or "")
-        raw_bytes = await upload.read()
+        filename, mime_type, raw_bytes, _fields = await _read_multipart_upload(
+            request,
+            file_field="file",
+            default_filename="attachment.bin",
+            missing_detail="请选择或拖入附件文件 (`file`)",
+        )
     else:
         try:
             body = await request.json()
@@ -1315,6 +1440,9 @@ async def api_upload_attachment(request: Request) -> Dict[str, Any]:
         return ingest_attachment(filename=filename, raw_bytes=raw_bytes, mime_type=mime_type)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        logger.exception("Attachment upload failed for %s", filename)
+        raise HTTPException(status_code=500, detail=f"附件处理失败 ({type(exc).__name__}): {exc}")
 
 
 @app.get("/api/attachments/{att_id}")

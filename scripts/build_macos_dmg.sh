@@ -121,7 +121,13 @@ if [ ! -x "$VENV_DIR/bin/python" ]; then
   "$PY_BIN" -m venv "$VENV_DIR" >>"$LOG_FILE" 2>&1
 fi
 
-if ! "$VENV_DIR/bin/python" -c "import fastapi, uvicorn, httpx, dotenv" >/dev/null 2>&1; then
+if ! "$VENV_DIR/bin/python" -c "
+import fastapi, uvicorn, httpx, dotenv, pypdf
+try:
+    import python_multipart
+except ImportError:
+    import multipart
+" >/dev/null 2>&1; then
   osascript -e 'display notification "正在安装微内核运行依赖…" with title "Helix • Luma"' >/dev/null 2>&1 || true
   "$VENV_DIR/bin/pip" install -q -r "$APP_SRC/requirements.txt" >>"$LOG_FILE" 2>&1
 fi
