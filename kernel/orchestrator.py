@@ -26,7 +26,7 @@ from typing import Any, Callable, Dict, List, Literal, Optional, Tuple
 
 from kernel.config import KernelSettings
 from kernel.doctors_adapter import DoctorsAdapter, NodeCallResult
-from kernel.registry import find_nodes_by_role, is_local_mlx_node
+from kernel.registry import find_nodes_by_role, get_node_spec, is_local_mlx_node
 
 PrimitiveName = Literal[
     "SOLO",
@@ -383,8 +383,30 @@ async def plan_dynamic_formation(
         if local_pool
         else ""
     )
+    cap_lines: List[str] = []
+    for nid in all_allowed:
+        spec = get_node_spec(nid)
+        if not spec:
+            continue
+        tags = "/".join(spec.role_tags[:5]) if spec.role_tags else "general"
+        if spec.provider_type == "vertex_ai":
+            pub_hint = "Vertex AI Claude(深度代码/终审)" if ("claude" in (spec.model_id or "").lower() or spec.vertex_publisher == "anthropic") else "Vertex AI Gemini(原生多模态/图片/PDF/长上下文)"
+            cap_lines.append(f"- {nid}: {spec.display_name} [{spec.model_id} · {pub_hint} · 标签:{tags} · ¥{spec.price_in_per_1m:.0f}/{spec.price_out_per_1m:.0f}]")
+        elif spec.provider_type == "mlx_local":
+            cap_lines.append(f"- {nid}: {spec.display_name} [{spec.model_id} · 本地¥0 · 标签:{tags}]")
+        else:
+            cap_lines.append(f"- {nid}: {spec.display_name} [{spec.model_id} · 标签:{tags} · ¥{spec.price_in_per_1m:.0f}/{spec.price_out_per_1m:.0f}]")
+    capability_block = (
+        "\n【可用算力节点能力画像（请结合任务特点精准排兵布阵：图片/PDF/长文档优先调度 Vertex Gemini；复杂代码/深度审校可调度 Vertex Claude 或 DeepSeek）】\n"
+        + "\n".join(cap_lines)
+        + "\n"
+        if cap_lines
+        else ""
+    )
+    sample_cloud = filtered_cloud[0] if filtered_cloud else "deepseek"
     planner_prompt = (
         f"可用云端节点：{filtered_cloud}{local_desc}\n"
+        f"{capability_block}"
         f"可选原语：SOLO, BLIND_PARALLEL (parallel_mode='isolated'), DISCUSSION_PARALLEL (parallel_mode='discussion'), ADVERSARIAL_CRITIQUE, MINIONS_FUNNEL, LOCAL_DISTILL (本地模型零成本蒸馏提纯前序多路结果)\n"
         f"编排自由度：可自由组合 1~4 层串并行混合 DAG（支持本地+云端混合并发、多云端并发→本地蒸馏、先并发→挑刺→本地蒸馏）；并行层必须标明 parallel_mode ('isolated' 或 'discussion')。\n"
         f"{orders_section}"
@@ -393,9 +415,9 @@ async def plan_dynamic_formation(
         f"{evo_hook_block}"
         f"{memory_block}\n"
         f"用户任务：{prompt[:600]}\n\n"
-        '请只输出合法 JSON，示例：{"rationale": "本地+云端混合盲跑后本地蒸馏", "steps": ['
-        '{"primitive": "BLIND_PARALLEL", "parallel_mode": "isolated", "nodes": ["local_mlx", "deepseek"], "goal": "本地与云端真并发独立求解"}, '
-        '{"primitive": "LOCAL_DISTILL", "nodes": ["local_mlx"], "goal": "本地模型蒸馏融合要点"}]}'
+        f'请只输出合法 JSON，示例：{{"rationale": "按节点特长编排协同后提纯收口", "steps": ['
+        f'{{"primitive": "BLIND_PARALLEL", "parallel_mode": "isolated", "nodes": ["local_mlx", "{sample_cloud}"], "goal": "本地与云端真并发独立求解"}}, '
+        f'{{"primitive": "LOCAL_DISTILL", "nodes": ["local_mlx"], "goal": "本地模型蒸馏融合要点"}}]}}'
     )
     res = await adapter.call_local_mlx(
         prompt=planner_prompt,

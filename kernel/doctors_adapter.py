@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import inspect
+import json
 import logging
 import os
 import shutil
@@ -526,8 +527,8 @@ class DoctorsAdapter:
                 prompt="Reply OK",
                 system_prompt="Reply only OK.",
                 settings=settings,
-                timeout=12.0,
-                max_tokens=16,
+                timeout=20.0,
+                max_tokens=512,
             )
             return {
                 "ok": res.ok,
@@ -1091,9 +1092,13 @@ class DoctorsAdapter:
             user_parts.append({"inlineData": {"mimeType": mime, "data": b64}})
         contents.append({"role": "user", "parts": user_parts})
 
-        gen_cfg: Dict[str, Any] = {"temperature": 0.4}
-        if max_tokens and max_tokens > 0:
-            gen_cfg["maxOutputTokens"] = int(max_tokens)
+        # Ensure thinking-enabled Gemini models (e.g. gemini-helium) always have >=512 tokens
+        # for internal thoughts + visible answer text.
+        out_tokens = max(512, int(max_tokens)) if (max_tokens is not None and max_tokens > 0) else 8192
+        gen_cfg: Dict[str, Any] = {
+            "temperature": 0.4,
+            "maxOutputTokens": out_tokens,
+        }
 
         body: Dict[str, Any] = {
             "contents": contents,
@@ -1105,24 +1110,21 @@ class DoctorsAdapter:
 
     @staticmethod
     def _parse_vertex_gemini_response(data: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
-        """Parse Vertex AI Gemini `generateContent` response text and `usageMetadata`."""
+        """Parse Vertex AI Gemini `generateContent` visible non-thought parts and `usageMetadata`."""
         candidates = data.get("candidates") if isinstance(data.get("candidates"), list) else []
         answer_parts: List[str] = []
-        fallback_parts: List[str] = []
         if candidates and isinstance(candidates[0], dict):
             content = candidates[0].get("content") or {}
             parts = content.get("parts") if isinstance(content, dict) and isinstance(content.get("parts"), list) else []
             for p in parts:
                 if not isinstance(p, dict):
                     continue
-                txt = p.get("text")
-                if not isinstance(txt, str) or not txt.strip():
+                if p.get("thought"):
                     continue
-                if p.get("thought") is True:
-                    fallback_parts.append(txt)
-                else:
+                txt = p.get("text")
+                if isinstance(txt, str) and txt.strip():
                     answer_parts.append(txt)
-        text = "\n".join(answer_parts).strip() or "\n".join(fallback_parts).strip()
+        text = "\n".join(answer_parts).strip()
 
         meta = data.get("usageMetadata") if isinstance(data.get("usageMetadata"), dict) else {}
         pt = int(meta.get("promptTokenCount") or 0)
@@ -1311,11 +1313,22 @@ class DoctorsAdapter:
                 data = resp.json()
                 if publisher == "anthropic":
                     text, usage = self._parse_vertex_claude_response(data)
+                    finish_reason = str(data.get("stop_reason") or "")
                 else:
                     text, usage = self._parse_vertex_gemini_response(data)
+                    cands = data.get("candidates") if isinstance(data.get("candidates"), list) else []
+                    finish_reason = str((cands[0] or {}).get("finishReason") or "") if (cands and isinstance(cands[0], dict)) else ""
 
                 if not text:
-                    err_detail = f"Vertex 返回空内容 ({model_id})"
+                    raw_snippet = json.dumps(data, ensure_ascii=False)[:200]
+                    err_detail = (
+                        f"Vertex 返回空内容 ({model_id}, finishReason={finish_reason or 'UNKNOWN'}): {raw_snippet}"
+                    )
+                    try:
+                        from kernel.brain_topology import record_node_health
+                        record_node_health(spec.id, ok=False, latency_ms=latency, error=err_detail)
+                    except Exception:
+                        pass
                     return NodeCallResult(
                         node_id=spec.id,
                         content="",

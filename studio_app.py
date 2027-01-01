@@ -421,6 +421,20 @@ async def api_get_settings() -> Dict[str, Any]:
 @app.put("/api/settings")
 async def api_update_settings(new_settings: KernelSettings) -> Dict[str, Any]:
     saved = save_settings(new_settings)
+    try:
+        from kernel.registry import save_registry_nodes
+        reg_nodes = list_registry_nodes()
+        changed = False
+        for n in reg_nodes:
+            if n.id in saved.enabled_nodes:
+                want = bool(saved.enabled_nodes[n.id])
+                if n.enabled != want:
+                    n.enabled = want
+                    changed = True
+        if changed:
+            save_registry_nodes(reg_nodes)
+    except Exception:
+        pass
     return saved.model_dump()
 
 

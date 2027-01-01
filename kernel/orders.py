@@ -30,7 +30,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Tuple
 
-from kernel.config import DATA_DIR, KernelSettings
+from kernel.config import DATA_DIR, KernelSettings, load_settings
 from kernel.doctors_adapter import DoctorsAdapter
 from kernel.evolution import get_routing_weights, list_playbook
 from kernel.memory import assert_cloud_payload_clean, sanitize_for_cloud
@@ -82,12 +82,20 @@ def _write_orders(items: List[Dict[str, Any]]) -> None:
 def parse_order_directives(text: str) -> Dict[str, Any]:
     """Deterministically compile natural-language physician order into executable routing directives."""
     low = (text or "").lower()
-    known_nodes = [n.id for n in list_registry_nodes()]
+    reg_nodes = list_registry_nodes()
+    known_nodes = [n.id for n in reg_nodes]
+    vertex_nodes = [n.id for n in reg_nodes if n.provider_type == "vertex_ai"]
+    claude_nodes = [
+        n.id
+        for n in reg_nodes
+        if n.provider_type == "vertex_ai"
+        and (n.vertex_publisher == "anthropic" or "claude" in (n.model_id or "").lower() or "claude" in n.id.lower())
+    ]
 
     prefer_nodes: List[str] = []
     avoid_nodes: List[str] = []
 
-    alias_map = {
+    alias_map: Dict[str, str] = {
         "gemma": "local_mlx",
         "gemma4": "local_mlx",
         "gemma 4": "local_mlx",
@@ -96,15 +104,35 @@ def parse_order_directives(text: str) -> Dict[str, Any]:
         "local_mlx": "local_mlx",
         "medgemma": "medgemma",
         "医学本地": "medgemma",
+        "vertex_gemini": "vertex_gemini",
+        "gemini-helium": "vertex_gemini",
+        "gemini helium": "vertex_gemini",
+        "helium": "vertex_gemini",
+        "gemini": "vertex_gemini",
+        "vertex_claude_sonnet": "vertex_claude_sonnet",
+        "claude sonnet": "vertex_claude_sonnet",
+        "sonnet": "vertex_claude_sonnet",
+        "vertex_claude_opus": "vertex_claude_opus",
+        "claude opus": "vertex_claude_opus",
+        "opus": "vertex_claude_opus",
+        "vertex_claude_fable": "vertex_claude_fable",
+        "claude fable": "vertex_claude_fable",
+        "fable": "vertex_claude_fable",
         "deepseek": "deepseek",
         "kimi": "kimi",
         "mimo": "mimo",
         "mistral": "mistral",
         "minimax": "minimax",
     }
+    # Dynamically register every node's id, display_name, and model_id from models_registry.json
+    for n in reg_nodes:
+        for cand in (n.id, n.display_name, n.model_id):
+            key = str(cand or "").strip().lower()
+            if len(key) >= 3 and key not in alias_map:
+                alias_map[key] = n.id
 
-    # Detect avoid phrases like "不用 mistral" / "禁用 kimi" / "避开 kimi"
-    for alias, nid in alias_map.items():
+    # Match longer aliases first to avoid partial collisions (e.g. "claude sonnet" before "sonnet")
+    for alias, nid in sorted(alias_map.items(), key=lambda kv: len(kv[0]), reverse=True):
         if nid not in known_nodes and nid not in ("local_mlx", "medgemma"):
             continue
         avoid_pat = rf"(?:不用|别用|禁用|去掉|排除|不要用|跳过|避开|避让)\s*{re.escape(alias)}"
@@ -114,6 +142,32 @@ def parse_order_directives(text: str) -> Dict[str, Any]:
         elif alias in low:
             if nid not in prefer_nodes:
                 prefer_nodes.append(nid)
+
+    # Group aliases: "claude" and "vertex" / "vertex ai"
+    if claude_nodes:
+        if re.search(r"(?:不用|别用|禁用|去掉|排除|不要用|跳过|避开|避让)\s*claude", low):
+            for cid in claude_nodes:
+                if cid not in avoid_nodes:
+                    avoid_nodes.append(cid)
+        elif "claude" in low and not any(c in prefer_nodes or c in avoid_nodes for c in claude_nodes):
+            st_enabled = load_settings().enabled_nodes
+            default_claude = next(
+                (c for c in claude_nodes if st_enabled.get(c, False)),
+                "vertex_claude_sonnet" if "vertex_claude_sonnet" in claude_nodes else claude_nodes[0],
+            )
+            prefer_nodes.append(default_claude)
+
+    if vertex_nodes:
+        if re.search(r"(?:不用|别用|禁用|去掉|排除|不要用|跳过|避开|避让)\s*vertex(?:\s*ai)?", low):
+            for vid in vertex_nodes:
+                if vid not in avoid_nodes:
+                    avoid_nodes.append(vid)
+        elif "vertex" in low and not any(v in prefer_nodes or v in avoid_nodes for v in vertex_nodes):
+            st_enabled = load_settings().enabled_nodes
+            active_v = [v for v in vertex_nodes if st_enabled.get(v, False)]
+            for vid in (active_v or vertex_nodes[:1]):
+                if vid not in prefer_nodes:
+                    prefer_nodes.append(vid)
 
     # Remove any node that was explicitly avoided from prefer_nodes
     prefer_nodes = [n for n in prefer_nodes if n not in avoid_nodes]
@@ -306,6 +360,7 @@ def merge_active_order_directives(
 def build_local_ward_status_summary(project_id: str = "global", session_id: Optional[str] = None) -> Dict[str, Any]:
     """Model-agnostic real-time ward status snapshot fed to ANY local MLX brain."""
     reg_nodes = list_registry_nodes()
+    live_enabled_map = load_settings().enabled_nodes or {}
     weights = get_routing_weights().get("edges", {})
     pm_preview = preview_pacemaker_rule_update()
     active_orders = list_physician_orders(active_only=True, project_id=project_id, session_id=session_id)
@@ -314,12 +369,15 @@ def build_local_ward_status_summary(project_id: str = "global", session_id: Opti
     node_profiles: List[Dict[str, Any]] = []
     for n in reg_nodes:
         edge_stat = weights.get(f"local_mlx->{n.id}", {})
+        eff_enabled = bool(live_enabled_map.get(n.id, n.enabled))
         node_profiles.append(
             {
                 "id": n.id,
                 "name": n.display_name,
+                "provider_type": n.provider_type,
+                "model_id": n.model_id,
                 "tier": "local" if n.provider_type == "mlx_local" else "cloud",
-                "enabled": n.enabled,
+                "enabled": eff_enabled,
                 "role_tags": n.role_tags,
                 "avg_latency_ms": edge_stat.get("avg_latency_ms", 0.0),
                 "adoption_rate": edge_stat.get("adoption_rate", 0.5),
@@ -329,7 +387,11 @@ def build_local_ward_status_summary(project_id: str = "global", session_id: Opti
         )
 
     enabled_local = [n["id"] for n in node_profiles if n["tier"] == "local" and n["enabled"]]
-    enabled_cloud = [n["id"] for n in node_profiles if n["tier"] == "cloud" and n["enabled"]]
+    enabled_cloud = [
+        f"{n['id']}({n['model_id']})" if n.get("provider_type") == "vertex_ai" and n.get("model_id") else n["id"]
+        for n in node_profiles
+        if n["tier"] == "cloud" and n["enabled"]
+    ]
     orders_preview = [f"{o['content'][:120]}" for o in active_orders[:8]]
     summary_lines = [
         f"可用本地节点: {', '.join(enabled_local) or '无'} | 可用云端节点: {', '.join(enabled_cloud) or '无'}",

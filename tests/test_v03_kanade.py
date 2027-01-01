@@ -593,3 +593,129 @@ def test_two_node_critic_final_delivery_self_contained_no_leak(monkeypatch):
     assert "【完整修订终稿】" in md
     assert "对抗挑刺文本梯度" not in md
 
+
+def test_vertex_gemini_thinking_parts_and_orchestrator_awareness(monkeypatch):
+    """Verify Gemini thinking-model maxOutputTokens>=512, non-thought multi-part parsing,
+    finishReason empty-text diagnostics, and all 3 orchestrator Vertex awareness fixes."""
+    import httpx
+    from kernel import doctors_adapter as da, orchestrator
+    from kernel.registry import ComputeNodeSpec, DEFAULT_VERTEX_LOCATION, DEFAULT_VERTEX_PROJECT
+
+    # 1) maxOutputTokens floor >= 512 even if caller passes tiny max_tokens=16
+    payload_hc = da.DoctorsAdapter._build_vertex_gemini_payload(
+        prompt="Reply OK",
+        system_prompt="Reply only OK.",
+        max_tokens=16,
+    )
+    assert payload_hc["generationConfig"]["maxOutputTokens"] >= 512
+
+    # 2) Multi-part response with thought=True must skip thought and join all visible parts
+    vis_text, usage = da.DoctorsAdapter._parse_vertex_gemini_response(
+        {
+            "candidates": [
+                {
+                    "finishReason": "STOP",
+                    "content": {
+                        "parts": [
+                            {"thought": True, "text": "内部思考草稿不应该暴露"},
+                            {"text": "第一段正文。"},
+                            {"text": "第二段正文。"},
+                        ]
+                    },
+                }
+            ],
+            "usageMetadata": {"promptTokenCount": 50, "candidatesTokenCount": 20, "thoughtsTokenCount": 80},
+        }
+    )
+    assert "内部思考草稿" not in vis_text
+    assert vis_text == "第一段正文。\n第二段正文。"
+    assert usage["completion_tokens"] == 100
+
+    # 3) Empty visible text (e.g. thought ate all tokens -> MAX_TOKENS) surfaces finishReason + JSON snippet
+    class EmptyThoughtResp:
+        status_code = 200
+        def json(self):
+            return {
+                "candidates": [
+                    {
+                        "finishReason": "MAX_TOKENS",
+                        "content": {"parts": [{"thought": True, "text": "still thinking..."}]},
+                    }
+                ],
+                "usageMetadata": {"promptTokenCount": 10, "thoughtsTokenCount": 512},
+            }
+        @property
+        def text(self):
+            return json.dumps(self.json())
+
+    class FakeClientEmpty:
+        def __init__(self, **kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def post(self, url, headers=None, json=None):
+            assert json["generationConfig"]["maxOutputTokens"] >= 512
+            return EmptyThoughtResp()
+
+    monkeypatch.setattr(httpx, "AsyncClient", FakeClientEmpty)
+    adapter = DoctorsAdapter()
+    async def fake_tok(force_refresh: bool = False):
+        return ("ya29.ok", "gcloud-cli")
+    monkeypatch.setattr(adapter.vertex_auth, "get_token", fake_tok)
+    spec = ComputeNodeSpec(
+        id="vertex_gemini",
+        display_name="Vertex Gemini (Helium)",
+        provider_type="vertex_ai",
+        model_id="gemini-helium",
+        vertex_project=DEFAULT_VERTEX_PROJECT,
+        vertex_location=DEFAULT_VERTEX_LOCATION,
+        vertex_publisher="google",
+    )
+    monkeypatch.setattr(da, "get_node_spec", lambda nid: spec if nid == "vertex_gemini" else None)
+    hc = asyncio.run(adapter.test_node_connectivity("vertex_gemini", KernelSettings()))
+    assert hc["ok"] is False
+    assert "finishReason=MAX_TOKENS" in (hc["error_detail"] or "")
+    assert "still thinking" in (hc["error_detail"] or "")
+
+    # 4) Orchestrator planner prompt injects Vertex node capability profile
+    captured_planner: List[str] = []
+    async def fake_mlx_planner(prompt, system_prompt, settings, **kwargs):
+        captured_planner.append(prompt)
+        return NodeCallResult(
+            node_id="local_mlx",
+            content='{"rationale": "用 Vertex Gemini 解析 PDF", "steps": [{"primitive": "SOLO", "nodes": ["vertex_gemini"], "goal": "解析 PDF"}]}',
+            latency_ms=10,
+            cost_cny=0.0,
+            ok=True,
+        )
+    monkeypatch.setattr(adapter, "call_local_mlx", fake_mlx_planner)
+    plan = asyncio.run(
+        orchestrator.plan_dynamic_formation(
+            prompt="分析这份带图表的 PDF",
+            available_cloud_nodes=["vertex_gemini", "deepseek"],
+            adapter=adapter,
+            settings=KernelSettings(),
+            available_local_nodes=["local_mlx"],
+        )
+    )
+    assert plan["steps"][0]["nodes"] == ["vertex_gemini"]
+    assert "可用算力节点能力画像" in captured_planner[0]
+    assert "gemini-helium" in captured_planner[0]
+
+    # 5) Physician order parser recognizes Gemini / Claude Sonnet / Opus aliases
+    d = orders.parse_order_directives("优先用 Gemini 读 PDF，让 Claude Sonnet 审稿，不用 Opus")
+    assert "vertex_gemini" in d["prefer_nodes"]
+    assert "vertex_claude_sonnet" in d["prefer_nodes"]
+    assert "vertex_claude_opus" in d["avoid_nodes"]
+
+    # 6) Ward summary reflects live settings.enabled_nodes dynamically
+    monkeypatch.setattr(
+        orders,
+        "load_settings",
+        lambda: KernelSettings(enabled_nodes={"local_mlx": True, "vertex_gemini": True, "vertex_claude_sonnet": True}),
+    )
+    ward = orders.build_local_ward_status_summary()
+    sonnet_prof = next((n for n in ward["nodes"] if n["id"] == "vertex_claude_sonnet"), None)
+    assert sonnet_prof is not None and sonnet_prof["enabled"] is True
+    assert "vertex_claude_sonnet" in ward["summary_text"]
+
+
