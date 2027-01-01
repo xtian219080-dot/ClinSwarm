@@ -138,30 +138,29 @@ async def _call_cloud_with_optional_history(
     system_prompt: str,
     settings: KernelSettings,
     history_messages: Optional[List[Dict[str, str]]] = None,
+    images: Optional[List[Dict[str, str]]] = None,
 ) -> NodeCallResult:
-    """Invoke adapter.call_cloud_node passing history_messages when supported and non-empty."""
-    if history_messages:
-        try:
-            sig = inspect.signature(adapter.call_cloud_node)
-            params = sig.parameters
-            accepts_history = "history_messages" in params or any(
-                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
-            )
-        except Exception:
-            accepts_history = True
-        if accepts_history:
-            return await adapter.call_cloud_node(
-                node_id=node_id,
-                prompt=prompt,
-                system_prompt=system_prompt,
-                settings=settings,
-                history_messages=history_messages,
-            )
+    """Invoke adapter.call_cloud_node passing history_messages and images when supported."""
+    kwargs: Dict[str, Any] = {}
+    try:
+        sig = inspect.signature(adapter.call_cloud_node)
+        params = sig.parameters
+        has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        if history_messages and ("history_messages" in params or has_var_kw):
+            kwargs["history_messages"] = history_messages
+        if images and ("images" in params or has_var_kw):
+            kwargs["images"] = images
+    except Exception:
+        if history_messages:
+            kwargs["history_messages"] = history_messages
+        if images:
+            kwargs["images"] = images
     return await adapter.call_cloud_node(
         node_id=node_id,
         prompt=prompt,
         system_prompt=system_prompt,
         settings=settings,
+        **kwargs,
     )
 
 
@@ -173,19 +172,23 @@ async def _call_local_with_optional_history(
     settings: KernelSettings,
     history_messages: Optional[List[Dict[str, str]]] = None,
     max_tokens: int = 1200,
+    images: Optional[List[Dict[str, str]]] = None,
 ) -> NodeCallResult:
-    """Invoke adapter.call_local_mlx passing history_messages when supported and non-empty."""
+    """Invoke adapter.call_local_mlx passing history_messages and images when supported."""
     kwargs: Dict[str, Any] = {"max_tokens": max_tokens, "node_id": node_id}
-    if history_messages:
-        try:
-            sig = inspect.signature(adapter.call_local_mlx)
-            params = sig.parameters
-            if "history_messages" in params or any(
-                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
-            ):
-                kwargs["history_messages"] = history_messages
-        except Exception:
+    try:
+        sig = inspect.signature(adapter.call_local_mlx)
+        params = sig.parameters
+        has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+        if history_messages and ("history_messages" in params or has_var_kw):
             kwargs["history_messages"] = history_messages
+        if images and ("images" in params or has_var_kw):
+            kwargs["images"] = images
+    except Exception:
+        if history_messages:
+            kwargs["history_messages"] = history_messages
+        if images:
+            kwargs["images"] = images
     return await adapter.call_local_mlx(
         prompt=prompt,
         system_prompt=system_prompt,
@@ -201,6 +204,7 @@ async def _dispatch_any_node(
     system_prompt: str,
     settings: KernelSettings,
     history_messages: Optional[List[Dict[str, str]]] = None,
+    images: Optional[List[Dict[str, str]]] = None,
 ) -> NodeCallResult:
     """Route seamlessly to either a local Apple MLX node or a cloud node."""
     if is_local_mlx_node(node_id):
@@ -211,6 +215,7 @@ async def _dispatch_any_node(
             system_prompt=system_prompt,
             settings=settings,
             history_messages=history_messages,
+            images=images,
         )
     return await _call_cloud_with_optional_history(
         adapter=adapter,
@@ -219,6 +224,7 @@ async def _dispatch_any_node(
         system_prompt=system_prompt,
         settings=settings,
         history_messages=history_messages,
+        images=images,
     )
 
 
@@ -229,6 +235,7 @@ async def _execute_hybrid_parallel(
     adapter: DoctorsAdapter,
     settings: KernelSettings,
     history_messages: Optional[List[Dict[str, str]]] = None,
+    images: Optional[List[Dict[str, str]]] = None,
 ) -> Tuple[List[NodeCallResult], bool]:
     """Execute a hybrid local+cloud parallel layer with 16GB unified memory protection.
 
@@ -253,6 +260,7 @@ async def _execute_hybrid_parallel(
                 system_prompt=system_prompt,
                 settings=settings,
                 history_messages=history_messages,
+                images=images,
             )
         except Exception as exc:
             return NodeCallResult(
@@ -297,16 +305,34 @@ async def plan_dynamic_formation(
     physician_orders_block: str = "",
     order_directives: Optional[Dict[str, Any]] = None,
     ward_telemetry_hint: str = "",
+    brain_topology: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Use local `orchestrator` node (model-agnostic MLX brain) to plan a 1~4 layer hybrid DAG."""
+    """Use dynamic Conductor brain to plan a 1~4 layer hybrid DAG (with cooldown failover)."""
+    bt = brain_topology or {}
     orch_nodes = find_nodes_by_role("orchestrator", enabled_only=True)
-    orch_id = orch_nodes[0].id if orch_nodes else "local_mlx"
+    orch_id = str(bt.get("conductor_node") or (orch_nodes[0].id if orch_nodes else "local_mlx"))
 
-    directives = order_directives or {}
+    directives = dict(order_directives or {})
+    if bt.get("topology_mode") == "council" and not directives.get("prefer_parallel_mode"):
+        directives["prefer_parallel_mode"] = "discussion"
+        directives["require_critique"] = True
+
     avoid_set = set(directives.get("avoid_nodes") or [])
     filtered_cloud = [n for n in available_cloud_nodes if n not in avoid_set] or list(available_cloud_nodes)
     local_pool = [n for n in dict.fromkeys(available_local_nodes or []) if n not in avoid_set]
     all_allowed = list(dict.fromkeys(filtered_cloud + local_pool))
+
+    # Fast adaptive failover when local Conductor is in timeout cooldown (avoid another 90s hang!)
+    if bt.get("local_in_cooldown") and filtered_cloud:
+        non_local_dirs = dict(directives)
+        non_local_dirs["require_local_distill"] = False
+        non_local_dirs["force_hybrid_local_cloud"] = False
+        return _default_blind_parallel_plan(
+            filtered_cloud,
+            reason=f"动态大脑已启用超时冷静期自适应接力（{bt.get('cooldown_reason') or '本地超时'}），跳过等待直启云端协奏",
+            local_nodes=[],
+            order_directives=non_local_dirs,
+        )
 
     hints_block = ""
     if playbook_hints:
@@ -462,6 +488,7 @@ async def run_solo(
     adapter: DoctorsAdapter,
     settings: KernelSettings,
     history_messages: Optional[List[Dict[str, str]]] = None,
+    images: Optional[List[Dict[str, str]]] = None,
 ) -> List[NodeCallResult]:
     """Primitive 1: SOLO — single local or cloud worker direct execution."""
     res = await _dispatch_any_node(
@@ -471,6 +498,7 @@ async def run_solo(
         system_prompt=system_prompt,
         settings=settings,
         history_messages=history_messages,
+        images=images,
     )
     return [res]
 
@@ -482,6 +510,7 @@ async def run_isolated_parallel(
     adapter: DoctorsAdapter,
     settings: KernelSettings,
     history_messages: Optional[List[Dict[str, str]]] = None,
+    images: Optional[List[Dict[str, str]]] = None,
 ) -> Dict[str, Any]:
     """Isolated Parallel (`parallel_mode="isolated"`): strict view isolation + 16GB memory guard."""
     unique_nodes = list(dict.fromkeys(node_ids))
@@ -493,6 +522,7 @@ async def run_isolated_parallel(
         adapter=adapter,
         settings=settings,
         history_messages=history_messages,
+        images=images,
     )
     return {
         "results": results,
@@ -508,6 +538,7 @@ async def run_blind_parallel(
     adapter: DoctorsAdapter,
     settings: KernelSettings,
     history_messages: Optional[List[Dict[str, str]]] = None,
+    images: Optional[List[Dict[str, str]]] = None,
 ) -> List[NodeCallResult]:
     """Primitive 2: BLIND_PARALLEL — true physical concurrency via asyncio.gather with view isolation."""
     out = await run_isolated_parallel(
@@ -517,6 +548,7 @@ async def run_blind_parallel(
         adapter=adapter,
         settings=settings,
         history_messages=history_messages,
+        images=images,
     )
     return out["results"]
 
@@ -530,10 +562,11 @@ async def run_discussion_parallel(
     history_messages: Optional[List[Dict[str, str]]] = None,
     max_rounds: int = MAX_DISCUSSION_ROUNDS,
     budget_checker: Optional[Callable[[float], None]] = None,
+    images: Optional[List[Dict[str, str]]] = None,
 ) -> Dict[str, Any]:
     """Discussion Parallel (`parallel_mode="discussion"`):
     Shared temporary blackboard with cross-supplementation & debate, hard-capped at 2 rounds,
-    followed by local Gemma 4 synthesis convergence. Enforces 16GB local memory serialization guard.
+    followed by local synthesis convergence. Enforces 16GB local memory serialization guard.
     """
     unique_nodes = list(dict.fromkeys(node_ids))
     rounds_limit = min(MAX_DISCUSSION_ROUNDS, max(1, int(max_rounds)))
@@ -547,6 +580,7 @@ async def run_discussion_parallel(
         adapter=adapter,
         settings=settings,
         history_messages=history_messages,
+        images=images,
     )
     all_results: List[NodeCallResult] = list(r1_results)
     blackboard_rounds: List[Dict[str, Any]] = [

@@ -38,9 +38,9 @@ def main() -> None:
     url = f"http://{host}:{port}"
 
     print("\n" + "=" * 58)
-    print("  Helix • Luma  |  ClinSwarm Studio v0.2.1")
+    print("  Kanade · 奏  |  Dynamic Brain & Notebook Studio v0.3.0")
     print(f"  打开地址: {url}  (dev_reload={'ON' if reload_on else 'OFF'})")
-    print("  物理红线: BBB 血脑屏障 · ATP 硬熔断 · 人类主权审批")
+    print("  物理红线: BBB 隐私屏障 · ATP 硬熔断 · 动态拓扑大脑")
     print("=" * 58 + "\n")
 
     if os.environ.get("HELIX_LUMA_NO_BROWSER", "0") != "1":

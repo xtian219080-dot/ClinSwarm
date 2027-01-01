@@ -154,13 +154,106 @@ def sanitize_for_cloud(
     return sanitized, redactions
 
 
-def build_cloud_context(project_id: str = "global") -> str:
-    """Build context string exclusively from mem_shared.json, never mem_private.json."""
-    shared = list_shared_memory(project_id=project_id)
-    if not shared:
+SEMANTIC_MEMORY_ROOT = DATA_DIR / "notebooks"
+
+
+def _semantic_memory_path(project_id: str = "global") -> Path:
+    safe = re.sub(r"[^A-Za-z0-9._\-]+", "_", (project_id or "global").strip())[:64] or "global"
+    p = SEMANTIC_MEMORY_ROOT / safe / "MEMORY.md"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def read_semantic_memory_md(project_id: str = "global") -> str:
+    """Read human-editable project MEMORY.md (Claude-style transparent semantic memory)."""
+    p = _semantic_memory_path(project_id)
+    if not p.exists():
+        default_md = (
+            f"# Kanade 项目语义记忆（{project_id}）\n\n"
+            "## 核心目标与偏好\n"
+            "- （可自由编辑，Kanade 也会在对话后自动整理关键结论与学习薄弱点到这里）\n\n"
+            "## 已掌握与关键结论\n\n"
+            "## 待巩固与探索方向\n"
+        )
+        p.write_text(default_md, encoding="utf-8")
+        return default_md
+    try:
+        return p.read_text(encoding="utf-8")
+    except Exception:
         return ""
-    lines = [f"- {it.get('key', 'fact')}: {it.get('content', '')}" for it in shared[:12]]
-    raw = "【脱敏共享记忆】\n" + "\n".join(lines)
+
+
+def write_semantic_memory_md(project_id: str, content: str) -> str:
+    p = _semantic_memory_path(project_id)
+    clean = (content or "").strip()[:24000]
+    p.write_text(clean + ("\n" if clean else ""), encoding="utf-8")
+    return clean
+
+
+def append_semantic_memory_bullet(
+    project_id: str,
+    bullet: str,
+    section: str = "## 已掌握与关键结论",
+) -> bool:
+    """Append a deduplicated bullet into MEMORY.md under the requested section."""
+    clean_b = " ".join((bullet or "").strip().split())[:260]
+    if not clean_b or len(clean_b) < 6:
+        return False
+    current = read_semantic_memory_md(project_id)
+    # Deduplicate by normalized substring
+    if clean_b[:40].lower() in current.lower():
+        return False
+    line = f"- {clean_b}"
+    if section in current:
+        parts = current.split(section, 1)
+        updated = parts[0] + section + "\n" + line + "\n" + parts[1].lstrip("\n")
+    else:
+        updated = current.rstrip() + f"\n\n{section}\n{line}\n"
+    write_semantic_memory_md(project_id, updated)
+    return True
+
+
+def _rank_memory_items(items: List[Dict[str, Any]], query: str, limit: int = 12) -> List[Dict[str, Any]]:
+    if not query or len(items) <= limit:
+        return items[:limit]
+    q_terms = set(re.findall(r"[a-z0-9_]{2,}|[\u4e00-\u9fff]{2}", query.lower()))
+    if not q_terms:
+        return items[:limit]
+    scored = []
+    for idx, it in enumerate(items):
+        blob = f"{it.get('key', '')} {it.get('content', '')}".lower()
+        hits = sum(1 for t in q_terms if t in blob)
+        recency = max(0.0, 1.0 - idx * 0.03)
+        scored.append((hits * 3.0 + recency, idx, it))
+    scored.sort(key=lambda x: (-x[0], x[1]))
+    return [it for _sc, _idx, it in scored[:limit]]
+
+
+def build_cloud_context(project_id: str = "global", query: str = "") -> str:
+    """Build context string from mem_shared.json + project MEMORY.md, never mem_private.json."""
+    blocks: List[str] = []
+    shared = list_shared_memory(project_id=project_id)
+    if shared:
+        picked = _rank_memory_items(shared, query=query, limit=14)
+        lines = [f"- {it.get('key', 'fact')}: {it.get('content', '')}" for it in picked]
+        blocks.append("【脱敏共享记忆】\n" + "\n".join(lines))
+
+    # Include human-editable project MEMORY.md (if user/Kanade added real entries)
+    for pid in ([project_id, "global"] if project_id != "global" else ["global"]):
+        md = read_semantic_memory_md(pid).strip()
+        meaningful_lines = [
+            ln
+            for ln in md.splitlines()
+            if ln.strip()
+            and not ln.strip().startswith("#")
+            and "可自由编辑" not in ln
+        ]
+        if meaningful_lines:
+            blocks.append(f"【项目语义记忆 MEMORY.md ({pid})】\n" + "\n".join(meaningful_lines[:24])[:1800])
+
+    if not blocks:
+        return ""
+    raw = "\n\n".join(blocks)
     safe, _ = sanitize_for_cloud(raw, strict_reject=False)
     return safe
 

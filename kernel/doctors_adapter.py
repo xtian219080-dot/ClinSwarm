@@ -419,6 +419,11 @@ class DoctorsAdapter:
                 if resp.status_code != 200:
                     err_detail = f"MLX HTTP {resp.status_code} (model={active_model}): {resp.text[:200]}"
                     logger.error(err_detail)
+                    try:
+                        from kernel.brain_topology import record_node_health
+                        record_node_health(node_id, ok=False, latency_ms=int((time.perf_counter() - t0) * 1000), error=err_detail)
+                    except Exception:
+                        pass
                     return NodeCallResult(
                         node_id=node_id,
                         content="",
@@ -435,6 +440,11 @@ class DoctorsAdapter:
                 latency = int((time.perf_counter() - t0) * 1000)
                 usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
                 tokens = int(usage.get("total_tokens") or max(1, (len(prompt) + len(text)) // 3))
+                try:
+                    from kernel.brain_topology import record_node_health
+                    record_node_health(node_id, ok=True, latency_ms=latency)
+                except Exception:
+                    pass
                 return NodeCallResult(
                     node_id=node_id,
                     content=str(text).strip(),
@@ -445,12 +455,18 @@ class DoctorsAdapter:
                     model_used=active_model,
                 )
         except httpx.TimeoutException as exc:
-            err_detail = f"本地 MLX 推理超时 (>90s, model={active_model}): {exc}"
+            err_detail = f"本地 MLX 推理超时 (>{int(timeout_sec or 90)}s, model={active_model}): {exc}"
             logger.error(err_detail)
+            lat_ms = int((time.perf_counter() - t0) * 1000)
+            try:
+                from kernel.brain_topology import record_node_health
+                record_node_health(node_id, ok=False, latency_ms=lat_ms, error=err_detail)
+            except Exception:
+                pass
             return NodeCallResult(
                 node_id=node_id,
                 content="",
-                latency_ms=int((time.perf_counter() - t0) * 1000),
+                latency_ms=lat_ms,
                 cost_cny=0.0,
                 ok=False,
                 degraded=True,
@@ -461,6 +477,11 @@ class DoctorsAdapter:
         except Exception as exc:
             err_detail = f"本地 MLX 调用异常 ({type(exc).__name__}, model={active_model}): {exc}"
             logger.error(err_detail)
+            try:
+                from kernel.brain_topology import record_node_health
+                record_node_health(node_id, ok=False, latency_ms=0, error=err_detail)
+            except Exception:
+                pass
             return NodeCallResult(
                 node_id=node_id,
                 content="",
@@ -481,6 +502,7 @@ class DoctorsAdapter:
         settings: KernelSettings,
         timeout_sec: Optional[float] = None,
         history_messages: Optional[List[Dict[str, str]]] = None,
+        images: Optional[List[Dict[str, str]]] = None,
     ) -> NodeCallResult:
         """Dispatch to cloud model via `openai_compat` or `doctors.py:call_doctor` with strict BBB check."""
         # Hard BBB enforcement right before leaving the process
@@ -507,7 +529,9 @@ class DoctorsAdapter:
 
         # Path 1: Custom OpenAI-compatible provider registered in models_registry.json
         if spec and spec.provider_type == "openai_compat":
-            return await self._call_openai_compat(spec, safe_prompt, safe_sys, timeout, history_messages=safe_history)
+            return await self._call_openai_compat(
+                spec, safe_prompt, safe_sys, timeout, history_messages=safe_history, images=images
+            )
 
         # Path 2: Local `doctors.py:call_doctor`
         if self.doctors_available and self._call_doctor_fn is not None:
@@ -525,6 +549,11 @@ class DoctorsAdapter:
                     spec=spec,
                 )
                 if not ok_flag:
+                    try:
+                        from kernel.brain_topology import record_node_health
+                        record_node_health(node_id, ok=False, latency_ms=latency, error=text.strip() or "云端模型返回失败")
+                    except Exception:
+                        pass
                     return NodeCallResult(
                         node_id=node_id,
                         content="",
@@ -536,6 +565,11 @@ class DoctorsAdapter:
                         tokens_est=tokens,
                         model_used=spec.model_id if spec else node_id,
                     )
+                try:
+                    from kernel.brain_topology import record_node_health
+                    record_node_health(node_id, ok=True, latency_ms=latency)
+                except Exception:
+                    pass
                 return NodeCallResult(
                     node_id=node_id,
                     content=text.strip(),
@@ -547,6 +581,11 @@ class DoctorsAdapter:
                 )
             except asyncio.TimeoutError:
                 latency = int((time.perf_counter() - t0) * 1000)
+                try:
+                    from kernel.brain_topology import record_node_health
+                    record_node_health(node_id, ok=False, latency_ms=latency, error=f"节点超时（>{timeout:.0f}s）")
+                except Exception:
+                    pass
                 return NodeCallResult(
                     node_id=node_id,
                     content="",
@@ -599,6 +638,7 @@ class DoctorsAdapter:
         system_prompt: str,
         timeout: float,
         history_messages: Optional[List[Dict[str, str]]] = None,
+        images: Optional[List[Dict[str, str]]] = None,
     ) -> NodeCallResult:
         t0 = time.perf_counter()
         api_key = resolve_api_key(spec.api_key_env)
@@ -614,13 +654,23 @@ class DoctorsAdapter:
                 model_used=spec.model_id,
             )
         url = spec.base_url.rstrip("/") + "/chat/completions"
-        messages: List[Dict[str, str]] = [{"role": "system", "content": system_prompt}]
+        messages: List[Dict[str, Any]] = [{"role": "system", "content": system_prompt}]
         history_chars = 0
         if history_messages:
             for m in history_messages:
                 messages.append({"role": m["role"], "content": m["content"]})
                 history_chars += len(m["content"])
-        messages.append({"role": "user", "content": prompt})
+
+        valid_images = [
+            img for img in (images or []) if isinstance(img, dict) and str(img.get("data_url", "")).startswith("data:image/")
+        ]
+        if valid_images:
+            user_blocks: List[Dict[str, Any]] = [{"type": "text", "text": prompt}]
+            for img in valid_images[:4]:
+                user_blocks.append({"type": "image_url", "image_url": {"url": img["data_url"]}})
+            messages.append({"role": "user", "content": user_blocks})
+        else:
+            messages.append({"role": "user", "content": prompt})
 
         try:
             async with httpx.AsyncClient(timeout=timeout) as client:
@@ -633,8 +683,25 @@ class DoctorsAdapter:
                         "temperature": 0.4,
                     },
                 )
+                # Graceful fallback to text-only if cloud endpoint rejects multimodal image blocks
+                if resp.status_code in (400, 422) and valid_images:
+                    text_messages = list(messages[:-1]) + [{"role": "user", "content": prompt}]
+                    resp = await client.post(
+                        url,
+                        headers={"Authorization": f"Bearer {api_key}"},
+                        json={
+                            "model": spec.model_id,
+                            "messages": text_messages,
+                            "temperature": 0.4,
+                        },
+                    )
                 latency = int((time.perf_counter() - t0) * 1000)
                 if resp.status_code != 200:
+                    try:
+                        from kernel.brain_topology import record_node_health
+                        record_node_health(spec.id, ok=False, latency_ms=latency, error=f"HTTP {resp.status_code}")
+                    except Exception:
+                        pass
                     return NodeCallResult(
                         node_id=spec.id,
                         content="",
@@ -655,6 +722,11 @@ class DoctorsAdapter:
                     reply_len=len(text),
                     spec=spec,
                 )
+                try:
+                    from kernel.brain_topology import record_node_health
+                    record_node_health(spec.id, ok=True, latency_ms=latency)
+                except Exception:
+                    pass
                 return NodeCallResult(
                     node_id=spec.id,
                     content=text,
@@ -665,10 +737,16 @@ class DoctorsAdapter:
                     model_used=spec.model_id,
                 )
         except httpx.TimeoutException:
+            lat = int((time.perf_counter() - t0) * 1000)
+            try:
+                from kernel.brain_topology import record_node_health
+                record_node_health(spec.id, ok=False, latency_ms=lat, error=f"自定义节点超时 (>{timeout:.0f}s)")
+            except Exception:
+                pass
             return NodeCallResult(
                 node_id=spec.id,
                 content="",
-                latency_ms=int((time.perf_counter() - t0) * 1000),
+                latency_ms=lat,
                 cost_cny=0.0,
                 ok=False,
                 degraded=True,

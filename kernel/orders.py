@@ -328,9 +328,19 @@ def build_local_ward_status_summary(project_id: str = "global", session_id: Opti
             }
         )
 
+    enabled_local = [n["id"] for n in node_profiles if n["tier"] == "local" and n["enabled"]]
+    enabled_cloud = [n["id"] for n in node_profiles if n["tier"] == "cloud" and n["enabled"]]
+    orders_preview = [f"{o['content'][:120]}" for o in active_orders[:8]]
+    summary_lines = [
+        f"可用本地节点: {', '.join(enabled_local) or '无'} | 可用云端节点: {', '.join(enabled_cloud) or '无'}",
+        f"生效指令数: {len(active_orders)} 条" + (f" ({'；'.join(orders_preview[:4])})" if orders_preview else ""),
+        f"起搏器统计: 总计 {pm_preview.get('total_episodes', 0)} 次，否决 {pm_preview.get('veto_count', 0)}，漂移 {pm_preview.get('drift_count', 0)}",
+    ]
+
     return {
+        "active_orders": [{"id": o["id"], "scope": o["scope"], "content": o["content"]} for o in active_orders[:12]],
+        "summary_text": "\n".join(summary_lines),
         "nodes": node_profiles,
-        "active_orders": [{"id": o["id"], "scope": o["scope"], "content": o["content"]} for o in active_orders[:8]],
         "pacemaker_stats": {
             "total_episodes": pm_preview.get("total_episodes", 0),
             "veto_count": pm_preview.get("veto_count", 0),
@@ -508,23 +518,52 @@ async def consult_on_physician_order(
             else:
                 cloud_audit["advisor_error"] = c_res.error or "云端参谋不可用"
 
-    # Build local brain prompt with live ward status + optional cloud advisory
-    ward_compact = json.dumps(ward, ensure_ascii=False)[:2200]
+    # Build local brain prompt with dedicated UNTRUNCATED active_orders block + compact node telemetry
+    active_orders_list = ward.get("active_orders") or []
+    if active_orders_list:
+        orders_lines = [
+            f"- [{'临时' if o.get('scope') == 'session' else '长期'} · {o.get('id', '')}] {o.get('content', '')}"
+            for o in active_orders_list[:12]
+        ]
+        active_orders_block = f"【当前已生效的核心指令 / 医嘱（共 {len(active_orders_list)} 条，必须完整知晓）】\n" + "\n".join(orders_lines)
+    else:
+        active_orders_block = "【当前已生效的核心指令 / 医嘱】\n- 暂无已生效指令"
+
+    compact_nodes = [
+        {
+            "id": n["id"],
+            "tier": n["tier"],
+            "enabled": n["enabled"],
+            "ms": n.get("avg_latency_ms", 0),
+            "cost": n.get("avg_cost_rmb", 0.0),
+        }
+        for n in (ward.get("nodes") or [])
+    ]
+    ward_compact = json.dumps(
+        {
+            "nodes": compact_nodes,
+            "pacemaker": ward.get("pacemaker_stats", {}),
+            "recent_lessons": (ward.get("recent_lessons") or [])[:3],
+        },
+        ensure_ascii=False,
+    )[:1800]
     cloud_block = f"\n【云端参谋只读参考建议（已由本地审核 16GB 与成本红线）】\n{cloud_advice_text}\n" if cloud_advice_text else ""
 
     local_sys = (
-        "你是 Helix • Luma 的本地大脑（首席住院总 · 组织与关联协作中枢）。"
+        "你是 Kanade（奏）的本地流动大脑（核心指挥与协作中枢）。"
         "你最熟悉本机所有本地 MLX 模型与云端 API 的实时表现、16GB 统一内存限制和省钱目标。"
-        "你正在和主治医师共商「组织与协作医嘱」。请用自然、坦诚、具体的中文回复讨论，"
-        "并在末尾附一个 JSON 代码块给出可直接签发的医嘱草案：\n"
-        '{"reply": "你的商议回复（结合真实节点数据给出建议或追问）", '
-        '"draft_order": {"content": "一句清晰可执行的医嘱正文", "scope": "standing", '
+        "你必须先仔细阅读下方【当前已生效的核心指令 / 医嘱】，准确知道用户已经下过哪些要求，绝不能说不知道。"
+        "你正在和用户共商「核心指令 / 组织协作规则」。请用自然、坦诚、具体的中文回复讨论，"
+        "并在末尾附一个 JSON 代码块给出可直接签发的指令草案：\n"
+        '{"reply": "你的商议回复（结合真实节点数据与已生效指令给出建议或追问）", '
+        '"draft_order": {"content": "一句清晰可执行的指令正文", "scope": "standing", '
         '"rationale": "为何建议如此组织"}}'
     )
     local_prompt = (
-        f"【实时病房与班底画像】\n{ward_compact}\n"
+        f"{active_orders_block}\n\n"
+        f"【实时算力与节点状态】\n{ward_compact}\n"
         f"{cloud_block}\n"
-        f"【主治医师发言】\n{message}"
+        f"【用户发言】\n{message}"
     )
 
     history_msgs = [

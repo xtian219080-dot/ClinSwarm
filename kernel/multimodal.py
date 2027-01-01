@@ -36,7 +36,9 @@ UPLOADS_DIR = DATA_DIR / "uploads"
 UPLOADS_INDEX_PATH = UPLOADS_DIR / "index.json"
 
 MAX_ATTACHMENT_BYTES = 40 * 1024 * 1024  # 40 MB per file
-MAX_EXTRACTED_TEXT_CHARS = 16000
+MAX_EXTRACTED_TEXT_CHARS = 120000  # Store up to 120k chars on disk for full textbooks / review PDFs
+MAX_INLINE_INDEX_CHARS = 16000
+MAX_DOC_CONTEXT_CHARS = 10000
 MAX_VISION_IMAGES_PER_RUN = 4
 MAX_IMAGE_DATA_URL_BYTES = 4 * 1024 * 1024  # 4 MB cap for inline base64 vision payload
 
@@ -222,21 +224,181 @@ def _extract_xlsx_text(path: Path) -> str:
     return "\n\n".join(parts)
 
 
-def _extract_pdf_text(path: Path, raw: bytes) -> Tuple[str, Optional[int]]:
-    """Extract PDF text via pypdf/PyPDF2 -> pdftotext -> pure-Python stream fallback."""
+def _ocr_cgimage_macos_vision(cg_image: Any) -> str:
+    """Run macOS native offline Apple Vision OCR (VNRecognizeTextRequest) on a CGImage."""
+    import Vision  # type: ignore
+
+    results: List[str] = []
+
+    def _handler(request: Any, error: Any) -> None:
+        if error is not None:
+            return
+        observations = request.results() or []
+        for obs in observations:
+            cands = obs.topCandidates_(1)
+            if cands and len(cands) > 0:
+                s = str(cands[0].string() or "").strip()
+                if s:
+                    results.append(s)
+
+    req = Vision.VNRecognizeTextRequest.alloc().initWithCompletionHandler_(_handler)
+    req.setRecognitionLevel_(Vision.VNRequestTextRecognitionLevelAccurate)
+    req.setUsesLanguageCorrection_(True)
+    try:
+        req.setRecognitionLanguages_(["zh-Hans", "zh-Hant", "en-US"])
+    except Exception:
+        pass
+    handler = Vision.VNImageRequestHandler.alloc().initWithCGImage_options_(cg_image, None)
+    ok, _err = handler.performRequests_error_([req], None)
+    if not ok:
+        return ""
+    return "\n".join(results).strip()
+
+
+def ocr_image_offline(image_path: Path) -> Tuple[str, str]:
+    """Zero-MLX-VRAM offline OCR for images: macOS Apple Vision -> tesseract CLI."""
+    # 1) macOS native Apple Vision (fast, high-accuracy CJK + English)
+    try:
+        from Foundation import NSURL  # type: ignore
+        import Quartz  # type: ignore
+
+        url = NSURL.fileURLWithPath_(str(image_path))
+        img_src = Quartz.CGImageSourceCreateWithURL(url, None)
+        if img_src is not None:
+            cg_img = Quartz.CGImageSourceCreateImageAtIndex(img_src, 0, None)
+            if cg_img is not None:
+                text = _ocr_cgimage_macos_vision(cg_img)
+                if text:
+                    return text, "macos_vision_ocr"
+    except Exception:
+        pass
+
+    # 2) tesseract CLI fallback (Linux / Homebrew)
+    if shutil.which("tesseract"):
+        for lang_args in (["-l", "chi_sim+eng"], []):
+            try:
+                proc = subprocess.run(
+                    ["tesseract", str(image_path), "stdout", *lang_args],
+                    capture_output=True,
+                    text=True,
+                    timeout=18,
+                )
+                if proc.returncode == 0 and proc.stdout.strip():
+                    return proc.stdout.strip(), "tesseract_ocr"
+            except Exception:
+                continue
+
+    return "", ""
+
+
+def _ocr_scanned_pdf_offline(pdf_path: Path, max_pages: int = 20) -> Tuple[str, Optional[int], str]:
+    """Offline OCR for image/scanned PDFs: macOS PDFKit render + Vision OCR -> pdftoppm + tesseract."""
+    # 1) macOS Quartz PDFDocument render -> Apple Vision OCR
+    try:
+        from Foundation import NSURL  # type: ignore
+        import Quartz  # type: ignore
+
+        doc = Quartz.PDFDocument.alloc().initWithURL_(NSURL.fileURLWithPath_(str(pdf_path)))
+        if doc is not None:
+            total_pages = int(doc.pageCount())
+            chunks: List[str] = []
+            for idx in range(min(total_pages, max_pages)):
+                page = doc.pageAtIndex_(idx)
+                if page is None:
+                    continue
+                rect = page.boundsForBox_(Quartz.kPDFDisplayBoxMediaBox)
+                scale = 2.0
+                width = max(1, int(rect.size.width * scale))
+                height = max(1, int(rect.size.height * scale))
+                # Cap bitmap size to avoid excess RAM on ultra-large posters
+                if width > 2200:
+                    ratio = 2200.0 / float(width)
+                    width = 2200
+                    height = max(1, int(height * ratio))
+                    scale *= ratio
+                color_space = Quartz.CGColorSpaceCreateDeviceRGB()
+                ctx = Quartz.CGBitmapContextCreate(
+                    None,
+                    width,
+                    height,
+                    8,
+                    width * 4,
+                    color_space,
+                    Quartz.kCGImageAlphaPremultipliedLast,
+                )
+                if ctx is None:
+                    continue
+                Quartz.CGContextSetRGBFillColor(ctx, 1.0, 1.0, 1.0, 1.0)
+                Quartz.CGContextFillRect(ctx, Quartz.CGRectMake(0, 0, width, height))
+                Quartz.CGContextScaleCTM(ctx, scale, scale)
+                page.drawWithBox_toContext_(Quartz.kPDFDisplayBoxMediaBox, ctx)
+                cg_img = Quartz.CGBitmapContextCreateImage(ctx)
+                if cg_img is None:
+                    continue
+                pg_text = _ocr_cgimage_macos_vision(cg_img)
+                if pg_text:
+                    chunks.append(f"[第 {idx + 1} 页 · OCR]\n{pg_text}")
+            if chunks:
+                return "\n\n".join(chunks), total_pages, "macos_vision_pdf_ocr"
+    except Exception:
+        pass
+
+    # 2) pdftoppm + tesseract CLI fallback
+    if shutil.which("pdftoppm") and shutil.which("tesseract"):
+        import tempfile
+
+        try:
+            with tempfile.TemporaryDirectory(prefix="kanade_pdfocr_") as tmpdir:
+                prefix = Path(tmpdir) / "page"
+                proc = subprocess.run(
+                    ["pdftoppm", "-png", "-r", "180", "-f", "1", "-l", str(max_pages), str(pdf_path), str(prefix)],
+                    capture_output=True,
+                    timeout=35,
+                )
+                if proc.returncode == 0:
+                    imgs = sorted(Path(tmpdir).glob("page-*.png"))
+                    chunks = []
+                    for i, img_p in enumerate(imgs, start=1):
+                        txt, _eng = ocr_image_offline(img_p)
+                        if txt:
+                            chunks.append(f"[第 {i} 页 · OCR]\n{txt}")
+                    if chunks:
+                        return "\n\n".join(chunks), len(imgs), "tesseract_pdf_ocr"
+        except Exception:
+            pass
+
+    return "", None, ""
+
+
+def _meaningful_char_count(text: str) -> int:
+    return len(re.findall(r"[A-Za-z0-9\u4e00-\u9fff]", text or ""))
+
+
+def _extract_pdf_text_detailed(path: Path, raw: bytes) -> Tuple[str, Optional[int], str]:
+    """5-tier PDF text extraction:
+    1) pypdf / PyPDF2
+    2) pdftotext CLI
+    3) macOS native PDFKit (Quartz.PDFDocument)
+    4) Pure-Python PDF text stream fallback
+    5) Offline scanned-PDF OCR (macOS Apple Vision / pdftoppm+tesseract)
+    """
+    detected_pages: Optional[int] = None
+
     # 1) pypdf / PyPDF2
     for mod_name in ("pypdf", "PyPDF2"):
         try:
             mod = __import__(mod_name)
             reader = mod.PdfReader(str(path))
             pages = len(reader.pages)
+            detected_pages = pages
             chunks = []
-            for i, pg in enumerate(reader.pages[:30], start=1):
+            for i, pg in enumerate(reader.pages[:80], start=1):
                 txt = (pg.extract_text() or "").strip()
                 if txt:
                     chunks.append(f"[第 {i} 页]\n{txt}")
-            if chunks:
-                return "\n\n".join(chunks), pages
+            joined = "\n\n".join(chunks).strip()
+            if _meaningful_char_count(joined) >= 20:
+                return joined, pages, mod_name
         except Exception:
             continue
 
@@ -247,14 +409,15 @@ def _extract_pdf_text(path: Path, raw: bytes) -> Tuple[str, Optional[int]]:
                 ["pdftotext", "-layout", str(path), "-"],
                 capture_output=True,
                 text=True,
-                timeout=15,
+                timeout=20,
             )
-            if proc.returncode == 0 and proc.stdout.strip():
-                return proc.stdout.strip(), None
+            out_txt = (proc.stdout or "").strip()
+            if proc.returncode == 0 and _meaningful_char_count(out_txt) >= 20:
+                return out_txt, detected_pages, "pdftotext"
         except Exception:
             pass
 
-    # 2.5) macOS native PDFKit (Quartz via PyObjC, bundled with pywebview on macOS)
+    # 3) macOS native PDFKit (Quartz via PyObjC, bundled with pywebview on macOS)
     try:
         from Foundation import NSURL  # type: ignore
         from Quartz import PDFDocument  # type: ignore
@@ -262,19 +425,21 @@ def _extract_pdf_text(path: Path, raw: bytes) -> Tuple[str, Optional[int]]:
         doc = PDFDocument.alloc().initWithURL_(NSURL.fileURLWithPath_(str(path)))
         if doc is not None:
             pages = int(doc.pageCount())
+            detected_pages = pages
             pdfkit_chunks: List[str] = []
-            for i in range(min(pages, 30)):
+            for i in range(min(pages, 80)):
                 pg = doc.pageAtIndex_(i)
                 if pg is not None:
                     txt = str(pg.string() or "").strip()
                     if txt:
                         pdfkit_chunks.append(f"[第 {i + 1} 页]\n{txt}")
-            if pdfkit_chunks:
-                return "\n\n".join(pdfkit_chunks), pages
+            joined = "\n\n".join(pdfkit_chunks).strip()
+            if _meaningful_char_count(joined) >= 20:
+                return joined, pages, "macos_pdfkit"
     except Exception:
         pass
 
-    # 3) Pure-Python PDF text object & FlateDecode stream extractor
+    # 4) Pure-Python PDF text object & FlateDecode stream extractor
     chunks: List[str] = []
     streams = [raw]
     for m in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", raw, re.DOTALL):
@@ -294,8 +459,122 @@ def _extract_pdf_text(path: Path, raw: bytes) -> Tuple[str, Optional[int]]:
             except Exception:
                 continue
     text = " ".join(chunks).strip()
-    page_count = len(re.findall(rb"/Type\s*/Page\b", raw)) or None
-    return text, page_count
+    page_count = detected_pages or (len(re.findall(rb"/Type\s*/Page\b", raw)) or None)
+    if _meaningful_char_count(text) >= 12:
+        return text, page_count, "pdf_stream_fallback"
+
+    # 5) Scanned / image-based PDF fallback via offline OCR
+    ocr_text, ocr_pages, ocr_method = _ocr_scanned_pdf_offline(path)
+    if ocr_text:
+        return ocr_text, ocr_pages or page_count, ocr_method
+
+    return text, page_count, "empty"
+
+
+def _extract_pdf_text(path: Path, raw: bytes) -> Tuple[str, Optional[int]]:
+    """Extract PDF text via 5-tier pipeline (backward-compatible 2-tuple signature)."""
+    text, pages, _method = _extract_pdf_text_detailed(path, raw)
+    return text, pages
+
+
+def _tokenize_cjk_and_words(text: str) -> List[str]:
+    """Lightweight tokenizer for Chinese bigrams + Latin/numeric words (zero deps)."""
+    lowered = (text or "").lower()
+    tokens: List[str] = []
+    tokens.extend(re.findall(r"[a-z0-9_]{2,}", lowered))
+    for seg in re.findall(r"[\u4e00-\u9fff]+", lowered):
+        if len(seg) == 1:
+            tokens.append(seg)
+        else:
+            for i in range(len(seg) - 1):
+                tokens.append(seg[i : i + 2])
+    return tokens
+
+
+def chunk_text_for_retrieval(
+    text: str,
+    chunk_size: int = 900,
+    overlap: int = 120,
+) -> List[Dict[str, Any]]:
+    """Split long document text into page-aware overlapping chunks."""
+    clean = (text or "").strip()
+    if not clean:
+        return []
+    paragraphs = re.split(r"\n{2,}", clean)
+    chunks: List[Dict[str, Any]] = []
+    cur_parts: List[str] = []
+    cur_len = 0
+    current_page = ""
+
+    for para in paragraphs:
+        p = para.strip()
+        if not p:
+            continue
+        pg_m = re.match(r"^\[第\s*(\d+)\s*页[^\]]*\]", p)
+        if pg_m:
+            current_page = f"第{pg_m.group(1)}页"
+        if cur_len + len(p) + 2 > chunk_size and cur_parts:
+            body = "\n\n".join(cur_parts).strip()
+            chunks.append({"idx": len(chunks) + 1, "locator": current_page or f"片段{len(chunks) + 1}", "text": body})
+            tail = body[-overlap:] if overlap > 0 and len(body) > overlap else ""
+            cur_parts = [tail, p] if tail else [p]
+            cur_len = sum(len(x) for x in cur_parts)
+        else:
+            cur_parts.append(p)
+            cur_len += len(p) + 2
+
+    if cur_parts:
+        body = "\n\n".join(cur_parts).strip()
+        if body:
+            chunks.append({"idx": len(chunks) + 1, "locator": current_page or f"片段{len(chunks) + 1}", "text": body})
+    return chunks
+
+
+def retrieve_relevant_chunks(
+    text: str,
+    query: str = "",
+    max_chars: int = MAX_DOC_CONTEXT_CHARS,
+) -> str:
+    """Return full text if within budget, else opening overview + top BM25-scored chunks in order."""
+    clean = (text or "").strip()
+    if len(clean) <= max_chars:
+        return clean
+
+    chunks = chunk_text_for_retrieval(clean, chunk_size=900, overlap=100)
+    if not chunks:
+        return clean[:max_chars]
+
+    q_tokens = set(_tokenize_cjk_and_words(query))
+    scored: List[Tuple[float, int, Dict[str, Any]]] = []
+    for i, ch in enumerate(chunks):
+        c_tokens = _tokenize_cjk_and_words(ch["text"])
+        if not q_tokens:
+            score = 1.0 if i < 6 else 0.2
+        else:
+            hits = sum(1 for t in c_tokens if t in q_tokens)
+            unique_hits = len(q_tokens.intersection(c_tokens))
+            score = unique_hits * 3.0 + hits / max(1.0, (len(c_tokens) ** 0.5))
+        # Slight boost to opening chunk (title / table of contents)
+        if i == 0:
+            score += 2.0
+        scored.append((score, i, ch))
+
+    scored.sort(key=lambda x: (-x[0], x[1]))
+    chosen_indices: List[int] = []
+    used_chars = 0
+    for _sc, idx, ch in scored:
+        piece_len = len(ch["text"]) + 24
+        if used_chars + piece_len > max_chars and chosen_indices:
+            continue
+        chosen_indices.append(idx)
+        used_chars += piece_len
+        if used_chars >= max_chars:
+            break
+
+    chosen_indices.sort()
+    out_parts = [f"（{chunks[i]['locator']}）\n{chunks[i]['text']}" for i in chosen_indices]
+    header = f"【已从全文 {len(clean)} 字中智能召回 {len(chosen_indices)}/{len(chunks)} 个高相关片段】\n"
+    return header + "\n\n---\n\n".join(out_parts)
 
 
 def _extract_video_keyframes(path: Path, att_id: str) -> Tuple[List[str], Dict[str, Any]]:
@@ -360,6 +639,19 @@ def _extract_video_keyframes(path: Path, att_id: str) -> Tuple[List[str], Dict[s
     return frame_paths, meta
 
 
+def get_attachment_full_text(rec: Dict[str, Any]) -> str:
+    """Return full extracted text (reading sidecar .txt file if document exceeded inline cap)."""
+    text_path = str(rec.get("text_path") or "").strip()
+    if text_path:
+        p = Path(text_path)
+        if p.exists():
+            try:
+                return p.read_text(encoding="utf-8")
+            except Exception:
+                pass
+    return str(rec.get("extracted_text") or "")
+
+
 def ingest_attachment(
     filename: str,
     raw_bytes: bytes,
@@ -396,6 +688,13 @@ def ingest_attachment(
             b64 = base64.b64encode(raw_bytes).decode("ascii")
             preview_data_url = f"data:{img_mime};base64,{b64}"
         meta["vision_ready"] = bool(preview_data_url)
+        # Instant zero-MLX-VRAM offline OCR (macOS Apple Vision / tesseract)
+        ocr_text, ocr_engine = ocr_image_offline(stored_path)
+        if ocr_text:
+            extracted_text = ocr_text[:MAX_EXTRACTED_TEXT_CHARS]
+            meta["ocr_engine"] = ocr_engine
+            meta["ocr_chars"] = len(extracted_text)
+            meta["extracted_chars"] = len(extracted_text)
     elif kind == "video":
         keyframe_paths, vmeta = _extract_video_keyframes(stored_path, att_id)
         meta.update(vmeta)
@@ -422,27 +721,46 @@ def ingest_attachment(
                 pass
     else:
         # Document extraction
+        extract_method = "text_decode"
         try:
             if ext == ".docx":
                 extracted_text = _extract_docx_text(stored_path)
+                extract_method = "docx_xml"
             elif ext == ".pptx":
                 extracted_text = _extract_pptx_text(stored_path)
+                extract_method = "pptx_xml"
             elif ext == ".xlsx":
                 extracted_text = _extract_xlsx_text(stored_path)
+                extract_method = "xlsx_xml"
             elif ext == ".pdf":
-                extracted_text, pages = _extract_pdf_text(stored_path, raw_bytes)
+                extracted_text, pages, extract_method = _extract_pdf_text_detailed(stored_path, raw_bytes)
                 if pages:
                     meta["pages"] = pages
             else:
                 extracted_text = _decode_text_bytes(raw_bytes)
         except Exception as exc:
             meta["extract_error"] = f"{type(exc).__name__}: {exc}"
+            extract_method = "error"
 
         extracted_text = extracted_text.strip()
         if len(extracted_text) > MAX_EXTRACTED_TEXT_CHARS:
             meta["truncated"] = True
             extracted_text = extracted_text[:MAX_EXTRACTED_TEXT_CHARS]
         meta["extracted_chars"] = len(extracted_text)
+        meta["extract_method"] = extract_method
+        if ext == ".pdf" and not extracted_text:
+            meta["extract_hint"] = (
+                "未提取到 PDF 正文：请确认已安装 pypdf（pip install pypdf），"
+                "若为扫描件请在 macOS 环境下启用 Vision/Quartz OCR。"
+            )
+
+    text_path_str = ""
+    inline_text = extracted_text
+    if len(extracted_text) > MAX_INLINE_INDEX_CHARS:
+        txt_file = UPLOADS_DIR / f"{att_id}_text.txt"
+        txt_file.write_text(extracted_text, encoding="utf-8")
+        text_path_str = str(txt_file)
+        inline_text = extracted_text[:MAX_INLINE_INDEX_CHARS]
 
     record = {
         "id": att_id,
@@ -452,8 +770,9 @@ def ingest_attachment(
         "kind": kind,
         "size_bytes": len(raw_bytes),
         "stored_path": str(stored_path),
+        "text_path": text_path_str,
         "keyframe_paths": keyframe_paths,
-        "extracted_text": extracted_text,
+        "extracted_text": inline_text,
         "preview_text": extracted_text[:240] if extracted_text else "",
         "meta": meta,
         "created_at": round(time.time(), 2),
@@ -465,6 +784,7 @@ def ingest_attachment(
 
     public_record = dict(record)
     public_record.pop("stored_path", None)
+    public_record.pop("text_path", None)
     public_record.pop("keyframe_paths", None)
     public_record["preview_data_url"] = preview_data_url
     return public_record
@@ -482,7 +802,7 @@ def delete_attachment(att_id: str) -> bool:
     target = next((x for x in items if x.get("id") == att_id), None)
     if not target:
         return False
-    for p_str in [target.get("stored_path"), *(target.get("keyframe_paths") or [])]:
+    for p_str in [target.get("stored_path"), target.get("text_path"), *(target.get("keyframe_paths") or [])]:
         if p_str:
             try:
                 Path(p_str).unlink(missing_ok=True)
@@ -538,8 +858,10 @@ async def prepare_multimodal_context(
     settings: KernelSettings,
     local_only_locked: bool = False,
     will_use_cloud: bool = True,
+    query: str = "",
+    skip_local_vlm: bool = False,
 ) -> Dict[str, Any]:
-    """Assemble document text, vision image payloads, and local-vision visual briefs for a run."""
+    """Assemble document chunks, offline OCR text, vision image payloads, and optional local-VLM brief."""
     if not attachment_ids:
         return {
             "records": [],
@@ -549,6 +871,7 @@ async def prepare_multimodal_context(
             "visual_brief": "",
             "summary_label": "",
             "history_tag": "",
+            "sensory_notes": [],
         }
 
     records: List[Dict[str, Any]] = []
@@ -570,11 +893,14 @@ async def prepare_multimodal_context(
             "visual_brief": "",
             "summary_label": "",
             "history_tag": "",
+            "sensory_notes": [],
         }
 
     doc_sections: List[str] = []
     counts = {"image": 0, "document": 0, "video": 0, "audio": 0}
     names: List[str] = []
+    sensory_notes: List[str] = []
+    images_without_ocr = 0
 
     for rec in records:
         k = rec.get("kind", "document")
@@ -584,24 +910,41 @@ async def prepare_multimodal_context(
         meta = rec.get("meta") or {}
 
         if k == "document":
-            txt = str(rec.get("extracted_text") or "").strip()
-            if txt:
+            full_txt = get_attachment_full_text(rec).strip()
+            if full_txt:
                 pages_str = f" · {meta['pages']}页" if meta.get("pages") else ""
+                method_str = f" · {meta['extract_method']}" if meta.get("extract_method") else ""
+                selected_txt = retrieve_relevant_chunks(full_txt, query=query, max_chars=MAX_DOC_CONTEXT_CHARS)
                 doc_sections.append(
-                    f"### 📄 附件文档：{fname}（{len(txt)} 字{pages_str}）\n{txt[:6000]}"
+                    f"### 📄 附件文档：{fname}（全文 {len(full_txt)} 字{pages_str}{method_str}）\n{selected_txt}"
                 )
+                sensory_notes.append(f"文档 {fname}: {meta.get('extract_method', 'parsed')} ({len(full_txt)}字)")
             else:
+                hint = str(meta.get("extract_hint") or "可能为加密或扫描件 PDF")
                 doc_sections.append(
-                    f"### 📄 附件文档：{fname}（未能提取纯文本，可能为扫描件或二进制格式，体积 {rec.get('size_bytes', 0)} bytes）"
+                    f"### 📄 附件文档：{fname}（未能提取纯文本：{hint}，体积 {rec.get('size_bytes', 0)} bytes）"
                 )
+                sensory_notes.append(f"文档 {fname}: 提取失败 (0字)")
         elif k == "image":
             dim = f"{meta.get('width')}×{meta.get('height')}" if meta.get("width") and meta.get("height") else "未知分辨率"
-            doc_sections.append(f"### 🖼️ 附件图片：{fname}（{dim}，{rec.get('size_bytes', 0) // 1024} KB）")
+            ocr_txt = get_attachment_full_text(rec).strip()
+            if ocr_txt:
+                eng = meta.get("ocr_engine", "offline_ocr")
+                doc_sections.append(
+                    f"### 🖼️ 附件图片：{fname}（{dim}，{rec.get('size_bytes', 0) // 1024} KB · {eng} 识别 {len(ocr_txt)} 字）\n"
+                    f"【图片离线 OCR 识别文字】\n{ocr_txt[:4000]}"
+                )
+                sensory_notes.append(f"图片 {fname}: {eng} ({len(ocr_txt)}字)")
+            else:
+                images_without_ocr += 1
+                doc_sections.append(f"### 🖼️ 附件图片：{fname}（{dim}，{rec.get('size_bytes', 0) // 1024} KB）")
         elif k == "video":
             dur = f"{meta.get('duration_sec')}s" if meta.get("duration_sec") else "未知时长"
             kfs = int(meta.get("keyframes_extracted") or 0)
             note = f" · {meta['note']}" if meta.get("note") else ""
             doc_sections.append(f"### 🎬 附件视频：{fname}（时长 {dur}，已抽取关键帧 {kfs} 帧{note}）")
+            if kfs > 0:
+                images_without_ocr += 1
         elif k == "audio":
             dur = f"{meta.get('duration_sec')}s" if meta.get("duration_sec") else "未知时长"
             doc_sections.append(f"### 🎵 附件音频：{fname}（时长 {dur}，{rec.get('size_bytes', 0) // 1024} KB）")
@@ -609,24 +952,31 @@ async def prepare_multimodal_context(
     vision_images = load_attachment_vision_images(records)
     visual_brief = ""
 
-    # If visual attachments exist and cloud text-only models may be called, use local MLX VLM
-    # to generate a structured visual/OCR brief first (0 cost + compatible with text-only cloud APIs!)
-    if vision_images and will_use_cloud and not local_only_locked:
+    # Only call local MLX VLM when images lack offline OCR text and local VLM isn't in cooldown
+    if vision_images and images_without_ocr > 0 and will_use_cloud and not local_only_locked and not skip_local_vlm:
         try:
             vis_res = await adapter.call_local_mlx(
                 prompt=(
                     f"用户上传了 {len(vision_images)} 张视觉内容（图片或视频关键帧）。"
-                    "请用简洁、客观、高密度的中文逐项描述画面中的全部关键文字（OCR）、图表数值、医学影像/结构特征与关键细节（不超过 500 字）："
+                    "请用简洁、客观、高密度的中文逐项描述画面中的全部关键文字（OCR）、图表数值、结构特征与关键细节（不超过 500 字）："
                 ),
                 system_prompt="你是本地多模态视觉理解与 OCR 提纯助手，客观准确地提取视觉与文字信息，不臆测未出现的内容。",
                 settings=settings,
-                max_tokens=600,
+                max_tokens=500,
+                timeout_sec=30.0,
                 images=vision_images,
             )
             if vis_res.ok and vis_res.content.strip():
                 visual_brief = vis_res.content.strip()
-        except Exception:
-            visual_brief = ""
+                sensory_notes.append(f"本地视觉摘要完成 ({len(visual_brief)}字)")
+            else:
+                err_msg = vis_res.error or "本地视觉模型不可用"
+                sensory_notes.append(f"本地视觉摘要跳过: {err_msg}")
+                doc_sections.append(
+                    f"> ⚠️ 说明：本地视觉预解析未完成（{err_msg}）；已将原图直接透传给支持视觉的模型节点。"
+                )
+        except Exception as exc:
+            sensory_notes.append(f"本地视觉摘要异常: {type(exc).__name__}")
 
     parts: List[str] = []
     if counts["document"]:
@@ -652,4 +1002,5 @@ async def prepare_multimodal_context(
         "visual_brief": visual_brief,
         "summary_label": summary_label,
         "history_tag": history_tag,
+        "sensory_notes": sensory_notes,
     }

@@ -48,21 +48,47 @@ from kernel.evolution import (
     rollback_generation,
     trigger_mlx_lora_training,
 )
+from kernel.brain_topology import (
+    get_node_health_snapshot,
+    load_brain_topology_config,
+    reset_node_health,
+    save_brain_topology_config,
+)
+from kernel.dual_evolution import (
+    ensure_dual_evolution_files,
+    export_dual_track_jsonl,
+    get_dual_evolution_summary,
+)
 from kernel.extensions import ExtensionBus, PermissionApprovalRequired
 from kernel.jobs import BatchJobManager
 from kernel.memory import (
     add_memory,
+    append_semantic_memory_bullet,
     clear_shared_memory,
     delete_memory,
     ensure_memory_files,
     list_private_memory,
     list_shared_memory,
+    read_semantic_memory_md,
+    write_semantic_memory_md,
 )
 from kernel.multimodal import (
     delete_attachment,
     ensure_uploads_dir,
     get_attachment_record,
     ingest_attachment,
+)
+from kernel.notebook import (
+    add_file_source_to_notebook,
+    add_text_source_to_notebook,
+    delete_notebook_note,
+    delete_notebook_source,
+    import_kanade_session_to_notebook,
+    list_notebook_notes,
+    list_notebook_sources,
+    promote_note_to_source,
+    save_notebook_note,
+    update_notebook_source,
 )
 from kernel.orders import (
     build_local_ward_status_summary,
@@ -110,7 +136,7 @@ try:
     )
 except Exception:
     logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger("clinswarm.studio")
+logger = logging.getLogger("kanade.studio")
 
 PROJECTS_PATH = DATA_DIR / "projects.json"
 STATIC_DIR = BASE_DIR / "static"
@@ -135,16 +161,18 @@ def _ensure_projects() -> List[Dict[str, Any]]:
         seed = [
             {
                 "id": "proj-clinswarm-core",
-                "name": "微内核契约实验舱",
-                "contract": "单载玻片高提纯交付，严格遵守 BBB 隔离与 ¥0.05 ATP 红线。",
+                "name": "Kanade 学习与探索舱",
+                "contract": "严格锚定项目资料源与核心指令，支持交互式可视化演示与高密度知识沉淀。",
                 "plugins": ["contract_coder", "bbb_memory"],
+                "workspace_path": "",
                 "created_at": time.time(),
             },
             {
                 "id": "proj-medical-lit",
-                "name": "临床文献精炼舱",
-                "contract": "结构化提炼临床证据等级、样本量与局限性，杜绝幻觉引用。",
+                "name": "深度文献与笔记舱",
+                "contract": "结构化提炼证据等级、关键概念与易错点，严禁编造来源之外的细节。",
                 "plugins": ["bbb_memory"],
+                "workspace_path": "",
                 "created_at": time.time(),
             },
         ]
@@ -166,6 +194,7 @@ def _save_projects(items: List[Dict[str, Any]]) -> None:
 async def lifespan(_app: FastAPI):
     ensure_memory_files()
     ensure_evolution_files()
+    ensure_dual_evolution_files()
     ensure_registry_file()
     ensure_pacemaker_files()
     ensure_order_files()
@@ -181,7 +210,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Helix • Luma (ClinSwarm Studio v0.2.3)", version="0.2.3", lifespan=lifespan)
+app = FastAPI(title="Kanade（奏）— Cognitive Notebook & Dynamic Brain Studio v0.3.0", version="0.3.0", lifespan=lifespan)
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
@@ -1469,6 +1498,258 @@ async def api_delete_attachment(att_id: str) -> Dict[str, Any]:
 @app.get("/api/billing/summary")
 async def api_billing_summary() -> Dict[str, Any]:
     return get_billing_summary()
+
+
+# --- Kanade Notebook Workspace (`/api/notebooks/{project_id}/*`) ---
+
+class NotebookSourcePatchRequest(BaseModel):
+    enabled: Optional[bool] = None
+    bbb_scope: Optional[str] = None
+    title: Optional[str] = None
+
+
+class NotebookImportSessionRequest(BaseModel):
+    session_id: str = Field(..., min_length=1)
+    bbb_scope: Literal["cloud_sanitized", "local_only"] = "cloud_sanitized"
+
+
+class NotebookNoteRequest(BaseModel):
+    title: str = Field(default="")
+    content: str = Field(..., min_length=1)
+    tags: List[str] = Field(default_factory=list)
+
+
+class NotebookMemoryMdRequest(BaseModel):
+    content: str = Field(default="")
+
+
+class BrainTopologyUpdateRequest(BaseModel):
+    mode: Optional[Literal["auto", "reflex", "hybrid_dual", "council", "local_offline"]] = None
+    conductor_node: Optional[str] = None
+    hands_node: Optional[str] = None
+    auto_failover_on_timeout: Optional[bool] = None
+    timeout_cooldown_sec: Optional[int] = None
+
+
+@app.get("/api/notebooks/{project_id}/sources")
+async def api_list_notebook_sources(project_id: str) -> Dict[str, Any]:
+    return {
+        "project_id": project_id,
+        "sources": list_notebook_sources(project_id),
+        "notes": list_notebook_notes(project_id),
+    }
+
+
+@app.post("/api/notebooks/{project_id}/sources")
+async def api_add_notebook_source(project_id: str, request: Request) -> Dict[str, Any]:
+    """Upload a PDF/Doc/Image/Text or external AI conversation export into Project Sources."""
+    ctype = (request.headers.get("content-type") or "").lower()
+    if "multipart/form-data" in ctype:
+        filename, mime_type, raw_bytes, fields = await _read_multipart_upload(
+            request,
+            file_field="file",
+            default_filename="source.txt",
+            missing_detail="请选择或拖入项目资料文件 (`file`)",
+        )
+        bbb_scope = fields.get("bbb_scope", "cloud_sanitized")
+        as_conv = str(fields.get("as_conversation", "")).lower() in ("1", "true", "yes")
+        try:
+            src = add_file_source_to_notebook(
+                project_id=project_id,
+                filename=filename,
+                raw_bytes=raw_bytes,
+                mime_type=mime_type,
+                bbb_scope="local_only" if bbb_scope == "local_only" else "cloud_sanitized",
+                as_conversation=as_conv,
+            )
+            return {"source": src, "sources": list_notebook_sources(project_id)}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except Exception as exc:
+            logger.exception("Notebook source upload failed for %s", filename)
+            raise HTTPException(status_code=500, detail=f"资料导入失败 ({type(exc).__name__}): {exc}")
+
+    try:
+        body = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"请求体解析失败: {exc}")
+
+    bbb = "local_only" if body.get("bbb_scope") == "local_only" else "cloud_sanitized"
+    as_conv = bool(body.get("as_conversation", False))
+    if body.get("content_b64") is not None:
+        raw_bytes = base64.b64decode(str(body["content_b64"]))
+        filename = str(body.get("filename") or body.get("title") or "source.bin")
+        src = add_file_source_to_notebook(
+            project_id=project_id,
+            filename=filename,
+            raw_bytes=raw_bytes,
+            mime_type=str(body.get("mime_type") or ""),
+            bbb_scope=bbb,
+            as_conversation=as_conv,
+        )
+    elif as_conv and body.get("content") is not None:
+        filename = str(body.get("filename") or body.get("title") or "conversation.md")
+        src = add_file_source_to_notebook(
+            project_id=project_id,
+            filename=filename,
+            raw_bytes=str(body["content"]).encode("utf-8"),
+            bbb_scope=bbb,
+            as_conversation=True,
+        )
+    else:
+        src = add_text_source_to_notebook(
+            project_id=project_id,
+            title=str(body.get("title") or body.get("filename") or "文本资料"),
+            content=str(body.get("content") or ""),
+            kind=str(body.get("kind") or "note"),
+            origin=str(body.get("origin") or "manual_text"),
+            bbb_scope=bbb,
+        )
+    return {"source": src, "sources": list_notebook_sources(project_id)}
+
+
+@app.post("/api/notebooks/{project_id}/sources/import-session")
+async def api_import_session_to_notebook(project_id: str, req: NotebookImportSessionRequest) -> Dict[str, Any]:
+    sess = session_store.get_session(req.session_id)
+    if not sess:
+        raise HTTPException(status_code=404, detail="未找到该历史会话")
+    src = import_kanade_session_to_notebook(
+        project_id=project_id,
+        session_data=sess,
+        bbb_scope=req.bbb_scope,
+    )
+    return {"source": src, "sources": list_notebook_sources(project_id)}
+
+
+@app.patch("/api/notebooks/{project_id}/sources/{source_id}")
+async def api_update_notebook_source(
+    project_id: str,
+    source_id: str,
+    req: NotebookSourcePatchRequest,
+) -> Dict[str, Any]:
+    try:
+        updated = update_notebook_source(
+            project_id,
+            source_id,
+            enabled=req.enabled,
+            bbb_scope=req.bbb_scope,
+            title=req.title,
+        )
+        return {"source": updated, "sources": list_notebook_sources(project_id)}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.delete("/api/notebooks/{project_id}/sources/{source_id}")
+async def api_delete_notebook_source(project_id: str, source_id: str) -> Dict[str, Any]:
+    ok = delete_notebook_source(project_id, source_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="未找到该资料源")
+    return {"deleted": True, "id": source_id, "sources": list_notebook_sources(project_id)}
+
+
+@app.post("/api/notebooks/{project_id}/notes")
+async def api_save_notebook_note(project_id: str, req: NotebookNoteRequest) -> Dict[str, Any]:
+    try:
+        note = save_notebook_note(project_id, req.title, req.content, tags=req.tags)
+        return {"note": note, "notes": list_notebook_notes(project_id)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/notebooks/{project_id}/notes/{note_id}/promote")
+async def api_promote_note_to_source(project_id: str, note_id: str) -> Dict[str, Any]:
+    try:
+        src = promote_note_to_source(project_id, note_id)
+        return {
+            "source": src,
+            "sources": list_notebook_sources(project_id),
+            "notes": list_notebook_notes(project_id),
+        }
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.delete("/api/notebooks/{project_id}/notes/{note_id}")
+async def api_delete_notebook_note(project_id: str, note_id: str) -> Dict[str, Any]:
+    ok = delete_notebook_note(project_id, note_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="未找到该笔记")
+    return {"deleted": True, "id": note_id, "notes": list_notebook_notes(project_id)}
+
+
+# --- Project Semantic MEMORY.md & Cross-Session FTS5 Episodic Recall ---
+
+@app.get("/api/notebooks/{project_id}/memory")
+async def api_get_project_memory_md(project_id: str) -> Dict[str, Any]:
+    return {"project_id": project_id, "content": read_semantic_memory_md(project_id)}
+
+
+@app.put("/api/notebooks/{project_id}/memory")
+async def api_put_project_memory_md(project_id: str, req: NotebookMemoryMdRequest) -> Dict[str, Any]:
+    saved = write_semantic_memory_md(project_id, req.content)
+    return {"project_id": project_id, "content": saved}
+
+
+@app.get("/api/memory/episodic/search")
+async def api_search_episodic_memory(
+    q: str = "",
+    project_id: Optional[str] = None,
+    exclude_session_id: Optional[str] = None,
+    limit: int = 6,
+) -> Dict[str, Any]:
+    hits = session_store.search_episodic_memory(
+        q,
+        project_id=project_id,
+        exclude_session_id=exclude_session_id,
+        limit=limit,
+    )
+    return {"query": q, "count": len(hits), "hits": hits}
+
+
+# --- Dynamic Brain Topology (`/api/brain/topology`) & Dual-Track Local Evolution (`/api/evolution/dual`) ---
+
+@app.get("/api/brain/topology")
+async def api_get_brain_topology() -> Dict[str, Any]:
+    local_nodes = [
+        {"id": n.id, "display_name": n.display_name, "model_id": n.model_id, "enabled": n.enabled}
+        for n in list_registry_nodes()
+        if n.provider_type == "mlx_local"
+    ]
+    return {
+        "config": load_brain_topology_config(),
+        "health": get_node_health_snapshot(),
+        "local_nodes": local_nodes,
+    }
+
+
+@app.put("/api/brain/topology")
+async def api_update_brain_topology(req: BrainTopologyUpdateRequest) -> Dict[str, Any]:
+    patch = {k: v for k, v in req.model_dump().items() if v is not None}
+    cfg = save_brain_topology_config(patch)
+    return {"config": cfg, "health": get_node_health_snapshot()}
+
+
+@app.post("/api/brain/topology/reset-health")
+async def api_reset_brain_health() -> Dict[str, Any]:
+    reset_node_health()
+    return {"reset": True, "health": get_node_health_snapshot()}
+
+
+@app.get("/api/evolution/dual")
+async def api_get_dual_evolution(limit: int = 12) -> Dict[str, Any]:
+    return get_dual_evolution_summary(limit=limit)
+
+
+@app.get("/api/evolution/dual/export/{track}")
+async def api_export_dual_evolution(track: Literal["conductor", "worker"]) -> Response:
+    fname, body = export_dual_track_jsonl(track)
+    return Response(
+        content=body.encode("utf-8"),
+        media_type="application/jsonl; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
 
 
 

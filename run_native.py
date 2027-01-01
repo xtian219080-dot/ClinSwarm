@@ -54,7 +54,7 @@ def _configure_macos_branding() -> None:
         if bundle is not None:
             info = bundle.localizedInfoDictionary() or bundle.infoDictionary()
             if info is not None:
-                info["CFBundleName"] = "Helix • Luma"
+                info["CFBundleName"] = "Kanade"
     except Exception:
         pass
     try:
@@ -81,7 +81,7 @@ def main() -> None:
     if not already_running:
         server = _start_uvicorn_thread(host, port)
         if not _wait_for_server(url, timeout_sec=12.0):
-            print("[Helix • Luma] 后端启动超时", file=sys.stderr)
+            print("[Kanade] 后端启动超时", file=sys.stderr)
             sys.exit(1)
 
     # Prefer pure native macOS WKWebView via pywebview
@@ -90,10 +90,10 @@ def main() -> None:
 
         _configure_macos_branding()
         webview.create_window(
-            "Helix • Luma",
+            "Kanade · 奏",
             url=url,
-            width=1260,
-            height=840,
+            width=1280,
+            height=850,
             min_size=(920, 640),
             background_color="#0A0D12",
         )
@@ -102,7 +102,7 @@ def main() -> None:
             server.should_exit = True
         return
     except Exception as exc:
-        print(f"[Helix • Luma] 原生 WKWebView 不可用 ({exc})，平滑降级至浏览器窗口", file=sys.stderr)
+        print(f"[Kanade] 原生 WKWebView 不可用 ({exc})，平滑降级至浏览器窗口", file=sys.stderr)
 
     # Graceful fallback if pywebview/pyobjc is unavailable
     if Path("/Applications/Google Chrome.app").exists():

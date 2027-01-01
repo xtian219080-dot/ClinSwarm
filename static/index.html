@@ -3,7 +3,8 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Helix • Luma — ClinSwarm Studio v0.2.3</title>
+<title>Kanade · 奏 — Dynamic Brain & Notebook Studio v0.3</title>
+<!-- Compat kernel heritage: ClinSwarm v0.2.3 -> Kanade v0.3.0 -->
 <style id="externalThemeStyle"></style>
 <style>
   :root {
@@ -1245,14 +1246,85 @@
     border-color: var(--emerald);
     background: var(--emerald-dim);
   }
+  /* Kanade v0.3: Live Canvas (Vibe Coding Preview) & Notebook Workspace */
+  .live-canvas-drawer {
+    position: fixed;
+    top: 56px;
+    right: 0;
+    bottom: 0;
+    width: min(52vw, 680px);
+    background: var(--bg-elevated);
+    border-left: 1px solid var(--border-strong);
+    box-shadow: -16px 0 48px rgba(0, 0, 0, 0.45);
+    z-index: 70;
+    display: none;
+    flex-direction: column;
+    backdrop-filter: blur(20px);
+  }
+  .live-canvas-drawer.open { display: flex; }
+  .live-canvas-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border);
+    gap: 8px;
+  }
+  .live-canvas-frame {
+    flex: 1;
+    width: 100%;
+    border: none;
+    background: #ffffff;
+  }
+  .code-canvas-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px 10px;
+    background: rgba(56, 189, 248, 0.08);
+    border: 1px solid var(--border);
+    border-bottom: none;
+    border-radius: 10px 10px 0 0;
+    font-size: 11.5px;
+    color: var(--text-soft);
+    margin-top: 10px;
+  }
+  .code-canvas-bar + pre {
+    margin-top: 0 !important;
+    border-top-left-radius: 0 !important;
+    border-top-right-radius: 0 !important;
+  }
+  .nb-source-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 9px 10px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--bg-card);
+    font-size: 12px;
+  }
+  .brain-path-banner {
+    display: none;
+    margin: 0 auto 10px;
+    max-width: 820px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid rgba(52, 211, 153, 0.28);
+    background: rgba(16, 185, 129, 0.08);
+    color: var(--text-soft);
+    font-size: 11.5px;
+    text-align: center;
+  }
+  .brain-path-banner.show { display: block; }
 </style>
 </head>
 <body>
   <div class="global-drop-overlay" id="globalDropOverlay">
     <div class="global-drop-box">
       <div style="font-size:32px;margin-bottom:8px;">📎</div>
-      <div style="font-size:17px;font-weight:600;color:var(--text);">松手添加多模态附件给 Luma</div>
-      <div style="font-size:12.5px;color:var(--text-muted);margin-top:6px;">支持图片（PNG/JPG/WEBP）、文档（PDF/DOCX/PPTX/XLSX/MD/CSV/代码）、视频（MP4/MOV）与音频 · 安装插件请前往「质粒与插件工坊」</div>
+      <div style="font-size:17px;font-weight:600;color:var(--text);">松手添加多模态附件给 Kanade</div>
+      <div style="font-size:12.5px;color:var(--text-muted);margin-top:6px;">支持图片（离线 Vision OCR）、PDF（文字/扫描件）、DOCX/PPTX/XLSX/MD/代码、视频与音频 · 安装插件请前往「质粒与插件工坊」</div>
     </div>
   </div>
   <div class="ambient-layer"></div>
@@ -1266,11 +1338,14 @@
           <line x1="4" y1="15" x2="20" y2="15"></line>
         </svg>
       </button>
-      <div class="brand-mark" id="resetHeroBtn" title="回到静息态">
+      <div class="brand-mark" id="resetHeroBtn" title="回到静息心跳态">
         <span class="brand-dot"></span>
-        <span>Helix • Luma</span>
+        <span>Kanade · 奏</span>
       </div>
       <button class="ghost-btn" id="topNewChatBtn" style="padding:4px 10px;font-size:12px;" title="开启全新对话并重置工作记忆">＋ 新建对话</button>
+      <button class="ghost-btn" id="notebookDrawerBtn" style="padding:4px 10px;font-size:12px;border-color:rgba(56,189,248,0.35);" title="打开 Notebook 项目资料源、对话导入、笔记与 MEMORY.md">📚 资料舱 <span id="nbSourceCountBadge" style="opacity:0.8;">(0)</span></button>
+      <button class="ghost-btn" id="brainTopoBtn" style="padding:4px 10px;font-size:12px;border-color:rgba(52,211,153,0.35);" title="配置动态拓扑基本大脑与双轨本地进化">🧠 <span id="brainModeBadge">动态大脑</span></button>
+      <button class="ghost-btn" id="liveCanvasToggleBtn" style="padding:4px 10px;font-size:12px;" title="打开/收起右侧 Live Canvas 实时互动画布（Vibe Coding）">⚡ 画布</button>
       <div class="plugin-pill" id="activePluginBadge" style="cursor:pointer;" title="点击打开双轨质粒与插件工坊">
         <span class="dot"></span>
         <span id="activePluginLabel">质粒自动唤醒</span>
@@ -1314,12 +1389,13 @@
     <div class="ecg-hero-canvas-wrap">
       <canvas id="ecgHeroCanvas" width="1360" height="300"></canvas>
     </div>
-    <div class="hero-title">Helix • Luma</div>
-    <div class="hero-sub">准备就绪，随时发起刺激</div>
+    <div class="hero-title">Kanade · 奏</div>
+    <div class="hero-sub">My Soul, Your Beats · 动态拓扑大脑 · Notebook 知识舱 · 学习与 Vibe Coding</div>
   </section>
 
   <!-- Main Stage: Single Purified Glass Slide -->
   <main class="main-stage" id="mainStage">
+    <div class="brain-path-banner" id="brainPathBanner"></div>
     <div class="slide-container" id="slideContainer"></div>
   </main>
 
@@ -2100,6 +2176,150 @@
     </div>
   </div>
 
+  <!-- Kanade v0.3: Live Canvas Drawer (Vibe Coding & Interactive Learning Sandbox) -->
+  <aside class="live-canvas-drawer" id="liveCanvasDrawer">
+    <div class="live-canvas-head">
+      <div style="display:flex;align-items:center;gap:8px;">
+        <strong style="font-size:13.5px;">⚡ Kanade Live Canvas</strong>
+        <span style="font-size:11px;color:var(--emerald);">交互可视化 / Vibe Coding 实时预览</span>
+      </div>
+      <div style="display:flex;gap:6px;">
+        <button class="ghost-btn" id="liveCanvasCopyBtn" style="padding:4px 9px;font-size:11.5px;">复制源码</button>
+        <button class="ghost-btn" id="liveCanvasReloadBtn" style="padding:4px 9px;font-size:11.5px;">刷新</button>
+        <button class="ghost-btn" id="liveCanvasCloseBtn" style="padding:4px 9px;font-size:11.5px;">关闭</button>
+      </div>
+    </div>
+    <iframe class="live-canvas-frame" id="liveCanvasFrame" sandbox="allow-scripts allow-forms allow-modals"></iframe>
+  </aside>
+
+  <!-- Kanade v0.3: NotebookLM-style Project Sources, Conversation Import, Notes & MEMORY.md Modal -->
+  <div class="modal-backdrop" id="notebookModal">
+    <div class="modal-card" style="max-width:860px;max-height:88vh;display:flex;flex-direction:column;">
+      <div class="modal-head">
+        <div>
+          <strong style="font-size:15px;">📚 Kanade Notebook 知识舱</strong>
+          <div style="font-size:11.5px;color:var(--text-muted);" id="nbModalSubtitle">当前项目：全局稳态空间 · 来源锚定 + 对话导入 + 语义记忆</div>
+        </div>
+        <button class="ghost-btn" id="closeNotebookModalBtn">关闭</button>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 18px 0;flex-wrap:wrap;">
+        <div class="tab-pills">
+          <button class="tab-pill active" id="nbTabSourcesBtn" type="button">📄 资料源 (Sources)</button>
+          <button class="tab-pill" id="nbTabNotesBtn" type="button">📝 项目笔记 (Notes)</button>
+          <button class="tab-pill" id="nbTabMemoryBtn" type="button">🧠 MEMORY.md &amp; 跨会话记忆</button>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button class="ghost-btn primary" id="nbUploadFileBtn" type="button" style="font-size:11.5px;padding:5px 10px;">＋ 上传 PDF/文档/图</button>
+          <button class="ghost-btn" id="nbImportConvBtn" type="button" style="font-size:11.5px;padding:5px 10px;">💬 导入外部对话</button>
+          <button class="ghost-btn" id="nbImportCurrentChatBtn" type="button" style="font-size:11.5px;padding:5px 10px;">📥 收录当前对话</button>
+          <input type="file" id="nbFileInput" multiple accept=".pdf,.docx,.pptx,.xlsx,.txt,.md,.csv,.json,.py,.html,image/*" style="display:none;" />
+          <input type="file" id="nbConvInput" multiple accept=".json,.md,.txt" style="display:none;" />
+        </div>
+      </div>
+
+      <!-- Tab 1: Sources -->
+      <div id="nbPanelSources" style="padding:14px 18px 18px;overflow:auto;flex:1;display:flex;flex-direction:column;gap:12px;">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;padding:8px 10px;border-radius:10px;border:1px solid var(--border);background:var(--bg-pill);align-items:center;">
+          <span style="font-size:11.5px;color:var(--text-muted);margin-right:4px;">🎓 学习与探索动作：</span>
+          <button class="ghost-btn" type="button" data-study-action="flashcards" style="font-size:11.5px;padding:4px 9px;">🃏 知识点卡片</button>
+          <button class="ghost-btn" type="button" data-study-action="quiz" style="font-size:11.5px;padding:4px 9px;">🎯 苏格拉底测验</button>
+          <button class="ghost-btn" type="button" data-study-action="matrix" style="font-size:11.5px;padding:4px 9px;">📊 概念对比矩阵</button>
+          <button class="ghost-btn" type="button" data-study-action="canvas" style="font-size:11.5px;padding:4px 9px;">⚡ 交互可视化 (Canvas)</button>
+        </div>
+        <div id="nbSourcesList" style="display:flex;flex-direction:column;gap:8px;"></div>
+      </div>
+
+      <!-- Tab 2: Notes -->
+      <div id="nbPanelNotes" style="padding:14px 18px 18px;overflow:auto;flex:1;display:none;flex-direction:column;gap:10px;">
+        <div style="display:flex;gap:8px;">
+          <input class="text-input" id="nbQuickNoteTitle" placeholder="笔记标题（可选）" style="width:180px;font-size:12px;" />
+          <input class="text-input" id="nbQuickNoteBody" placeholder="写一条学习洞察，稍后可一键转为项目资料源反哺 Kanade…" style="flex:1;font-size:12px;" />
+          <button class="ghost-btn primary" id="nbQuickNoteSaveBtn" type="button" style="font-size:12px;">保存笔记</button>
+        </div>
+        <div id="nbNotesList" style="display:flex;flex-direction:column;gap:8px;"></div>
+      </div>
+
+      <!-- Tab 3: MEMORY.md & Cross-Session FTS5 Search -->
+      <div id="nbPanelMemory" style="padding:14px 18px 18px;overflow:auto;flex:1;display:none;flex-direction:column;gap:12px;">
+        <div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <strong style="font-size:12.5px;">📝 项目语义记忆（MEMORY.md · 透明可读可编辑）</strong>
+            <button class="ghost-btn primary" id="nbSaveMemoryMdBtn" type="button" style="font-size:11.5px;padding:4px 10px;">💾 保存 MEMORY.md</button>
+          </div>
+          <textarea class="text-input" id="nbMemoryMdEditor" rows="8" style="width:100%;font-family:monospace;font-size:12px;"></textarea>
+        </div>
+        <div style="border-top:1px solid var(--border);padding-top:10px;">
+          <strong style="font-size:12.5px;display:block;margin-bottom:6px;">🕰️ 跨会话情景记忆检索（SQLite FTS5 全文召回）</strong>
+          <div style="display:flex;gap:8px;margin-bottom:8px;">
+            <input class="text-input" id="episodicSearchInput" placeholder="输入关键词搜索所有历史对话片段（中英文均支持）…" style="flex:1;font-size:12px;" />
+            <button class="ghost-btn" id="episodicSearchBtn" type="button" style="font-size:12px;">搜索</button>
+          </div>
+          <div id="episodicSearchResults" style="display:flex;flex-direction:column;gap:6px;font-size:12px;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Kanade v0.3: Dynamic Brain Topology & Dual-Track Local Evolution Modal -->
+  <div class="modal-backdrop" id="brainTopoModal">
+    <div class="modal-card" style="max-width:780px;max-height:86vh;display:flex;flex-direction:column;">
+      <div class="modal-head">
+        <div>
+          <strong style="font-size:15px;">🧠 Kanade 动态拓扑大脑 &amp; 双轨本地进化</strong>
+          <div style="font-size:11.5px;color:var(--text-muted);">脑干起搏器按需切换脑区形态 · 超时自动冷静接力 · 流动大脑 &amp; 免费下手双轨分离进化</div>
+        </div>
+        <button class="ghost-btn" id="closeBrainTopoModalBtn">关闭</button>
+      </div>
+      <div style="padding:14px 18px 18px;overflow:auto;display:flex;flex-direction:column;gap:14px;">
+        <div class="card-block" style="margin:0;">
+          <div class="card-title"><span>⚡ 动态大脑形态（Prefrontal Topology）</span></div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;" id="brainModePills">
+            <button class="ghost-btn" type="button" data-bmode="auto">✨ 自动动态拓扑</button>
+            <button class="ghost-btn" type="button" data-bmode="reflex">⚡ 单核轻拍</button>
+            <button class="ghost-btn" type="button" data-bmode="hybrid_dual">🔀 异构双脑</button>
+            <button class="ghost-btn" type="button" data-bmode="council">🏛️ 协奏委员会</button>
+            <button class="ghost-btn" type="button" data-bmode="local_offline">🔒 纯本地离线</button>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px;">
+            <div>
+              <label style="font-size:11.5px;color:var(--text-muted);display:block;margin-bottom:4px;">🌊 流动大脑本地节点（Conductor · 组织/关联）</label>
+              <select class="text-input" id="conductorNodeSelect" style="width:100%;font-size:12px;"></select>
+            </div>
+            <div>
+              <label style="font-size:11.5px;color:var(--text-muted);display:block;margin-bottom:4px;">🛠️ 免费下手本地节点（Hands · ¥0 劳动力）</label>
+              <select class="text-input" id="handsNodeSelect" style="width:100%;font-size:12px;"></select>
+            </div>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;gap:8px;flex-wrap:wrap;">
+            <span style="font-size:11.5px;color:var(--text-muted);" id="brainHealthSummary">节点健康：全部就绪</span>
+            <div style="display:flex;gap:6px;">
+              <button class="ghost-btn" id="resetBrainHealthBtn" type="button" style="font-size:11.5px;">🔄 清除超时冷静期</button>
+              <button class="ghost-btn primary" id="saveBrainTopoBtn" type="button" style="font-size:11.5px;">保存拓扑配置</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card-block" style="margin:0;">
+          <div class="card-title"><span>🧬 本地模型双轨进化（独立 LoRA 数据沉淀）</span></div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px;">
+            <div style="padding:10px;border-radius:10px;border:1px solid var(--border);background:var(--bg-pill);">
+              <div style="font-weight:600;font-size:12.5px;">🌊 轨 A：流动大脑（Conductor）</div>
+              <div style="font-size:11px;color:var(--text-muted);margin:4px 0;">擅长跨任务关联、理解核心指令与端云编排</div>
+              <div style="font-size:20px;font-weight:700;color:var(--emerald);margin:4px 0;" id="dualConductorCount">0 条样本</div>
+              <a class="ghost-btn" href="/api/evolution/dual/export/conductor" download style="display:inline-block;font-size:11px;padding:4px 8px;text-decoration:none;">⬇️ 导出 Conductor LoRA (.jsonl)</a>
+            </div>
+            <div style="padding:10px;border-radius:10px;border:1px solid var(--border);background:var(--bg-pill);">
+              <div style="font-weight:600;font-size:12.5px;">🛠️ 轨 B：免费下手（Hands）</div>
+              <div style="font-size:11px;color:var(--text-muted);margin:4px 0;">由云端强模型自动蒸馏，专攻预处理/制卡/收口</div>
+              <div style="font-size:20px;font-weight:700;color:#38bdf8;margin:4px 0;" id="dualWorkerCount">0 条样本</div>
+              <a class="ghost-btn" href="/api/evolution/dual/export/worker" download style="display:inline-block;font-size:11px;padding:4px 8px;text-decoration:none;">⬇️ 导出 Hands LoRA (.jsonl)</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
 <script>
@@ -2333,10 +2553,21 @@
     return String(s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
   }
 
+  const _liveCanvasSnippets = [];
   function renderMarkdown(md) {
     let html = escapeHtml(md || '');
-    // Code blocks
-    html = html.replace(/```([\w-]*)\n([\s\S]*?)```/g, (_, lang, code) => `<pre><code>${code}</code></pre>`);
+    // Code blocks (with Live Canvas preview button for HTML/SVG interactive snippets)
+    html = html.replace(/```([\w-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
+      const l = String(lang || '').toLowerCase();
+      if (l === 'html' || l === 'htm' || l === 'svg') {
+        const rawCode = code
+          .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+          .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+        const idx = _liveCanvasSnippets.push(rawCode) - 1;
+        return `<div class="code-canvas-bar"><span>⚡ ${l.toUpperCase()} 交互画布代码</span><button type="button" class="ghost-btn primary" data-canvas-idx="${idx}" style="padding:2px 9px;font-size:11px;">▶ 在 Live Canvas 运行预览</button></div><pre><code>${code}</code></pre>`;
+      }
+      return `<pre><code>${code}</code></pre>`;
+    });
     // Inline code
     html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
     // Headings
@@ -2353,7 +2584,7 @@
     html = html.replace(/(<li>[\s\S]*?<\/li>)/g, '<ul>$1</ul>').replace(/<\/ul>\s*<ul>/g, '');
     // Paragraphs
     html = html.split('\n\n').map(block => {
-      if (/^<(h3|h4|ul|pre|blockquote|hr)/.test(block.trim())) return block;
+      if (/^<(h3|h4|ul|pre|blockquote|hr|div class="code-canvas-bar")/.test(block.trim())) return block;
       return `<p>${block.replace(/\n/g, '<br />')}</p>`;
     }).join('');
     return html;
@@ -2650,6 +2881,30 @@
     const exportBtn = document.getElementById('exportSlideBtn');
     if (exportBtn) {
       exportBtn.onclick = () => exportSlideMarkdown(markdown, titleHint);
+      if (!document.getElementById('saveSlideNoteBtn') && exportBtn.parentElement) {
+        const noteBtn = document.createElement('button');
+        noteBtn.id = 'saveSlideNoteBtn';
+        noteBtn.className = 'ghost-btn';
+        noteBtn.style.cssText = 'padding:4px 9px;font-size:11.5px;';
+        noteBtn.textContent = '📌 存为笔记';
+        exportBtn.parentElement.insertBefore(noteBtn, exportBtn);
+      }
+      const noteBtn = document.getElementById('saveSlideNoteBtn');
+      if (noteBtn) {
+        noteBtn.onclick = async () => {
+          const pid = state.projectId || 'global';
+          try {
+            await api(`/api/notebooks/${encodeURIComponent(pid)}/notes`, {
+              method: 'POST',
+              body: JSON.stringify({ title: titleHint || 'Kanade 洞察笔记', content: markdown || '' })
+            });
+            showToast('📌 已沉淀至当前项目笔记（可在资料舱一键转为资料源）！');
+            if (typeof refreshNotebookWorkspace === 'function') refreshNotebookWorkspace();
+          } catch (err) {
+            showToast('保存笔记失败: ' + err.message);
+          }
+        };
+      }
     }
     const synBtn = document.getElementById('openSynapseFromSlideBtn');
     if (synBtn) {
@@ -2662,8 +2917,13 @@
     pList.innerHTML = '';
     const globalBtn = document.createElement('div');
     globalBtn.className = 'nav-item' + (state.projectId === 'global' ? ' active' : '');
-    globalBtn.innerHTML = `<div class="nav-item-row"><div class="nav-item-main"><strong>全局稳态空间</strong><small>默认微内核契约</small></div></div>`;
-    globalBtn.onclick = () => { state.projectId = 'global'; renderProjectsAndChats(); showToast('已切换至全局稳态空间'); };
+    globalBtn.innerHTML = `<div class="nav-item-row"><div class="nav-item-main"><strong>全局稳态空间</strong><small>默认 Kanade 工作舱</small></div></div>`;
+    globalBtn.onclick = () => {
+      state.projectId = 'global';
+      renderProjectsAndChats();
+      if (typeof refreshNotebookWorkspace === 'function') refreshNotebookWorkspace();
+      showToast('已切换至全局稳态空间');
+    };
     pList.appendChild(globalBtn);
 
     state.projects.forEach(p => {
@@ -2686,7 +2946,8 @@
         state.pluginId = (p.plugins && p.plugins.length) ? p.plugins[0] : '';
         renderPlugins();
         renderProjectsAndChats();
-        showToast(`已进入实验舱：${p.name}`);
+        if (typeof refreshNotebookWorkspace === 'function') refreshNotebookWorkspace();
+        showToast(`已进入知识舱：${p.name}`);
       };
       row.querySelector('[data-proj-edit]').onclick = (e) => {
         e.stopPropagation();
@@ -3647,6 +3908,14 @@
     } else if (ev === 'proposal_created') {
       refreshEvolution();
       showToast('检测到慢节点，已生成待审批进化提案');
+    } else if (ev === 'brain_topology') {
+      const banner = document.getElementById('brainPathBanner');
+      if (banner && data.path_summary) {
+        banner.textContent = `🧠 ${data.path_summary}` + (data.failover_used ? ' · ⚡已自动接力防超时' : '');
+        banner.classList.add('show');
+      }
+      const badge = document.getElementById('brainModeBadge');
+      if (badge && data.label) badge.textContent = data.label.split('（')[0];
     } else if (ev === 'formation_plan') {
       if (Array.isArray(data.steps) && data.steps.length) {
         state.liveFormation = data.steps;
@@ -5146,7 +5415,431 @@
     });
   });
 
-  bootstrap().catch(err => showToast('初始化失败: ' + err.message));
+  // ---------------- Kanade v0.3: Notebook Workspace, Dynamic Brain Topology, Dual Evolution & Live Canvas ----------------
+  let _lastCanvasCode = '';
+  function openLiveCanvas(code) {
+    _lastCanvasCode = String(code || '');
+    const drawer = document.getElementById('liveCanvasDrawer');
+    const frame = document.getElementById('liveCanvasFrame');
+    if (!drawer || !frame) return;
+    const trimmed = _lastCanvasCode.trim();
+    const docHtml = /^<svg[\s>]/i.test(trimmed)
+      ? `<!doctype html><html><body style="margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#0b1020;">${trimmed}</body></html>`
+      : trimmed;
+    frame.srcdoc = docHtml;
+    drawer.classList.add('open');
+  }
+
+  document.addEventListener('click', e => {
+    const btn = e.target.closest?.('[data-canvas-idx]');
+    if (!btn) return;
+    const idx = Number(btn.getAttribute('data-canvas-idx'));
+    if (!Number.isNaN(idx) && _liveCanvasSnippets[idx] !== undefined) {
+      openLiveCanvas(_liveCanvasSnippets[idx]);
+    }
+  });
+
+  const liveCanvasToggleBtn = document.getElementById('liveCanvasToggleBtn');
+  if (liveCanvasToggleBtn) liveCanvasToggleBtn.onclick = () => {
+    const drawer = document.getElementById('liveCanvasDrawer');
+    if (drawer) drawer.classList.toggle('open');
+  };
+  const liveCanvasCloseBtn = document.getElementById('liveCanvasCloseBtn');
+  if (liveCanvasCloseBtn) liveCanvasCloseBtn.onclick = () =>
+    document.getElementById('liveCanvasDrawer')?.classList.remove('open');
+  const liveCanvasReloadBtn = document.getElementById('liveCanvasReloadBtn');
+  if (liveCanvasReloadBtn) liveCanvasReloadBtn.onclick = () => {
+    if (_lastCanvasCode) openLiveCanvas(_lastCanvasCode);
+  };
+  const liveCanvasCopyBtn = document.getElementById('liveCanvasCopyBtn');
+  if (liveCanvasCopyBtn) liveCanvasCopyBtn.onclick = () => {
+    navigator.clipboard?.writeText(_lastCanvasCode || '');
+    showToast('已复制 Live Canvas 源码');
+  };
+
+  function getActiveProjectLabel() {
+    if (state.projectId === 'global') return '全局稳态空间';
+    const p = (state.projects || []).find(x => x.id === state.projectId);
+    return p ? p.name : state.projectId;
+  }
+
+  async function refreshNotebookWorkspace() {
+    const pid = state.projectId || 'global';
+    const sub = document.getElementById('nbModalSubtitle');
+    if (sub) sub.textContent = `当前项目：${getActiveProjectLabel()} · 来源锚定 + 对话导入 + 语义记忆`;
+    try {
+      const data = await api(`/api/notebooks/${encodeURIComponent(pid)}/sources`);
+      const sources = data.sources || [];
+      const notes = data.notes || [];
+      const enabledCount = sources.filter(s => s.enabled !== false).length;
+      const badge = document.getElementById('nbSourceCountBadge');
+      if (badge) badge.textContent = `(${enabledCount}/${sources.length})`;
+
+      const listEl = document.getElementById('nbSourcesList');
+      if (listEl) {
+        if (!sources.length) {
+          listEl.innerHTML = '<div style="padding:18px;text-align:center;color:var(--text-muted);font-size:12.5px;border:1px dashed var(--border);border-radius:12px;">当前项目暂无资料源。点击上方「上传 PDF/文档/图」「导入外部对话」或「收录当前对话」，构建你的 Kanade Notebook！</div>';
+        } else {
+          const iconMap = { document: '📄', image: '🖼️', conversation: '💬', note: '📝', video: '🎬', audio: '🎵' };
+          listEl.innerHTML = sources.map(s => {
+            const isLocal = s.bbb_scope === 'local_only';
+            const metaLine = [
+              `${s.chars || 0}字`,
+              s.pages ? `${s.pages}页` : '',
+              s.extract_method ? s.extract_method : '',
+            ].filter(Boolean).join(' · ');
+            return `
+              <div class="nb-source-item">
+                <input type="checkbox" data-nb-toggle="${escapeHtml(s.id)}" ${s.enabled !== false ? 'checked' : ''} style="margin-top:3px;cursor:pointer;" />
+                <div style="flex:1;min-width:0;">
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <span>${iconMap[s.kind] || '📄'}</span>
+                    <strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(s.title)}</strong>
+                    <button type="button" class="ghost-btn" data-nb-bbb="${escapeHtml(s.id)}" data-cur-bbb="${escapeHtml(s.bbb_scope || 'cloud_sanitized')}" style="padding:1px 7px;font-size:10.5px;color:${isLocal ? 'var(--amber)' : 'var(--emerald)'};">${isLocal ? '🔒 仅本地' : '☁️ 脱敏可用'}</button>
+                  </div>
+                  <div style="font-size:11px;color:var(--text-muted);margin-top:2px;">${escapeHtml(metaLine)}</div>
+                  ${s.preview ? `<div style="font-size:11px;color:var(--text-soft);margin-top:4px;opacity:0.85;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;">${escapeHtml(s.preview)}</div>` : ''}
+                </div>
+                <button type="button" class="ghost-btn" data-nb-del="${escapeHtml(s.id)}" style="padding:2px 7px;font-size:11px;color:var(--coral);">删</button>
+              </div>
+            `;
+          }).join('');
+
+          listEl.querySelectorAll('[data-nb-toggle]').forEach(cb => {
+            cb.onchange = async () => {
+              await api(`/api/notebooks/${encodeURIComponent(pid)}/sources/${encodeURIComponent(cb.getAttribute('data-nb-toggle'))}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ enabled: cb.checked })
+              });
+              refreshNotebookWorkspace();
+            };
+          });
+          listEl.querySelectorAll('[data-nb-bbb]').forEach(btn => {
+            btn.onclick = async () => {
+              const cur = btn.getAttribute('data-cur-bbb');
+              const nextScope = cur === 'local_only' ? 'cloud_sanitized' : 'local_only';
+              await api(`/api/notebooks/${encodeURIComponent(pid)}/sources/${encodeURIComponent(btn.getAttribute('data-nb-bbb'))}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ bbb_scope: nextScope })
+              });
+              showToast(nextScope === 'local_only' ? '🔒 已设为仅本地 BBB 闭环' : '☁️ 已设为允许脱敏上云');
+              refreshNotebookWorkspace();
+            };
+          });
+          listEl.querySelectorAll('[data-nb-del]').forEach(btn => {
+            btn.onclick = async () => {
+              await api(`/api/notebooks/${encodeURIComponent(pid)}/sources/${encodeURIComponent(btn.getAttribute('data-nb-del'))}`, { method: 'DELETE' });
+              refreshNotebookWorkspace();
+            };
+          });
+        }
+      }
+
+      const notesEl = document.getElementById('nbNotesList');
+      if (notesEl) {
+        if (!notes.length) {
+          notesEl.innerHTML = '<div style="padding:14px;text-align:center;color:var(--text-muted);font-size:12px;">暂无项目笔记。可在上方快速记一条，或把 Kanade 的好回答沉淀进来再一键转为资料源。</div>';
+        } else {
+          notesEl.innerHTML = notes.map(n => `
+            <div class="nb-source-item" style="flex-direction:column;gap:6px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;width:100%;gap:8px;">
+                <strong>📝 ${escapeHtml(n.title)}</strong>
+                <div style="display:flex;gap:6px;">
+                  <button type="button" class="ghost-btn primary" data-note-promote="${escapeHtml(n.id)}" style="padding:2px 8px;font-size:11px;">${n.promoted_source_id ? '✅ 已转为来源' : '⬆️ 转为资料源'}</button>
+                  <button type="button" class="ghost-btn" data-note-del="${escapeHtml(n.id)}" style="padding:2px 7px;font-size:11px;color:var(--coral);">删</button>
+                </div>
+              </div>
+              <div style="font-size:12px;color:var(--text-soft);white-space:pre-wrap;">${escapeHtml(n.content)}</div>
+            </div>
+          `).join('');
+          notesEl.querySelectorAll('[data-note-promote]').forEach(btn => {
+            btn.onclick = async () => {
+              await api(`/api/notebooks/${encodeURIComponent(pid)}/notes/${encodeURIComponent(btn.getAttribute('data-note-promote'))}/promote`, { method: 'POST' });
+              showToast('📚 笔记已反哺为项目资料源！');
+              refreshNotebookWorkspace();
+            };
+          });
+          notesEl.querySelectorAll('[data-note-del]').forEach(btn => {
+            btn.onclick = async () => {
+              await api(`/api/notebooks/${encodeURIComponent(pid)}/notes/${encodeURIComponent(btn.getAttribute('data-note-del'))}`, { method: 'DELETE' });
+              refreshNotebookWorkspace();
+            };
+          });
+        }
+      }
+
+      const memData = await api(`/api/notebooks/${encodeURIComponent(pid)}/memory`);
+      const ed = document.getElementById('nbMemoryMdEditor');
+      if (ed) ed.value = memData.content || '';
+    } catch (err) {
+      console.warn('refreshNotebookWorkspace failed:', err);
+    }
+  }
+
+  async function uploadNotebookFiles(fileList, asConversation = false) {
+    const pid = state.projectId || 'global';
+    const files = Array.from(fileList || []);
+    for (const file of files) {
+      const form = new FormData();
+      form.append('file', file, file.name);
+      if (asConversation) form.append('as_conversation', 'true');
+      try {
+        const resp = await fetch(`/api/notebooks/${encodeURIComponent(pid)}/sources`, { method: 'POST', body: form });
+        const rawText = await resp.text().catch(() => '');
+        let data = {};
+        try { data = rawText ? JSON.parse(rawText) : {}; } catch (_) {}
+        if (!resp.ok) {
+          showToast(`资料导入失败 (${file.name}): ${data?.detail || rawText.slice(0, 120) || resp.statusText}`);
+          continue;
+        }
+        const src = data.source || {};
+        showToast(`📚 已入库「${src.title || file.name}」(${src.chars || 0}字${src.extract_method ? ' · ' + src.extract_method : ''})`);
+      } catch (err) {
+        showToast('资料导入异常: ' + err.message);
+      }
+    }
+    refreshNotebookWorkspace();
+  }
+
+  const nbTabPairs = [
+    ['nbTabSourcesBtn', 'nbPanelSources'],
+    ['nbTabNotesBtn', 'nbPanelNotes'],
+    ['nbTabMemoryBtn', 'nbPanelMemory'],
+  ];
+  nbTabPairs.forEach(([btnId, panelId]) => {
+    const b = document.getElementById(btnId);
+    if (!b) return;
+    b.onclick = () => {
+      nbTabPairs.forEach(([bid, pid]) => {
+        document.getElementById(bid)?.classList.toggle('active', bid === btnId);
+        const p = document.getElementById(pid);
+        if (p) p.style.display = pid === panelId ? 'flex' : 'none';
+      });
+    };
+  });
+
+  const notebookDrawerBtn = document.getElementById('notebookDrawerBtn');
+  if (notebookDrawerBtn) notebookDrawerBtn.onclick = () => {
+    refreshNotebookWorkspace();
+    document.getElementById('notebookModal')?.classList.add('open');
+  };
+  const closeNotebookModalBtn = document.getElementById('closeNotebookModalBtn');
+  if (closeNotebookModalBtn) closeNotebookModalBtn.onclick = () =>
+    document.getElementById('notebookModal')?.classList.remove('open');
+
+  const nbUploadFileBtn = document.getElementById('nbUploadFileBtn');
+  const nbFileInput = document.getElementById('nbFileInput');
+  if (nbUploadFileBtn && nbFileInput) {
+    nbUploadFileBtn.onclick = () => nbFileInput.click();
+    nbFileInput.onchange = () => {
+      if (nbFileInput.files?.length) {
+        uploadNotebookFiles(nbFileInput.files, false);
+        nbFileInput.value = '';
+      }
+    };
+  }
+  const nbImportConvBtn = document.getElementById('nbImportConvBtn');
+  const nbConvInput = document.getElementById('nbConvInput');
+  if (nbImportConvBtn && nbConvInput) {
+    nbImportConvBtn.onclick = () => nbConvInput.click();
+    nbConvInput.onchange = () => {
+      if (nbConvInput.files?.length) {
+        uploadNotebookFiles(nbConvInput.files, true);
+        nbConvInput.value = '';
+      }
+    };
+  }
+  const nbImportCurrentChatBtn = document.getElementById('nbImportCurrentChatBtn');
+  if (nbImportCurrentChatBtn) nbImportCurrentChatBtn.onclick = async () => {
+    const pid = state.projectId || 'global';
+    const activeChat = (state.chats || []).find(c => c.id === state.activeChatId);
+    const sid = activeChat?.session_id || activeChat?.id;
+    if (!sid || !activeChat?.persisted) {
+      showToast('当前对话尚未产生可收录的轮次，请先发一轮对话或切换历史会话');
+      return;
+    }
+    try {
+      await api(`/api/notebooks/${encodeURIComponent(pid)}/sources/import-session`, {
+        method: 'POST',
+        body: JSON.stringify({ session_id: sid })
+      });
+      showToast('💬 当前对话已收录为项目资料源！');
+      refreshNotebookWorkspace();
+    } catch (e) {
+      showToast('收录对话失败: ' + e.message);
+    }
+  };
+
+  const nbQuickNoteSaveBtn = document.getElementById('nbQuickNoteSaveBtn');
+  if (nbQuickNoteSaveBtn) nbQuickNoteSaveBtn.onclick = async () => {
+    const pid = state.projectId || 'global';
+    const titleEl = document.getElementById('nbQuickNoteTitle');
+    const bodyEl = document.getElementById('nbQuickNoteBody');
+    const content = (bodyEl?.value || '').trim();
+    if (!content) return showToast('请先输入笔记内容');
+    await api(`/api/notebooks/${encodeURIComponent(pid)}/notes`, {
+      method: 'POST',
+      body: JSON.stringify({ title: (titleEl?.value || '').trim(), content })
+    });
+    if (titleEl) titleEl.value = '';
+    if (bodyEl) bodyEl.value = '';
+    showToast('📝 已保存至项目笔记');
+    refreshNotebookWorkspace();
+  };
+
+  const nbSaveMemoryMdBtn = document.getElementById('nbSaveMemoryMdBtn');
+  if (nbSaveMemoryMdBtn) nbSaveMemoryMdBtn.onclick = async () => {
+    const pid = state.projectId || 'global';
+    const content = document.getElementById('nbMemoryMdEditor')?.value || '';
+    await api(`/api/notebooks/${encodeURIComponent(pid)}/memory`, {
+      method: 'PUT',
+      body: JSON.stringify({ content })
+    });
+    showToast('💾 项目 MEMORY.md 已保存生效');
+  };
+
+  const episodicSearchBtn = document.getElementById('episodicSearchBtn');
+  if (episodicSearchBtn) episodicSearchBtn.onclick = async () => {
+    const q = (document.getElementById('episodicSearchInput')?.value || '').trim();
+    if (!q) return showToast('请输入检索关键词');
+    const res = await api(`/api/memory/episodic/search?q=${encodeURIComponent(q)}&project_id=${encodeURIComponent(state.projectId || 'global')}`);
+    const out = document.getElementById('episodicSearchResults');
+    if (!out) return;
+    if (!res.hits?.length) {
+      out.innerHTML = '<div style="color:var(--text-muted);">未检索到匹配的历史会话片段。</div>';
+      return;
+    }
+    out.innerHTML = res.hits.map(h => `
+      <div class="nb-source-item" style="flex-direction:column;gap:4px;">
+        <strong>🕰️ ${escapeHtml(h.session_title || h.session_id)}（第 ${h.turn_index} 轮）</strong>
+        <div style="color:var(--text-soft);">问：${escapeHtml((h.user_message || '').slice(0, 140))}</div>
+        <div style="color:var(--text-muted);">答：${escapeHtml((h.assistant_answer || '').slice(0, 220))}</div>
+      </div>
+    `).join('');
+  };
+
+  document.querySelectorAll('[data-study-action]').forEach(btn => {
+    btn.onclick = () => {
+      const act = btn.getAttribute('data-study-action');
+      const prompts = {
+        flashcards: '请严格基于当前项目已勾选的资料源，提炼 10 张高密度「复习知识点抽卡」（正面：核心问题/易混点；背面：精准答案 + 记忆口诀 + 出处引用）。',
+        quiz: '请严格基于当前项目资料源，用苏格拉底启发式出 5 道高陷阱概念自测题，先只出题等我作答，并在最后附带简短提示。',
+        matrix: '请严格基于当前项目资料源，制作一张结构化的「核心概念对比矩阵表」，重点突出易混淆概念之间的边界、差异与记忆锚点。',
+        canvas: '请基于当前项目资料源，编写一个自包含的交互式 ```html 学习可视化/复习抽卡网页应用（深色精致 UI、支持点击翻转与自测），方便我在右侧 Live Canvas 直接运行探索。',
+      };
+      const inp = document.getElementById('promptInput');
+      if (inp && prompts[act]) {
+        inp.value = prompts[act];
+        document.getElementById('notebookModal')?.classList.remove('open');
+        inp.focus();
+        showToast('🎓 已填入学习探索指令，按回车即可启动 Kanade！');
+      }
+    };
+  });
+
+  // Dynamic Brain Topology & Dual-Track Evolution controller
+  let _selectedBrainMode = 'auto';
+  async function refreshBrainTopoModal() {
+    try {
+      const [topoData, dualData] = await Promise.all([
+        api('/api/brain/topology'),
+        api('/api/evolution/dual'),
+      ]);
+      const cfg = topoData.config || {};
+      _selectedBrainMode = cfg.mode || 'auto';
+      const modeNames = {
+        auto: '动态大脑', reflex: '单核轻拍', hybrid_dual: '异构双脑', council: '协奏委员会', local_offline: '纯本地离线'
+      };
+      const badge = document.getElementById('brainModeBadge');
+      if (badge) badge.textContent = modeNames[_selectedBrainMode] || '动态大脑';
+
+      document.querySelectorAll('#brainModePills [data-bmode]').forEach(btn => {
+        btn.classList.toggle('primary', btn.getAttribute('data-bmode') === _selectedBrainMode);
+      });
+
+      const localNodes = topoData.local_nodes || [{ id: 'local_mlx', display_name: 'local_mlx' }];
+      ['conductorNodeSelect', 'handsNodeSelect'].forEach(selId => {
+        const sel = document.getElementById(selId);
+        if (!sel) return;
+        sel.innerHTML = localNodes.map(n =>
+          `<option value="${escapeHtml(n.id)}">${escapeHtml(n.display_name || n.id)} (${escapeHtml(n.model_id || n.id)})</option>`
+        ).join('');
+      });
+      if (document.getElementById('conductorNodeSelect') && cfg.conductor_node) {
+        document.getElementById('conductorNodeSelect').value = cfg.conductor_node;
+      }
+      if (document.getElementById('handsNodeSelect') && cfg.hands_node) {
+        document.getElementById('handsNodeSelect').value = cfg.hands_node;
+      }
+
+      const health = topoData.health || {};
+      const cooled = Object.entries(health).filter(([, v]) => v.in_cooldown);
+      const hEl = document.getElementById('brainHealthSummary');
+      if (hEl) {
+        hEl.textContent = cooled.length
+          ? `⚠️ 冷静期接力中：${cooled.map(([k, v]) => `${k} (余${v.cooldown_remaining_sec}s)`).join(', ')}`
+          : '✅ 所有大脑节点健康就绪';
+      }
+
+      const cEl = document.getElementById('dualConductorCount');
+      const wEl = document.getElementById('dualWorkerCount');
+      if (cEl) cEl.textContent = `${dualData?.conductor?.count || 0} 条样本`;
+      if (wEl) wEl.textContent = `${dualData?.worker?.count || 0} 条样本`;
+    } catch (err) {
+      console.warn('refreshBrainTopoModal failed:', err);
+    }
+  }
+
+  document.querySelectorAll('#brainModePills [data-bmode]').forEach(btn => {
+    btn.onclick = () => {
+      _selectedBrainMode = btn.getAttribute('data-bmode') || 'auto';
+      document.querySelectorAll('#brainModePills [data-bmode]').forEach(b => {
+        b.classList.toggle('primary', b === btn);
+      });
+    };
+  });
+
+  const brainTopoBtn = document.getElementById('brainTopoBtn');
+  if (brainTopoBtn) brainTopoBtn.onclick = () => {
+    refreshBrainTopoModal();
+    document.getElementById('brainTopoModal')?.classList.add('open');
+  };
+  const closeBrainTopoModalBtn = document.getElementById('closeBrainTopoModalBtn');
+  if (closeBrainTopoModalBtn) closeBrainTopoModalBtn.onclick = () =>
+    document.getElementById('brainTopoModal')?.classList.remove('open');
+
+  const saveBrainTopoBtn = document.getElementById('saveBrainTopoBtn');
+  if (saveBrainTopoBtn) saveBrainTopoBtn.onclick = async () => {
+    await api('/api/brain/topology', {
+      method: 'PUT',
+      body: JSON.stringify({
+        mode: _selectedBrainMode,
+        conductor_node: document.getElementById('conductorNodeSelect')?.value || 'local_mlx',
+        hands_node: document.getElementById('handsNodeSelect')?.value || 'local_mlx',
+      })
+    });
+    showToast('🧠 动态大脑拓扑配置已保存生效！');
+    refreshBrainTopoModal();
+  };
+  const resetBrainHealthBtn = document.getElementById('resetBrainHealthBtn');
+  if (resetBrainHealthBtn) resetBrainHealthBtn.onclick = async () => {
+    await api('/api/brain/topology/reset-health', { method: 'POST' });
+    showToast('🔄 已清除节点超时冷静期');
+    refreshBrainTopoModal();
+  };
+
+  // Close new modals on backdrop click
+  ['notebookModal', 'brainTopoModal'].forEach(mid => {
+    const el = document.getElementById(mid);
+    if (el) el.addEventListener('click', e => { if (e.target === el) el.classList.remove('open'); });
+  });
+
+  bootstrap()
+    .then(() => {
+      refreshNotebookWorkspace();
+      refreshBrainTopoModal();
+    })
+    .catch(err => showToast('初始化失败: ' + err.message));
 })();
 </script>
 </body>

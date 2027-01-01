@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import sqlite3
 import time
 import uuid
@@ -81,6 +82,16 @@ class SessionMemoryStore:
                     ON session_turns(session_id, id);
                 """
             )
+            # Optional SQLite FTS5 full-text index for cross-session episodic recall
+            try:
+                conn.execute(
+                    """
+                    CREATE VIRTUAL TABLE IF NOT EXISTS session_turns_fts
+                    USING fts5(turn_id UNINDEXED, session_id UNINDEXED, project_id UNINDEXED, content);
+                    """
+                )
+            except Exception:
+                pass
 
     def ensure_session(
         self,
@@ -158,6 +169,14 @@ class SessionMemoryStore:
                 "UPDATE sessions SET title = ?, project_id = ?, updated_at = ? WHERE session_id = ?",
                 (next_title, project_id or "global", now, sid),
             )
+            try:
+                fts_blob = _build_fts_tokens(f"{user_message}\n{assistant_answer[:1200]}")
+                conn.execute(
+                    "INSERT INTO session_turns_fts (turn_id, session_id, project_id, content) VALUES (?, ?, ?, ?)",
+                    (turn_id, sid, project_id or "global", fts_blob),
+                )
+            except Exception:
+                pass
 
         return {
             "id": turn_id,
@@ -388,8 +407,129 @@ class SessionMemoryStore:
         if task is not None and not task.done():
             task.cancel()
         with self._connect() as conn:
+            try:
+                conn.execute("DELETE FROM session_turns_fts WHERE session_id = ?", (session_id,))
+            except Exception:
+                pass
             cur = conn.execute(
                 "DELETE FROM sessions WHERE session_id = ?",
                 (session_id,),
             )
             return cur.rowcount > 0
+
+    def search_episodic_memory(
+        self,
+        query: str,
+        *,
+        project_id: Optional[str] = None,
+        exclude_session_id: Optional[str] = None,
+        limit: int = 4,
+    ) -> List[Dict[str, Any]]:
+        """Cross-session episodic memory recall via SQLite FTS5 (+ CJK token fallback)."""
+        tokens = _extract_query_tokens(query)
+        if not tokens:
+            return []
+
+        hit_ids: List[int] = []
+        with self._connect() as conn:
+            # 1) Try SQLite FTS5 BM25 search first
+            try:
+                fts_q = " OR ".join(f'"{t}"' for t in tokens[:10])
+                sql = (
+                    "SELECT turn_id FROM session_turns_fts "
+                    "WHERE session_turns_fts MATCH ? "
+                )
+                params: List[Any] = [fts_q]
+                if exclude_session_id:
+                    sql += "AND session_id != ? "
+                    params.append(exclude_session_id)
+                if project_id and project_id != "global":
+                    sql += "AND project_id IN (?, 'global') "
+                    params.append(project_id)
+                sql += "ORDER BY bm25(session_turns_fts) LIMIT ?"
+                params.append(max(1, int(limit) * 2))
+                rows = conn.execute(sql, params).fetchall()
+                hit_ids = [int(r["turn_id"]) for r in rows]
+            except Exception:
+                hit_ids = []
+
+            results: List[Dict[str, Any]] = []
+            if hit_ids:
+                placeholders = ",".join("?" for _ in hit_ids)
+                t_rows = conn.execute(
+                    f"""
+                    SELECT t.id, t.session_id, t.turn_index, t.user_message, t.assistant_answer,
+                           t.created_at, s.title AS session_title, s.project_id
+                    FROM session_turns t
+                    JOIN sessions s ON s.session_id = t.session_id
+                    WHERE t.id IN ({placeholders})
+                    ORDER BY t.created_at DESC
+                    """,
+                    hit_ids,
+                ).fetchall()
+                for r in t_rows[:limit]:
+                    results.append(dict(r))
+                if results:
+                    return results
+
+            # 2) Fallback scan across recent turns (handles pre-FTS5 legacy turns seamlessly)
+            sql2 = """
+                SELECT t.id, t.session_id, t.turn_index, t.user_message, t.assistant_answer,
+                       t.created_at, s.title AS session_title, s.project_id
+                FROM session_turns t
+                JOIN sessions s ON s.session_id = t.session_id
+                WHERE 1=1
+            """
+            params2: List[Any] = []
+            if exclude_session_id:
+                sql2 += " AND t.session_id != ?"
+                params2.append(exclude_session_id)
+            if project_id and project_id != "global":
+                sql2 += " AND s.project_id IN (?, 'global')"
+                params2.append(project_id)
+            sql2 += " ORDER BY t.created_at DESC LIMIT 180"
+            cand_rows = conn.execute(sql2, params2).fetchall()
+
+        scored = []
+        tok_set = set(tokens)
+        for r in cand_rows:
+            blob = f"{r['user_message']} {r['assistant_answer'][:800]}".lower()
+            hits = sum(1 for tk in tok_set if tk in blob)
+            if hits >= 2 or (len(tok_set) == 1 and hits == 1):
+                scored.append((hits, float(r["created_at"]), dict(r)))
+        scored.sort(key=lambda x: (-x[0], -x[1]))
+        return [d for _h, _ts, d in scored[:limit]]
+
+
+def _extract_query_tokens(text: str) -> List[str]:
+    low = (text or "").lower()
+    out: List[str] = []
+    seen = set()
+    for w in re.findall(r"[a-z0-9_]{2,}", low):
+        if w not in seen:
+            seen.add(w)
+            out.append(w)
+    for seg in re.findall(r"[\u4e00-\u9fff]+", low):
+        if len(seg) == 1:
+            if seg not in seen:
+                seen.add(seg)
+                out.append(seg)
+        else:
+            for i in range(len(seg) - 1):
+                bg = seg[i : i + 2]
+                if bg not in seen:
+                    seen.add(bg)
+                    out.append(bg)
+    return out[:24]
+
+
+def _build_fts_tokens(text: str) -> str:
+    """Emit space-separated English words + Chinese bigrams so SQLite FTS5 matches CJK accurately."""
+    low = (text or "").lower()[:3000]
+    toks: List[str] = re.findall(r"[a-z0-9_]{2,}", low)
+    for seg in re.findall(r"[\u4e00-\u9fff]+", low):
+        if len(seg) == 1:
+            toks.append(seg)
+        else:
+            toks.extend(seg[i : i + 2] for i in range(len(seg) - 1))
+    return " ".join(toks)

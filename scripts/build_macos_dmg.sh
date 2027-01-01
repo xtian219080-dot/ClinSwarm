@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-APP_NAME="Helix Luma"
-BUNDLE_ID="com.clinswarm.helixluma"
-VERSION="0.2.3"
-DMG_NAME="Helix-Luma-v0.2.3-macOS.dmg"
+APP_NAME="Kanade"
+BUNDLE_ID="com.clinswarm.kanade"
+VERSION="0.3.0"
+DMG_NAME="Kanade-v0.3.0-macOS.dmg"
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 DIST_DIR="$ROOT_DIR/dist"
@@ -62,15 +62,15 @@ cat > "$CONTENTS_DIR/Info.plist" <<EOF
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>Helix • Luma</string>
+  <string>Kanade</string>
   <key>CFBundleDisplayName</key>
-  <string>Helix • Luma</string>
+  <string>Kanade</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
   <string>${VERSION}</string>
   <key>CFBundleVersion</key>
-  <string>23</string>
+  <string>30</string>
   <key>LSMinimumSystemVersion</key>
   <string>12.0</string>
   <key>NSHighResolutionCapable</key>
@@ -94,9 +94,9 @@ VENV_DIR="$HOME/.helix-luma-venv"
 LOG_FILE="$USER_HOME_DIR/logs/studio.log"
 
 mkdir -p "$DATA_DIR" "$(dirname "$LOG_FILE")"
-echo "=== [$(date '+%Y-%m-%d %H:%M:%S')] Helix • Luma v0.2 launching ===" >>"$LOG_FILE"
+echo "=== [$(date '+%Y-%m-%d %H:%M:%S')] Kanade v0.3.0 launching ===" >>"$LOG_FILE"
 
-# Pick best available Python (prefers Python 3.14 per ClinSwarm environment)
+# Pick best available Python (prefers Python 3.14 per local environment)
 PY_BIN=""
 for cand in \
   "/Library/Frameworks/Python.framework/Versions/3.14/bin/python3.14" \
@@ -109,7 +109,7 @@ for cand in \
 done
 
 if [ -z "$PY_BIN" ]; then
-  osascript -e 'display dialog "未检测到 Python 3，请先安装 Python 3.12+ 后再启动 Helix • Luma。" buttons {"好的"} default button 1 with icon caution'
+  osascript -e 'display dialog "未检测到 Python 3，请先安装 Python 3.12+ 后再启动 Kanade。" buttons {"好的"} default button 1 with icon caution'
   exit 1
 fi
 
@@ -117,7 +117,7 @@ echo "Selected Python: $PY_BIN" >>"$LOG_FILE"
 
 # Bootstrap isolated venv on first launch
 if [ ! -x "$VENV_DIR/bin/python" ]; then
-  osascript -e 'display notification "首次启动正在初始化微内核环境（约 20 秒）…" with title "Helix • Luma"' >/dev/null 2>&1 || true
+  osascript -e 'display notification "首次启动正在初始化 Kanade 微内核环境（约 20 秒）…" with title "Kanade · 奏"' >/dev/null 2>&1 || true
   "$PY_BIN" -m venv "$VENV_DIR" >>"$LOG_FILE" 2>&1
 fi
 
@@ -128,14 +128,17 @@ try:
 except ImportError:
     import multipart
 " >/dev/null 2>&1; then
-  osascript -e 'display notification "正在安装微内核运行依赖…" with title "Helix • Luma"' >/dev/null 2>&1 || true
+  osascript -e 'display notification "正在安装 Kanade 运行依赖…" with title "Kanade · 奏"' >/dev/null 2>&1 || true
   "$VENV_DIR/bin/pip" install -q -r "$APP_SRC/requirements.txt" >>"$LOG_FILE" 2>&1
 fi
 
-# Install native macOS WKWebView wrapper (pywebview) once for pure native window
+# Install native macOS WKWebView wrapper (pywebview) + Vision OCR once for offline CJK OCR
 if ! "$VENV_DIR/bin/python" -c "import webview" >/dev/null 2>&1; then
-  osascript -e 'display notification "正在启用 macOS 原生窗口引擎…" with title "Helix • Luma"' >/dev/null 2>&1 || true
+  osascript -e 'display notification "正在启用 macOS 原生窗口引擎…" with title "Kanade · 奏"' >/dev/null 2>&1 || true
   "$VENV_DIR/bin/pip" install -q pywebview >>"$LOG_FILE" 2>&1 || true
+fi
+if ! "$VENV_DIR/bin/python" -c "import Vision, Quartz" >/dev/null 2>&1; then
+  "$VENV_DIR/bin/pip" install -q pyobjc-framework-Vision pyobjc-framework-Quartz >>"$LOG_FILE" 2>&1 || true
 fi
 
 export HELIX_LUMA_USER_DIR="$USER_HOME_DIR"
@@ -159,7 +162,7 @@ cp -R "$APP_DIR" "$STAGING_DIR/"
 ln -s /Applications "$STAGING_DIR/Applications"
 
 hdiutil create \
-  -volname "Helix Luma v0.1" \
+  -volname "Kanade v0.3.0" \
   -srcfolder "$STAGING_DIR" \
   -ov -format UDZO \
   "$DIST_DIR/$DMG_NAME"
