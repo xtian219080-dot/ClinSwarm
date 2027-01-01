@@ -98,33 +98,195 @@ def sanitize_parallel_layer_nodes(
     return cleaned
 
 
-CLOUD_SYNTH_PRIORITY = (
+CLOUD_GEN_PRIORITY = (
+    "cf_opus",
     "vertex_claude_opus",
     "vertex_claude_sonnet",
-    "vertex_gemini",
+    "cf_astra",
     "deepseek",
-    "vertex_claude_fable",
     "kimi",
     "mistral",
+    "vertex_gemini",
     "mimo",
     "minimax",
 )
+
+CLOUD_SYNTH_PRIORITY = (
+    "cf_astra",
+    "cf_opus",
+    "vertex_claude_opus",
+    "vertex_claude_sonnet",
+    "deepseek",
+    "kimi",
+    "mistral",
+    "vertex_gemini",
+    "mimo",
+    "minimax",
+)
+
+FLAGSHIP_CLOUD_NODES = frozenset(
+    {"cf_opus", "cf_astra", "vertex_claude_opus", "vertex_claude_sonnet"}
+)
+
+STRONG_CLOUD_DELIVERY_NODES = frozenset(
+    {
+        "cf_astra",
+        "cf_opus",
+        "vertex_claude_opus",
+        "vertex_claude_sonnet",
+        "vertex_claude_fable",
+        "deepseek",
+        "vertex_gemini",
+    }
+)
+
+
+def _canonical_cloud_id(node_id: str) -> str:
+    low = (node_id or "").strip().lower()
+    if low in ("cf_opus", "cf_astra"):
+        return low
+    spec = get_node_spec(node_id)
+    if spec:
+        hay = f"{spec.id} {spec.display_name} {spec.model_id}".lower()
+        if "astra" in hay or "gpt-6.3" in hay or "gpt6.3" in hay:
+            return "cf_astra"
+        if ("cloudflare" in hay or low.startswith("cf_")) and "opus" in hay:
+            return "cf_opus"
+    return node_id
+
+
+def is_flagship_cloud_node(node_id: str) -> bool:
+    """Return True if node is one of the flagship cloud workhorses (cf_opus, cf_astra, Vertex Claude)."""
+    if not node_id or is_local_mlx_node(node_id):
+        return False
+    return _canonical_cloud_id(node_id) in FLAGSHIP_CLOUD_NODES
+
+
+def is_strong_cloud_delivery_node(node_id: str) -> bool:
+    """Return True if node is a strong cloud model capable of direct final_artifact delivery."""
+    if not node_id or is_local_mlx_node(node_id):
+        return False
+    canon = _canonical_cloud_id(node_id)
+    if canon in STRONG_CLOUD_DELIVERY_NODES:
+        return True
+    spec = get_node_spec(node_id)
+    if spec and spec.provider_type in ("openai_compat", "vertex_ai"):
+        return True
+    return False
+
+
+def should_bypass_local_post_processing(
+    final_node_id: str,
+    *,
+    local_only_locked: bool = False,
+) -> bool:
+    """When final delivery node is already a strong cloud model (e.g. cf_astra / cf_opus) and not
+    in local_only mode, return its output directly as final_artifact and skip trailing local
+    distillation & shared-blackboard discussion concatenation.
+    """
+    if local_only_locked:
+        return False
+    return is_strong_cloud_delivery_node(final_node_id)
 
 
 def pick_strongest_cloud_synthesizer(
     cloud_nodes: List[str],
     exclude: Optional[List[str]] = None,
 ) -> str:
-    """Pick the strongest available cloud node for L2 fusion + adversarial final review."""
+    """Pick the strongest available cloud node for L2 fusion + adversarial final review (cf_astra first)."""
     avail = [n for n in dict.fromkeys(cloud_nodes) if n and not is_local_mlx_node(n)]
     if not avail:
         return "local_mlx"
     ex = set(exclude or [])
     rank_map = {nid: idx for idx, nid in enumerate(CLOUD_SYNTH_PRIORITY)}
-    ordered = sorted(avail, key=lambda nid: (rank_map.get(nid, 99), avail.index(nid)))
+    ordered = sorted(
+        avail,
+        key=lambda nid: (rank_map.get(_canonical_cloud_id(nid), 99), avail.index(nid)),
+    )
     # Prefer an unused heterogeneous top cloud model when available; otherwise use the strongest cloud node directly
     fresh = [n for n in ordered if n not in ex]
     return fresh[0] if fresh else ordered[0]
+
+
+def pick_primary_cloud_generator(
+    cloud_nodes: List[str],
+    prefer_nodes: Optional[List[str]] = None,
+) -> str:
+    """Pick the top cloud coding/long-form generator (cf_opus first)."""
+    avail = [n for n in dict.fromkeys(cloud_nodes) if n and not is_local_mlx_node(n)]
+    if not avail:
+        return "local_mlx"
+    pref_set = set(prefer_nodes or [])
+    rank_map = {nid: idx for idx, nid in enumerate(CLOUD_GEN_PRIORITY)}
+    ordered = sorted(
+        avail,
+        key=lambda nid: (
+            0 if nid in pref_set else 1,
+            rank_map.get(_canonical_cloud_id(nid), 99),
+            avail.index(nid),
+        ),
+    )
+    return ordered[0]
+
+
+def _build_hybrid_dual_serial_plan(
+    cloud_nodes: List[str],
+    reason: str = "异构双脑串联（L1 主力生成 → L2 旗舰对抗终审直出）",
+    order_directives: Optional[Dict[str, Any]] = None,
+    dual_cloud_chain: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """Build strict max-2-cloud-node serial `hybrid_dual` plan (`cf_opus` -> `cf_astra`)."""
+    directives = order_directives or {}
+    avoid = set(directives.get("avoid_nodes") or [])
+    avail_cloud = [n for n in dict.fromkeys(cloud_nodes) if n not in avoid and not is_local_mlx_node(n)]
+    chain = [n for n in (dual_cloud_chain or []) if n in avail_cloud and not is_local_mlx_node(n)][:2]
+    if not chain and avail_cloud:
+        gen = pick_primary_cloud_generator(avail_cloud, prefer_nodes=directives.get("prefer_nodes"))
+        if len(avail_cloud) >= 2:
+            critic = pick_strongest_cloud_synthesizer(avail_cloud, exclude=[gen])
+            chain = [gen, critic] if critic != gen else [gen]
+        else:
+            chain = [gen]
+
+    if not chain:
+        return {
+            "source": "hybrid_dual_serial",
+            "rationale": "无可用云端节点，回退本地单核",
+            "steps": [{"layer": 1, "primitive": "SOLO", "nodes": ["local_mlx"], "goal": "本地单核直出"}],
+        }
+
+    if len(chain) == 1:
+        return {
+            "source": "hybrid_dual_serial",
+            "rationale": reason,
+            "steps": [
+                {
+                    "layer": 1,
+                    "primitive": "SOLO",
+                    "nodes": [chain[0]],
+                    "goal": "云端主力直出完整成品",
+                }
+            ],
+        }
+
+    return {
+        "source": "hybrid_dual_serial",
+        "rationale": reason,
+        "steps": [
+            {
+                "layer": 1,
+                "primitive": "SOLO",
+                "nodes": [chain[0]],
+                "goal": "L1 主力节点生成高密度初稿/完整代码",
+            },
+            {
+                "layer": 2,
+                "primitive": "ADVERSARIAL_CRITIQUE",
+                "nodes": [chain[1]],
+                "goal": "L2 旗舰对抗终审并直接输出完整成品",
+            },
+        ],
+    }
 
 
 def _default_blind_parallel_plan(
@@ -142,7 +304,12 @@ def _default_blind_parallel_plan(
     pmode = directives.get("prefer_parallel_mode") or "isolated"
     prim = "DISCUSSION_PARALLEL" if pmode == "discussion" else "BLIND_PARALLEL"
 
-    # Build a lean 2~3 heterogeneous node L1 layer (at most 1 local MLX node only when explicitly requested or cloud scarce)
+    # Build a lean 2-node heterogeneous L1 layer prioritizing flagship nodes over backup solo nodes
+    gen_rank = {nid: idx for idx, nid in enumerate(CLOUD_GEN_PRIORITY)}
+    ranked_cloud = sorted(
+        avail_cloud,
+        key=lambda nid: (gen_rank.get(_canonical_cloud_id(nid), 99), avail_cloud.index(nid)),
+    )
     picked: List[str] = []
     for n in prefer:
         if (n in avail_cloud or n in avail_local) and n not in picked:
@@ -150,8 +317,8 @@ def _default_blind_parallel_plan(
     if avail_local and directives.get("force_hybrid_local_cloud"):
         if not any(is_local_mlx_node(n) for n in picked):
             picked.insert(0, avail_local[0])
-    for n in avail_cloud:
-        if n not in picked and len(picked) < 3:
+    for n in ranked_cloud:
+        if n not in picked and len(picked) < 2:
             picked.append(n)
     picked = sanitize_parallel_layer_nodes(
         picked,
@@ -160,7 +327,7 @@ def _default_blind_parallel_plan(
     )
     if not picked:
         picked = sanitize_parallel_layer_nodes(
-            avail_cloud[:3] or avail_local[:1] or ["deepseek", "mimo", "kimi"],
+            ranked_cloud[:2] or avail_local[:1] or ["cf_opus", "cf_astra"],
             max_nodes=MAX_PARALLEL_LAYER_NODES,
             max_local=MAX_LOCAL_NODES_PER_PARALLEL_LAYER,
         )
@@ -189,7 +356,7 @@ def _default_blind_parallel_plan(
                     "goal": "云端多路观点融合 + 对抗挑刺 + 顶刊级终稿一步交付",
                 }
             )
-        if directives.get("require_local_distill"):
+        if directives.get("require_local_distill") and not is_flagship_cloud_node(steps[-1]["nodes"][0]):
             distill_node = avail_local[0] if avail_local else "local_mlx"
             steps.append(
                 {
@@ -419,11 +586,48 @@ async def plan_dynamic_formation(
     local_pool = [n for n in dict.fromkeys(available_local_nodes or []) if n not in avoid_set]
     all_allowed = list(dict.fromkeys(filtered_cloud + local_pool))
 
+    bt_mode = str(bt.get("topology_mode") or "")
+    explicit_local_override = bool(
+        directives.get("require_local_distill")
+        or directives.get("include_local_in_parallel")
+        or directives.get("force_hybrid_local_cloud")
+        or directives.get("prefer_discussion")
+    )
+
+    # Reflex fast path: strictly 1 node, zero planner overhead
+    if bt_mode == "reflex" and not explicit_local_override:
+        pf_nodes = list((bt.get("regions") or {}).get("prefrontal", {}).get("nodes") or [])
+        solo_node = pf_nodes[0] if pf_nodes else (filtered_cloud[0] if filtered_cloud else (local_pool[0] if local_pool else "local_mlx"))
+        return {
+            "source": "brain_topology:reflex",
+            "rationale": str(bt.get("reason") or "单核轻拍直出，最低延迟"),
+            "steps": [{"layer": 1, "primitive": "SOLO", "nodes": [solo_node], "goal": "单核轻拍直出"}],
+        }
+
+    # Hybrid Dual fast path: when flagship cloud workhorses (cf_opus / cf_astra / Vertex Claude)
+    # are active, dispatch directly as strict max-2-cloud-node serial (`cf_opus` -> `cf_astra`),
+    # completely eliminating 4~8 node over-consultation and local planner/distill bottlenecks!
+    has_flagship_in_pool = any(is_flagship_cloud_node(n) for n in filtered_cloud)
+    if bt_mode == "hybrid_dual" and has_flagship_in_pool and not explicit_local_override:
+        return _build_hybrid_dual_serial_plan(
+            filtered_cloud,
+            reason=str(bt.get("reason") or "异构双脑串联（L1 主力生成 → L2 旗舰对抗终审直出）"),
+            order_directives=directives,
+            dual_cloud_chain=bt.get("dual_cloud_chain"),
+        )
+
     # Fast adaptive failover when local Conductor is in timeout cooldown (avoid another 90s hang!)
     if bt.get("local_in_cooldown") and filtered_cloud:
         non_local_dirs = dict(directives)
         non_local_dirs["require_local_distill"] = False
         non_local_dirs["force_hybrid_local_cloud"] = False
+        if bt_mode != "council":
+            return _build_hybrid_dual_serial_plan(
+                filtered_cloud,
+                reason=f"动态大脑已启用超时冷静期自适应接力（{bt.get('cooldown_reason') or '本地超时'}），云端双脑串联直出",
+                order_directives=non_local_dirs,
+                dual_cloud_chain=bt.get("dual_cloud_chain"),
+            )
         return _default_blind_parallel_plan(
             filtered_cloud,
             reason=f"动态大脑已启用超时冷静期自适应接力（{bt.get('cooldown_reason') or '本地超时'}），跳过等待直启云端协奏",
@@ -599,42 +803,54 @@ async def plan_dynamic_formation(
             order_directives=directives,
         )
 
-    # Hard anti-bottleneck rule: when cloud nodes are available (and no explicit physician order
-    # forces LOCAL_DISTILL), strictly forbid assigning LOCAL_DISTILL to local_mlx; upgrade to
-    # cloud L2 fusion + adversarial final review in one shot!
-    if filtered_cloud and not directives.get("require_local_distill"):
-        rewritten: List[Dict[str, Any]] = []
-        has_cloud_critic = any(
-            s.get("primitive") == "ADVERSARIAL_CRITIQUE"
+    # Hard anti-bottleneck rule: when cloud nodes are available, strictly forbid assigning
+    # trailing LOCAL_DISTILL after strong cloud delivery (especially cf_astra / cf_opus);
+    # only honor explicit `require_local_distill` when final node is NOT a flagship cloud model.
+    if filtered_cloud:
+        has_flagship_delivery = any(
+            s.get("primitive") in ("SOLO", "ADVERSARIAL_CRITIQUE")
             and s.get("nodes")
-            and not is_local_mlx_node(s["nodes"][0])
+            and is_flagship_cloud_node(s["nodes"][0])
             for s in valid_steps
         )
-        for s in valid_steps:
-            if s.get("primitive") == "LOCAL_DISTILL":
-                if not has_cloud_critic:
-                    l1_nodes = rewritten[0].get("nodes", []) if rewritten else []
-                    synth_cloud = pick_strongest_cloud_synthesizer(
-                        filtered_cloud,
-                        exclude=l1_nodes if len(filtered_cloud) > len(l1_nodes) else None,
-                    )
-                    rewritten.append(
-                        {
-                            "layer": len(rewritten) + 1,
-                            "primitive": "ADVERSARIAL_CRITIQUE",
-                            "nodes": [synth_cloud],
-                            "goal": "云端多路观点融合 + 对抗挑刺 + 顶刊级终稿一步交付",
-                        }
-                    )
-                    has_cloud_critic = True
-                continue
-            s_copy = dict(s)
-            s_copy["layer"] = len(rewritten) + 1
-            rewritten.append(s_copy)
-        valid_steps = rewritten or valid_steps
+        if (not directives.get("require_local_distill")) or has_flagship_delivery:
+            rewritten: List[Dict[str, Any]] = []
+            has_cloud_critic = any(
+                s.get("primitive") == "ADVERSARIAL_CRITIQUE"
+                and s.get("nodes")
+                and not is_local_mlx_node(s["nodes"][0])
+                for s in valid_steps
+            )
+            for s in valid_steps:
+                if s.get("primitive") == "LOCAL_DISTILL":
+                    if not has_cloud_critic:
+                        l1_nodes = rewritten[0].get("nodes", []) if rewritten else []
+                        synth_cloud = pick_strongest_cloud_synthesizer(
+                            filtered_cloud,
+                            exclude=l1_nodes if len(filtered_cloud) > len(l1_nodes) else None,
+                        )
+                        rewritten.append(
+                            {
+                                "layer": len(rewritten) + 1,
+                                "primitive": "ADVERSARIAL_CRITIQUE",
+                                "nodes": [synth_cloud],
+                                "goal": "云端多路观点融合 + 对抗挑刺 + 顶刊级终稿一步交付",
+                            }
+                        )
+                        has_cloud_critic = True
+                    continue
+                s_copy = dict(s)
+                s_copy["layer"] = len(rewritten) + 1
+                rewritten.append(s_copy)
+            valid_steps = rewritten or valid_steps
 
-    # Honor explicit standing/session order directive for local distillation if planner omitted it
-    if directives.get("require_local_distill") and len(valid_steps) < MAX_FORMATION_STEPS:
+    # Honor explicit standing/session order directive for local distillation only when not already delivered by cloud flagship
+    final_step_node = valid_steps[-1]["nodes"][0] if (valid_steps and valid_steps[-1].get("nodes")) else ""
+    if (
+        directives.get("require_local_distill")
+        and len(valid_steps) < MAX_FORMATION_STEPS
+        and not is_flagship_cloud_node(final_step_node)
+    ):
         if not any(s.get("primitive") == "LOCAL_DISTILL" for s in valid_steps):
             valid_steps.append(
                 {
@@ -742,10 +958,11 @@ async def run_discussion_parallel(
     images: Optional[List[Dict[str, str]]] = None,
     documents: Optional[List[Dict[str, str]]] = None,
     is_final_delivery: bool = False,
+    skip_local_synthesis: bool = False,
 ) -> Dict[str, Any]:
     """Discussion Parallel (`parallel_mode="discussion"`):
-    Shared temporary blackboard with cross-supplementation & debate, hard-capped at 2 rounds,
-    followed by local synthesis convergence. Enforces 16GB local memory serialization guard.
+    Shared temporary blackboard with cross-supplementation & debate, hard-capped at 2 rounds.
+    Skips redundant local blackboard synthesis when a strong cloud model delivers directly.
     """
     unique_nodes = list(dict.fromkeys(node_ids))
     rounds_limit = min(MAX_DISCUSSION_ROUNDS, max(1, int(max_rounds)))
@@ -835,10 +1052,13 @@ async def run_discussion_parallel(
         if budget_checker is not None:
             budget_checker(r2_cost)
 
-    # Local Gemma 4 synthesis of shared blackboard discussion
+    # Local Gemma 4 synthesis of shared blackboard discussion — SKIPPED when cloud flagship delivers directly
     final_entries = blackboard_rounds[-1]["entries"] or blackboard_rounds[0]["entries"]
+    has_strong_cloud_final = is_final_delivery and any(
+        is_strong_cloud_delivery_node(str(e.get("node_id") or "")) for e in final_entries
+    )
     synthesis_text = ""
-    if final_entries:
+    if final_entries and not skip_local_synthesis and not has_strong_cloud_final:
         prop_nodes = find_nodes_by_role("orchestrator", enabled_only=True) or find_nodes_by_role("propagator", enabled_only=True)
         synth_id = prop_nodes[0].id if prop_nodes else "local_mlx"
         board_dump = "\n\n".join(
@@ -890,34 +1110,36 @@ async def run_adversarial_critique(
 ) -> NodeCallResult:
     """Primitive 3: ADVERSARIAL_CRITIQUE (Cloud Multi-Route Fusion + Final Adversarial Review).
 
-    When `is_final_delivery=True` (default in 2-layer cloud direct architecture), the node
-    absorbs ALL upstream expert drafts, performs internal methodological/statistical/clinical-safety
-    auditing, and directly emits the complete, self-contained top-journal final deliverable.
+    When `is_final_delivery=True` (default in 2-layer cloud direct / hybrid_dual serial architecture),
+    the node absorbs upstream expert draft(s) without truncation, performs internal methodological,
+    statistical, clinical-safety, or code-integrity auditing, and directly emits the complete,
+    self-contained final deliverable.
     """
     valid_up = [r for r in (upstream_results or []) if r.ok and r.content.strip()]
     if len(valid_up) >= 2:
         material_block = "\n\n".join(
-            f"### 上游专家 [{r.node_id}]（耗时 {r.latency_ms}ms）\n{r.content[:4200]}"
+            f"### 上游专家 [{r.node_id}]（耗时 {r.latency_ms}ms）\n{r.content[:16000]}"
             for r in valid_up[:4]
         )
         material_header = f"【上游多路专家原始初稿（共 {len(valid_up)} 路，仅作内部融合素材，用户不可见）】"
     else:
-        material_block = candidate_answer[:9000]
+        material_block = candidate_answer[:48000]
         material_header = "【上游初稿（仅作内部参考，用户不可见）】"
 
     if is_final_delivery:
         critic_system = (
             "你是顶刊级终稿融合与对抗审校专家（L2 Cloud Synthesizer + Critic）。"
-            "请同时完成多路观点深度融合与严苛同行审校：保留各路专家最有价值的高密度方法学证据与量化数据，"
-            "静默修复事实错误、统计学误用（如混淆 FPR 与 1-PPV）、临床高危处方安全遗漏及逻辑断层。\n"
+            "请同时完成深度审校与终稿交付：保留上游最有价值的高密度方法学证据、量化数据与完整代码逻辑，"
+            "静默修复事实错误、统计学误用（如混淆 FPR 与 1-PPV）、临床高危处方安全遗漏、HTML/JS 语法或交互缺陷及逻辑断层；"
+            "若任务为 Live Canvas 单文件 HTML/代码生成，必须输出**完整、可独立运行、绝不截断**的最终代码。\n"
             f"{FINAL_DELIVERABLE_SYSTEM_GUARD}"
         )
         if rolling_summary and rolling_summary.strip():
             critic_system += f"\n\n【更早对话滚动摘要】\n{rolling_summary.strip()[:200]}"
         critic_prompt = (
             f"【用户原始需求】\n{original_prompt}\n\n"
-            f"{material_header}\n{material_block[:12000]}\n\n"
-            "请一步完成「多路高密度干货融合 + 术语/统计/临床安全对抗审校 + 严守格式与字数红线」，"
+            f"{material_header}\n{material_block[:48000]}\n\n"
+            "请一步完成「高密度干货保留 + 术语/统计/临床安全/代码完整性对抗审校 + 严守格式与字数红线」，"
             "零寒暄直接输出**完整、独立、可直接交付给用户的最终成品正文**："
         )
     else:
@@ -929,7 +1151,7 @@ async def run_adversarial_critique(
             critic_system += f"\n\n【更早对话滚动摘要】\n{rolling_summary.strip()[:200]}"
         critic_prompt = (
             f"原始问题：\n{original_prompt}\n\n"
-            f"待审查候选答案：\n{material_block[:5000]}\n\n"
+            f"待审查候选答案：\n{material_block[:12000]}\n\n"
             "请给出精炼的对抗式挑刺审查（列出具体漏洞与可直接替换的修正要点）："
         )
     return await _dispatch_any_node(

@@ -38,6 +38,8 @@ from kernel.memory import build_cloud_context, sanitize_for_cloud
 from kernel.multimodal import prepare_multimodal_context
 from kernel.notebook import build_notebook_grounded_context
 from kernel.orchestrator import (
+    is_flagship_cloud_node,
+    is_strong_cloud_delivery_node,
     plan_dynamic_formation,
     propagate_backward_gradient,
     propagate_forward_compress,
@@ -49,6 +51,7 @@ from kernel.orchestrator import (
     run_minions_funnel_step,
     run_solo,
     sanitize_parallel_layer_nodes,
+    should_bypass_local_post_processing,
 )
 from kernel.orders import build_local_ward_status_summary, merge_active_order_directives
 from kernel.pacemaker_rl import maybe_apply_epsilon_exploration, record_pacemaker_episode
@@ -236,9 +239,12 @@ class SwarmRouter:
             "挑刺", "会诊", "审稿", "多视角", "多模型", "并发", "辩论", "盲跑", "复核", "找茬",
             "交叉验证", "对抗", "群策", "委员会", "头脑风暴", "各抒己见",
             "swarm", "critique", "debate", "council", "peer review", "multi-model", "cross-check",
-            # Explicit multi-source / long-form / system-level synthesis triggers
-            "多源", "跨文档", "长文整合", "系统架构", "全面重构", "文献综述", "深度综述", "循证",
-            "样本量", "rct", "混杂偏倚", "meta分析",
+            # Complex mechanism review & long literature analysis triggers
+            "多源", "跨文档", "长文整合", "系统架构", "全面重构", "文献综述", "深度综述", "文献分析",
+            "长文献", "循证", "分子机制", "病理生理", "机制审稿", "样本量", "rct", "混杂偏倚", "meta分析",
+            # Live Canvas / single-file HTML / interactive code generation triggers
+            "live canvas", "canvas", "单文件html", "单文件代码", "单文件应用", "网页应用", "交互演示",
+            "仪表盘", "dashboard", "前端页面", "svg动画", "three.js", "echarts",
         )
         if any(k in lower for k in explicit_swarm_triggers):
             return "swarm"
@@ -428,7 +434,7 @@ class SwarmRouter:
         pruned = set(rules.get("pruned_nodes", []))
         avoid_from_orders = set(order_directives.get("avoid_nodes") or [])
         blocked_nodes = pruned | avoid_from_orders
-        default_nodes: List[str] = rules.get("routing", {}).get("default_swarm_nodes", ["deepseek", "mimo", "kimi"])
+        default_nodes: List[str] = rules.get("routing", {}).get("default_swarm_nodes", ["cf_opus", "cf_astra", "deepseek"])
         reg_nodes = list_registry_nodes()
         reg_cloud_ids = [n.id for n in reg_nodes if n.provider_type != "mlx_local"]
         vertex_adc_ready, _ = self.adapter.vertex_auth.has_local_adc_hint()
@@ -448,11 +454,18 @@ class SwarmRouter:
             and n.id not in blocked_nodes
         ]
         active_cloud_nodes: List[str] = []
-        # Include ready Vertex AI nodes without crowding out default cloud nodes in planner pool
-        if vertex_adc_ready:
-            for vid in enabled_vertex_ids:
-                if vid not in active_cloud_nodes:
-                    active_cloud_nodes.append(vid)
+        # 1) Prioritize enabled flagship nodes (cf_opus, cf_astra, custom openai_compat flagships)
+        for n in reg_nodes:
+            if (
+                n.provider_type != "mlx_local"
+                and n.id not in blocked_nodes
+                and settings.enabled_nodes.get(n.id, n.enabled)
+                and is_flagship_cloud_node(n.id)
+                and n.id not in active_cloud_nodes
+            ):
+                if n.provider_type != "vertex_ai" or vertex_adc_ready:
+                    active_cloud_nodes.append(n.id)
+        # 2) Include configured default swarm nodes (e.g. deepseek)
         for n in default_nodes:
             if (
                 n not in active_cloud_nodes
@@ -460,13 +473,17 @@ class SwarmRouter:
                 and n not in blocked_nodes
                 and n != "local_mlx"
             ):
-                active_cloud_nodes.append(n)
+                if n in reg_cloud_ids or n in ("deepseek", "mimo", "kimi", "mistral", "minimax"):
+                    active_cloud_nodes.append(n)
+        # 3) Include remaining ready Vertex AI & registered cloud nodes (backup / reflex pool)
+        if vertex_adc_ready:
+            for vid in enabled_vertex_ids:
+                if vid not in active_cloud_nodes:
+                    active_cloud_nodes.append(vid)
         for cid in reg_cloud_ids:
             if cid not in active_cloud_nodes and cid not in blocked_nodes and settings.enabled_nodes.get(cid, False):
-                if len(active_cloud_nodes) < 6:
+                if len(active_cloud_nodes) < 8:
                     active_cloud_nodes.append(cid)
-        if effective_mode == "chat":
-            active_cloud_nodes = active_cloud_nodes[:1]
         if not active_cloud_nodes:
             active_cloud_nodes = [
                 n for n, on in settings.enabled_nodes.items() if on and n != "local_mlx" and n not in blocked_nodes
@@ -856,7 +873,7 @@ class SwarmRouter:
         episodic_prompt_block = f"{safe_episodic_block}\n\n" if safe_episodic_block else ""
         mm_prompt_block = f"【多模态附件解析内容】\n{compressed_mm}\n\n" if compressed_mm else ""
         summary_block = f"\n【更早对话滚动摘要】\n{safe_rolling_summary}" if safe_rolling_summary else ""
-        if effective_mode == "chat":
+        if effective_mode == "chat" or brain_topo.get("topology_mode") == "reflex":
             cloud_system = (
                 "你是 Kanade（奏），一位清澈、敏锐、善于陪伴学习与探索的智能伙伴。请用自然语言直接回复用户。"
                 "若提供了项目知识源或附件，请忠实依据来源作答并注明出处，不编造事实。"
@@ -865,11 +882,12 @@ class SwarmRouter:
                 + (f"\n{compressed_blackboard}" if compressed_blackboard else "")
             )
             cloud_prompt = f"{notebook_prompt_block}{episodic_prompt_block}{mm_prompt_block}{safe_user_prompt}"
+            pf_reflex = list((brain_topo.get("regions") or {}).get("prefrontal", {}).get("nodes") or [])
             if order_directives.get("prefer_local_for_simple") and available_local_nodes and not brain_topo.get("local_in_cooldown"):
                 chat_target = [conductor_node_id]
                 chat_rationale = "遵循核心指令：轻量对话直连本地脑区（¥0）"
             else:
-                chat_target = active_cloud_nodes[:1] or available_local_nodes[:1]
+                chat_target = pf_reflex[:1] or active_cloud_nodes[:1] or available_local_nodes[:1]
                 chat_rationale = f"动态大脑 [{brain_topo['label']}] 单核直出"
             formation_plan = {
                 "source": "chat_direct",
@@ -924,6 +942,7 @@ class SwarmRouter:
         yield {"event": "formation_plan", "data": formation_plan}
 
         final_refined_output = ""
+        final_delivery_node_id = ""
         formation_steps = list(formation_plan.get("steps", [])[:4])
         try:
             for step_idx, step in enumerate(formation_steps, start=1):
@@ -938,13 +957,23 @@ class SwarmRouter:
                     pmode = "isolated"
                 step_nodes = list(step.get("nodes") or active_cloud_nodes or available_local_nodes or [conductor_node_id])
                 if prim in ("BLIND_PARALLEL", "DISCUSSION_PARALLEL"):
-                    step_nodes = sanitize_parallel_layer_nodes(step_nodes, max_nodes=4, max_local=1)
+                    max_par = 4 if brain_topo.get("topology_mode") == "council" else 2
+                    step_nodes = sanitize_parallel_layer_nodes(step_nodes, max_nodes=max_par, max_local=1)
                 else:
                     step_nodes = list(dict.fromkeys(step_nodes))[:1]
                 if not step_nodes:
                     step_nodes = [conductor_node_id]
                 step_goal = str(step.get("goal") or prim)
                 step_t0 = time.perf_counter()
+
+                # Skip redundant trailing LOCAL_DISTILL when a cloud flagship already delivered cleanly
+                if (
+                    prim == "LOCAL_DISTILL"
+                    and not local_only_locked
+                    and final_refined_output
+                    and is_flagship_cloud_node(final_delivery_node_id)
+                ):
+                    continue
 
                 remaining_steps = formation_steps[step_idx:]
                 has_online_downstream_distill = any(
@@ -954,7 +983,7 @@ class SwarmRouter:
                 is_final_delivery_step = (step_idx == len(formation_steps)) or (
                     bool(remaining_steps)
                     and all(str(s.get("primitive", "")).upper() == "LOCAL_DISTILL" for s in remaining_steps)
-                    and not has_online_downstream_distill
+                    and (not has_online_downstream_distill or is_flagship_cloud_node(step_nodes[0]))
                 )
 
                 for nid in step_nodes:
@@ -987,6 +1016,15 @@ class SwarmRouter:
                         images=mm_vision_images or None,
                         documents=mm_pdf_docs or None,
                     )
+                    if (
+                        is_final_delivery_step
+                        and step_results
+                        and step_results[0].ok
+                        and step_results[0].content.strip()
+                        and should_bypass_local_post_processing(step_results[0].node_id, local_only_locked=local_only_locked)
+                    ):
+                        final_refined_output = step_results[0].content.strip()
+                        final_delivery_node_id = step_results[0].node_id
                 elif prim == "BLIND_PARALLEL":
                     iso_out = await run_isolated_parallel(
                         step_nodes,
@@ -1005,6 +1043,16 @@ class SwarmRouter:
                     def _mid_budget_check(delta_cny: float) -> None:
                         self.check_budget_fuse(round(spent_cny + delta_cny, 6), limit_cny)
 
+                    has_downstream_cloud_critic = any(
+                        str(s.get("primitive", "")).upper() == "ADVERSARIAL_CRITIQUE"
+                        and s.get("nodes")
+                        and is_strong_cloud_delivery_node(str(s["nodes"][0]))
+                        for s in remaining_steps
+                    )
+                    skip_disc_local_synth = (not local_only_locked) and (
+                        has_downstream_cloud_critic
+                        or (is_final_delivery_step and any(is_strong_cloud_delivery_node(n) for n in step_nodes))
+                    )
                     disc_out = await run_discussion_parallel(
                         step_nodes,
                         cloud_prompt,
@@ -1017,12 +1065,23 @@ class SwarmRouter:
                         images=mm_vision_images or None,
                         documents=mm_pdf_docs or None,
                         is_final_delivery=is_final_delivery_step,
+                        skip_local_synthesis=skip_disc_local_synth,
                     )
                     step_results = disc_out["results"]
                     step_mem_guard = bool(disc_out.get("memory_guard_serialized_local"))
                     step_discussion_rounds = int(disc_out.get("rounds_executed") or 1)
-                    if disc_out.get("discussion_synthesis"):
+                    if disc_out.get("discussion_synthesis") and not skip_disc_local_synth:
                         discussion_synthesis = str(disc_out["discussion_synthesis"])
+                    if is_final_delivery_step:
+                        strong_ok = [
+                            r for r in step_results
+                            if r.ok and r.content.strip() and should_bypass_local_post_processing(r.node_id, local_only_locked=local_only_locked)
+                        ]
+                        if strong_ok:
+                            best_strong = max(strong_ok, key=lambda r: len(r.content))
+                            final_refined_output = best_strong.content.strip()
+                            final_delivery_node_id = best_strong.node_id
+                            discussion_synthesis = ""
                 elif prim == "ADVERSARIAL_CRITIQUE":
                     valid_prev = [r for r in cloud_results if r.ok and r.content.strip()]
                     candidate = max(valid_prev, key=lambda r: len(r.content)).content if valid_prev else cloud_prompt
@@ -1044,6 +1103,11 @@ class SwarmRouter:
                         if is_final_delivery_step:
                             # Final step outputs the self-contained repaired deliverable directly to the user
                             final_refined_output = critic_res.content.strip()
+                            final_delivery_node_id = critic_res.node_id
+                            if should_bypass_local_post_processing(critic_res.node_id, local_only_locked=local_only_locked):
+                                discussion_synthesis = ""
+                                distilled_output = ""
+                                textual_gradient = ""
                         elif brain_topo.get("local_in_cooldown"):
                             lines = [ln.strip() for ln in critic_res.content.splitlines() if ln.strip()]
                             textual_gradient = " / ".join(lines[:2])[:180]
@@ -1213,6 +1277,15 @@ class SwarmRouter:
         # Stage 3: Disagreement-First Detection + Single-Slide Synthesis
         yield {"event": "synapse_edge", "data": {"from": "cloud", "to": "verify", "weight": 0.95, "active": True}}
 
+        bypass_local_post = bool(
+            final_refined_output
+            and should_bypass_local_post_processing(final_delivery_node_id, local_only_locked=local_only_locked)
+        )
+        if bypass_local_post:
+            distilled_output = ""
+            discussion_synthesis = ""
+            textual_gradient = ""
+
         disagreements = detect_disagreements(cloud_results, self.adapter) if effective_mode == "swarm" else []
         final_markdown = self._synthesize_single_slide(
             prompt=prompt,
@@ -1229,9 +1302,9 @@ class SwarmRouter:
             distilled_output=distilled_output,
             final_refined_output=final_refined_output,
         )
-        if discussion_synthesis and not final_refined_output:
+        if discussion_synthesis and not final_refined_output and not bypass_local_post:
             final_markdown += f"\n\n#### 💬 共享黑板讨论汇总（本地模型收口）\n> {discussion_synthesis}"
-        if textual_gradient and not final_refined_output:
+        if textual_gradient and not final_refined_output and not bypass_local_post:
             final_markdown += f"\n\n#### 🔬 对抗挑刺文本梯度\n> {textual_gradient}"
 
         # Persist ONLY (user_message, final_assistant_answer) into SQLite & trigger async compression if >6 turns

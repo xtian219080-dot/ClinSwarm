@@ -89,7 +89,8 @@ def test_dynamic_brain_topology_and_timeout_cooldown_failover():
     )
     assert topo["topology_mode"] == "hybrid_dual"
     assert topo["failover_used"] is False
-    assert "local_mlx" in topo["regions"]["prefrontal"]["nodes"]
+    assert topo["regions"]["prefrontal"]["nodes"] == ["deepseek", "kimi"]
+    assert len(topo["regions"]["prefrontal"]["nodes"]) <= 2
 
     # 2) Simulate 90s timeout on local_mlx -> immediate cooldown failover (no second 90s hang!)
     brain_topology.record_node_health(
@@ -906,7 +907,7 @@ def test_cloud_l2_forbids_local_mlx_and_per_turn_billing_isolation(monkeypatch, 
     assert len(plan_online["steps"]) == 2
     assert plan_online["steps"][0]["primitive"] == "BLIND_PARALLEL"
     assert plan_online["steps"][1]["primitive"] == "ADVERSARIAL_CRITIQUE"
-    assert plan_online["steps"][1]["nodes"] == ["vertex_gemini"]
+    assert plan_online["steps"][1]["nodes"] == ["deepseek"]
     assert all(s["primitive"] != "LOCAL_DISTILL" for s in plan_online["steps"])
     assert "local_mlx" not in plan_online["steps"][1]["nodes"]
 
@@ -1074,4 +1075,250 @@ def test_cloud_l2_forbids_local_mlx_and_per_turn_billing_isolation(monkeypatch, 
     assert not excerpt.startswith("#")
     assert "好的，以下" not in excerpt
     assert "患者级去重缺失" in excerpt
+
+
+def test_flagship_dual_brain_limits_and_bypass_local_post_processing(monkeypatch, tmp_path):
+    """Verify the 3 surgical upgrades:
+    1) Dynamic brain triage:
+       - Ordinary Q&A / short rewrite / basic concept -> `reflex` (1 node, deepseek / vertex_gemini).
+       - Complex mechanism review / long literature / Live Canvas HTML -> `hybrid_dual`
+         (strictly max 2 serial cloud nodes: cf_opus -> cf_astra; backup nodes vertex_gemini/minimax not pulled in).
+       - Smart mode (`auto`) NEVER auto-triggers `council`; only explicit top-panel lock enters `council`.
+    2) Flagship routing weights & limits:
+       - DEFAULT_RULES prioritizes cf_opus (coding/long-form) & cf_astra (L2 critic), demotes vertex_gemini & minimax.
+       - Default cloud max_tokens == 16384 and default read timeout == 120s across openai_compat & Vertex.
+    3) Bypass redundant local distillation & shared-blackboard concatenation after strong cloud delivery.
+    """
+    import kernel.billing as billing
+    import kernel.brain_topology as bt
+    import kernel.doctors_adapter as da
+    import kernel.evolution as evo
+    import kernel.orchestrator as orch
+    import kernel.registry as reg
+    from kernel.config import KernelSettings
+    from kernel.doctors_adapter import DoctorsAdapter, NodeCallResult
+    from kernel.plugin_loader import PluginRegistry
+    from kernel.registry import ComputeNodeSpec
+    from kernel.router import SwarmRouter
+    from kernel.sessions import SessionMemoryStore
+
+    bt.reset_node_health()
+    full_cloud_pool = ["vertex_gemini", "minimax", "deepseek", "cf_opus", "cf_astra", "kimi", "mimo", "mistral"]
+
+    # 1a) Ordinary Q&A / short rewrite / basic concept -> reflex (strictly 1 node, e.g. deepseek)
+    for simple_q in (
+        "什么是贝叶斯定理？",
+        "帮我把这段通知改写得更礼貌一些：明天两点开会。",
+        "简述线粒体的核心功能",
+    ):
+        topo_r = bt.plan_brain_topology(
+            prompt=simple_q,
+            effective_mode="auto",
+            local_only_locked=False,
+            available_local_nodes=["local_mlx"],
+            available_cloud_nodes=full_cloud_pool,
+            config_override={"mode": "auto"},
+        )
+        assert topo_r["topology_mode"] == "reflex", f"Expected reflex for {simple_q}"
+        assert len(topo_r["regions"]["prefrontal"]["nodes"]) == 1
+        assert topo_r["regions"]["prefrontal"]["nodes"][0] in ("deepseek", "vertex_gemini")
+
+    # 1b) Complex mechanism review / long literature / Live Canvas HTML -> hybrid_dual (cf_opus -> cf_astra)
+    for complex_q in (
+        "请对这篇 PD-1/PD-L1 免疫逃逸分子机制进行深度审稿并指出实验漏洞",
+        "请对挂载的长文献进行系统综述和统计偏倚分析",
+        "用 Live Canvas 生成一个单文件 HTML 交互式心电图监测仪表盘",
+    ):
+        topo_h = bt.plan_brain_topology(
+            prompt=complex_q,
+            effective_mode="swarm",
+            local_only_locked=False,
+            available_local_nodes=["local_mlx"],
+            available_cloud_nodes=full_cloud_pool,
+            config_override={"mode": "auto"},
+        )
+        assert topo_h["topology_mode"] == "hybrid_dual", f"Expected hybrid_dual (not council!) for {complex_q}"
+        assert topo_h["dual_cloud_chain"] == ["cf_opus", "cf_astra"]
+        assert topo_h["regions"]["prefrontal"]["nodes"] == ["cf_opus", "cf_astra"]
+        assert "vertex_gemini" not in topo_h["regions"]["prefrontal"]["nodes"]
+        assert "minimax" not in topo_h["regions"]["prefrontal"]["nodes"]
+
+    # 1c) Smart mode NEVER auto-triggers council even on very long multi-keyword prompts; explicit lock does
+    topo_no_auto_council = bt.plan_brain_topology(
+        prompt="请多视角会诊、挑刺、辩论、全面重构系统架构并进行跨文档循证综述：" + "A" * 300,
+        effective_mode="swarm",
+        local_only_locked=False,
+        available_local_nodes=["local_mlx"],
+        available_cloud_nodes=full_cloud_pool,
+        has_attachments=True,
+        has_notebook_sources=True,
+        config_override={"mode": "auto"},
+    )
+    assert topo_no_auto_council["topology_mode"] == "hybrid_dual"
+    assert len(topo_no_auto_council["regions"]["prefrontal"]["nodes"]) == 2
+
+    topo_locked_council = bt.plan_brain_topology(
+        prompt="深度多脑区讨论",
+        effective_mode="swarm",
+        local_only_locked=False,
+        available_local_nodes=["local_mlx"],
+        available_cloud_nodes=full_cloud_pool,
+        config_override={"mode": "council"},
+    )
+    assert topo_locked_council["topology_mode"] == "council"
+
+    # 2a) Default routing weights prioritize cf_opus & cf_astra, demote vertex_gemini & minimax
+    sw = evo.DEFAULT_RULES["synapse_weights"]
+    assert sw["contract->cf_opus"] > sw["contract->deepseek"] > sw["contract->vertex_gemini"] > sw["contract->minimax"]
+    assert sw["contract->cf_astra"] > sw["contract->vertex_gemini"]
+    assert KernelSettings().node_timeout_sec == 120.0
+
+    # 2b) Cloud nodes default to max_tokens=16384 and read timeout=120s (even with legacy 60s settings for cf_opus/cf_astra)
+    assert da.DEFAULT_CLOUD_MAX_TOKENS == 16384
+    assert da.DEFAULT_CLOUD_TIMEOUT_SEC == 120.0
+    assert da.DoctorsAdapter._build_vertex_gemini_payload("hi", "sys")["generationConfig"]["maxOutputTokens"] == 16384
+    assert da.DoctorsAdapter._build_vertex_claude_payload("hi", "sys")["max_tokens"] == 16384
+
+    captured_oai = {}
+    class FakeOaiResp:
+        status_code = 200
+        text = '{"choices":[{"message":{"content":"<html>ok</html>"}}],"usage":{"total_tokens":42}}'
+        def json(self):
+            return json.loads(self.text)
+
+    class FakeOaiClient:
+        def __init__(self, **kwargs):
+            captured_oai["timeout"] = kwargs.get("timeout")
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def post(self, url, headers=None, json=None):
+            captured_oai["url"] = url
+            captured_oai["json"] = json
+            return FakeOaiResp()
+
+    cf_opus_spec = ComputeNodeSpec(
+        id="cf_opus",
+        display_name="Cloudflare Opus 5.6",
+        provider_type="openai_compat",
+        base_url="https://cf.example.com/v1",
+        model_id="claude-opus-5-6",
+        api_key_env="CF_TEST_KEY",
+    )
+    cf_astra_spec = ComputeNodeSpec(
+        id="cf_astra",
+        display_name="Cloudflare GPT-6.3 Astra",
+        provider_type="openai_compat",
+        base_url="https://cf.example.com/v1",
+        model_id="gpt-6.3-astra",
+        api_key_env="CF_TEST_KEY",
+    )
+    monkeypatch.setenv("CF_TEST_KEY", "dummy-cf-key")
+    monkeypatch.setattr(da, "get_node_spec", lambda nid: cf_opus_spec if nid == "cf_opus" else (cf_astra_spec if nid == "cf_astra" else None))
+    monkeypatch.setattr(da.httpx, "AsyncClient", FakeOaiClient)
+
+    adapter = DoctorsAdapter()
+    oai_res = asyncio.run(
+        adapter.call_cloud_node(
+            node_id="cf_opus",
+            prompt="生成单文件 HTML",
+            system_prompt="sys",
+            settings=KernelSettings(node_timeout_sec=60.0),  # legacy 60s still upgraded to 120s for cf_opus
+        )
+    )
+    assert oai_res.ok
+    assert captured_oai["json"]["max_tokens"] == 16384
+    assert captured_oai["timeout"].read == 120.0
+
+    # 3) End-to-end hybrid_dual cf_opus -> cf_astra skips trailing local distill & blackboard concatenation
+    monkeypatch.setattr(billing, "BILLING_LEDGER_PATH", tmp_path / "billing_ledger.jsonl")
+    monkeypatch.setattr(orch, "get_node_spec", lambda nid: cf_opus_spec if nid == "cf_opus" else (cf_astra_spec if nid == "cf_astra" else None))
+    monkeypatch.setattr(
+        reg,
+        "list_registry_nodes",
+        lambda: [
+            ComputeNodeSpec(id="local_mlx", display_name="MLX", provider_type="mlx_local", model_id="gemma-4"),
+            cf_opus_spec,
+            cf_astra_spec,
+            ComputeNodeSpec(id="deepseek", display_name="DeepSeek", provider_type="doctors_py", model_id="deepseek-chat"),
+            ComputeNodeSpec(id="vertex_gemini", display_name="Vertex Gemini", provider_type="vertex_ai", model_id="gemini-helium"),
+            ComputeNodeSpec(id="minimax", display_name="MiniMax", provider_type="doctors_py", model_id="MiniMax-Text-01"),
+        ],
+    )
+    monkeypatch.setattr(
+        "kernel.router.list_registry_nodes",
+        lambda: [
+            ComputeNodeSpec(id="local_mlx", display_name="MLX", provider_type="mlx_local", model_id="gemma-4"),
+            cf_opus_spec,
+            cf_astra_spec,
+            ComputeNodeSpec(id="deepseek", display_name="DeepSeek", provider_type="doctors_py", model_id="deepseek-chat"),
+            ComputeNodeSpec(id="vertex_gemini", display_name="Vertex Gemini", provider_type="vertex_ai", model_id="gemini-helium"),
+            ComputeNodeSpec(id="minimax", display_name="MiniMax", provider_type="doctors_py", model_id="MiniMax-Text-01"),
+        ],
+    )
+
+    e2e_adapter = DoctorsAdapter()
+    local_called = {"count": 0}
+    cloud_seq: List[str] = []
+
+    async def fail_if_local_called(*args, **kwargs):
+        local_called["count"] += 1
+        return NodeCallResult(node_id="local_mlx", content="不应被调用的本地蒸馏", latency_ms=10, cost_cny=0.0, ok=True)
+
+    async def fake_flagship_cloud(node_id, prompt, system_prompt, settings, **kwargs):
+        cloud_seq.append(node_id)
+        if node_id == "cf_opus":
+            return NodeCallResult(
+                node_id="cf_opus",
+                content="```html\n<!doctype html><html><body>Opus初稿</body></html>\n```",
+                latency_ms=30,
+                tokens_est=400,
+                cost_cny=0.01,
+                ok=True,
+            )
+        return NodeCallResult(
+            node_id=node_id,
+            content="```html\n<!doctype html><html><body>Astra终审完整成品</body></html>\n```",
+            latency_ms=35,
+            tokens_est=420,
+            cost_cny=0.01,
+            ok=True,
+        )
+
+    monkeypatch.setattr(e2e_adapter, "call_local_mlx", fail_if_local_called)
+    monkeypatch.setattr(e2e_adapter, "call_cloud_node", fake_flagship_cloud)
+
+    r_e2e = SwarmRouter(
+        adapter=e2e_adapter,
+        plugins=PluginRegistry(),
+        sessions=SessionMemoryStore(db_path=tmp_path / "e2e_sessions.db"),
+    )
+
+    async def _run_e2e():
+        evts = []
+        async for ev in r_e2e.stream_task(
+            prompt="用 Live Canvas 帮我写一个单文件 HTML 心电监测仪",
+            mode="auto",
+            settings_override=KernelSettings(
+                enabled_nodes={
+                    "local_mlx": True,
+                    "cf_opus": True,
+                    "cf_astra": True,
+                    "deepseek": True,
+                    "vertex_gemini": True,
+                    "minimax": True,
+                }
+            ),
+            session_id="sess_flagship_e2e",
+        ):
+            evts.append(ev)
+        return evts
+
+    evts = asyncio.run(_run_e2e())
+    assert cloud_seq == ["cf_opus", "cf_astra"]  # Strictly 2-node serial cf_opus -> cf_astra!
+    assert local_called["count"] == 0  # Zero redundant local distill or blackboard synthesis!
+    fin = next(e["data"] for e in evts if e["event"] == "final_artifact")
+    assert "Astra终审完整成品" in fin["markdown"]
+    assert "本地蒸馏提纯" not in fin["markdown"]
+    assert "共享黑板讨论汇总" not in fin["markdown"]
+
 

@@ -149,32 +149,121 @@ def get_node_health_snapshot() -> Dict[str, Any]:
     return out
 
 
+# Flagship & role-tiered cloud routing priorities
+PRIMARY_GEN_PRIORITY: Tuple[str, ...] = (
+    "cf_opus",
+    "vertex_claude_opus",
+    "vertex_claude_sonnet",
+    "cf_astra",
+    "deepseek",
+    "kimi",
+    "mistral",
+    "vertex_gemini",
+    "mimo",
+    "minimax",
+)
+
+L2_CRITIC_PRIORITY: Tuple[str, ...] = (
+    "cf_astra",
+    "cf_opus",
+    "vertex_claude_opus",
+    "vertex_claude_sonnet",
+    "deepseek",
+    "kimi",
+    "mistral",
+    "vertex_gemini",
+    "mimo",
+    "minimax",
+)
+
+REFLEX_SOLO_PRIORITY: Tuple[str, ...] = (
+    "deepseek",
+    "vertex_gemini",
+    "mimo",
+    "minimax",
+    "cf_opus",
+    "cf_astra",
+    "kimi",
+    "mistral",
+    "vertex_claude_sonnet",
+    "vertex_claude_opus",
+)
+
+# Backup / low-cost solo nodes: NOT pulled into every dual-brain consultation by default
+BACKUP_SOLO_NODES = frozenset({"vertex_gemini", "minimax"})
+
+
+def _classify_flagship_alias(node_id: str) -> Optional[str]:
+    """Identify Cloudflare flagship roles by canonical ID or registry spec metadata."""
+    low = (node_id or "").strip().lower()
+    if low == "cf_opus":
+        return "cf_opus"
+    if low == "cf_astra":
+        return "cf_astra"
+    try:
+        from kernel.registry import get_node_spec
+
+        spec = get_node_spec(node_id)
+        if spec:
+            hay = f"{spec.id} {spec.display_name} {spec.model_id}".lower()
+            if "astra" in hay or "gpt-6.3" in hay or "gpt6.3" in hay:
+                return "cf_astra"
+            if ("cloudflare" in hay or low.startswith("cf_")) and "opus" in hay:
+                return "cf_opus"
+    except Exception:
+        pass
+    return None
+
+
 def _estimate_task_complexity(
     prompt: str,
     has_attachments: bool,
     has_notebook_sources: bool,
     effective_mode: str,
 ) -> Literal["light", "medium", "heavy"]:
+    """Classify task complexity for dynamic brain triage.
+
+    - Ordinary Q&A, short text rewrites, and basic concept queries -> `light` (forces `reflex`).
+    - Complex mechanism reviews, long literature analysis, Live Canvas single-file code gen,
+      mounted attachments/notebook sources, or long multi-part briefs -> `medium` / `heavy`
+      (routes to `hybrid_dual` in auto mode; NEVER auto-escalates to `council`).
+    """
     p = (prompt or "").strip()
     low = p.lower()
-    council_kw = (
-        "挑刺", "会诊", "审稿", "多视角", "辩论", "盲跑", "多模型", "交叉验证",
-        "系统架构", "全面重构", "综述", "押题", "长文整合", "跨文档", "多源",
-        "architecture", "benchmark", "comprehensive", "peer review", "debate", "critique", "council",
+
+    complex_kw = (
+        # Complex mechanism review & adversarial critique
+        "挑刺", "会诊", "审稿", "多视角", "辩论", "盲跑", "多模型", "交叉验证", "复核",
+        "机制", "通路", "分子机制", "病理生理", "临床试验", "混杂偏倚", "样本量", "meta分析", "rct",
+        "系统架构", "全面重构", "综述", "文献综述", "文献分析", "长文献", "长文整合", "跨文档", "多源", "循证",
+        "architecture", "benchmark", "comprehensive", "peer review", "debate", "critique", "council", "mechanism",
+        # Live Canvas / single-file HTML / rich interactive code generation
+        "live canvas", "canvas", "单文件", "单文件html", "单文件代码", "html", "网页应用", "交互演示",
+        "可视化", "仪表盘", "dashboard", "小游戏", "前端页面", "svg动画", "three.js", "echarts",
     )
-    if effective_mode == "chat":
+
+    if has_attachments or has_notebook_sources:
+        return "heavy" if (has_attachments and has_notebook_sources) or len(p) >= 220 else "medium"
+
+    if any(k in low for k in complex_kw):
+        return "heavy" if len(p) >= 220 else "medium"
+
+    if len(p) >= 220:
+        return "heavy"
+
+    # Ordinary Q&A, short text rewrite, basic concept query -> strictly `light` (forces `reflex`)
+    if effective_mode in ("chat", "auto"):
         return "light"
-    if effective_mode == "swarm":
-        if (
-            len(p) >= 260
-            or (has_attachments and has_notebook_sources)
-            or any(k in low for k in council_kw)
-        ):
-            return "heavy"
-        if has_attachments or has_notebook_sources or len(p) >= 160:
-            return "medium"
-        return "medium"
-    return "light"
+
+    # Even when effective_mode == "swarm", explicit simple Q&A / rewrite / concept queries stay `light` (`reflex`)
+    short_simple_cues = (
+        "改写", "润色", "翻译", "解释", "什么是", "什么叫", "简介", "定义",
+        "区别", "举个例子", "小脚本", "你好", "谢谢", "是谁", "含义",
+    )
+    if len(p) < 120 and any(k in low for k in short_simple_cues):
+        return "light"
+
+    return "medium"
 
 
 def _rank_cloud_nodes(
@@ -182,31 +271,71 @@ def _rank_cloud_nodes(
     *,
     has_attachments: bool = False,
     has_notebook_sources: bool = False,
+    role: Literal["gen", "critic", "reflex"] = "gen",
+    prefer_nodes: Optional[List[str]] = None,
 ) -> List[str]:
-    """Order cloud nodes so healthy nodes come first and Vertex AI multimodal/long-context nodes are scheduled cleanly."""
+    """Order cloud nodes by health (non-cooldown first) and role-specific flagship priority."""
     if not available_cloud_nodes:
         return []
-    try:
-        from kernel.registry import get_node_spec
-    except Exception:
-        get_node_spec = None  # type: ignore
+    if role == "critic":
+        table = L2_CRITIC_PRIORITY
+    elif role == "reflex":
+        table = REFLEX_SOLO_PRIORITY
+    else:
+        table = PRIMARY_GEN_PRIORITY
+    rank_map = {nid: idx for idx, nid in enumerate(table)}
+    pref_set = set(prefer_nodes or [])
 
-    def _score(idx_nid: Tuple[int, str]) -> Tuple[int, int, int]:
+    def _score(idx_nid: Tuple[int, str]) -> Tuple[int, int, int, int, int]:
         idx, nid = idx_nid
         in_cd, _ = is_node_in_cooldown(nid)
         cd_pen = 1 if in_cd else 0
-        priority = 0
-        if get_node_spec is not None and (has_attachments or has_notebook_sources):
-            spec = get_node_spec(nid)
-            if spec and spec.provider_type == "vertex_ai":
-                tags = set(spec.role_tags or [])
-                if has_attachments and ("multimodal" in tags or "gemini" in tags):
-                    priority = -2
-                elif has_notebook_sources and ("long_context" in tags or "vertex" in tags):
-                    priority = -1
-        return (cd_pen, priority, idx)
+        pref_pen = 0 if nid in pref_set else 1
+        alias = _classify_flagship_alias(nid)
+        canonical = alias or nid
+        # Demote backup solo nodes (vertex_gemini, minimax) during dual-brain gen/critic selection
+        backup_pen = 1 if (role in ("gen", "critic") and canonical in BACKUP_SOLO_NODES and nid not in pref_set) else 0
+        role_rank = rank_map.get(canonical, 50)
+        return (cd_pen, pref_pen, backup_pen, role_rank, idx)
 
-    return [nid for _, nid in sorted(enumerate(available_cloud_nodes), key=_score)]
+    return [nid for _, nid in sorted(enumerate(dict.fromkeys(available_cloud_nodes)), key=_score)]
+
+
+def pick_dual_cloud_chain(
+    available_cloud_nodes: List[str],
+    *,
+    prefer_nodes: Optional[List[str]] = None,
+    has_attachments: bool = False,
+    has_notebook_sources: bool = False,
+) -> List[str]:
+    """Pick strictly at most 2 cloud nodes in serial `[L1_gen, L2_critic]` order.
+
+    Default flagship chain when available: `cf_opus` (draft/code) -> `cf_astra` (adversarial final review).
+    Backup/low-cost nodes (`vertex_gemini`, `minimax`) are only used if higher-priority nodes are unavailable
+    or explicitly requested.
+    """
+    gen_ranked = _rank_cloud_nodes(
+        available_cloud_nodes,
+        has_attachments=has_attachments,
+        has_notebook_sources=has_notebook_sources,
+        role="gen",
+        prefer_nodes=prefer_nodes,
+    )
+    if not gen_ranked:
+        return []
+    l1_gen = gen_ranked[0]
+    if len(gen_ranked) == 1:
+        return [l1_gen]
+
+    critic_ranked = _rank_cloud_nodes(
+        available_cloud_nodes,
+        has_attachments=has_attachments,
+        has_notebook_sources=has_notebook_sources,
+        role="critic",
+        prefer_nodes=prefer_nodes,
+    )
+    l2_critic = next((n for n in critic_ranked if n != l1_gen), None)
+    return [l1_gen, l2_critic] if l2_critic else [l1_gen]
 
 
 def plan_brain_topology(
@@ -224,12 +353,20 @@ def plan_brain_topology(
     sensory_notes: Optional[List[str]] = None,
     config_override: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Deterministic Brainstem Pacemaker: select active brain topology for this turn."""
+    """Deterministic Brainstem Pacemaker: select active brain topology for this turn.
+
+    Default smart-mode (`auto`) triage:
+    - Ordinary Q&A / short rewrite / basic concept query -> `reflex` (strictly 1 node, e.g. DeepSeek / Vertex Gemini).
+    - Complex mechanism review / long literature / Live Canvas single-file code -> `hybrid_dual`
+      (strictly at most 2 serial cloud nodes: `cf_opus` -> `cf_astra`).
+    - `council` is STRICTLY forbidden in `auto` mode unless manually locked by the user in top panel.
+    """
     cfg = dict(load_brain_topology_config())
     if config_override:
         cfg.update(config_override)
 
     dirs = order_directives or {}
+    prefer_nodes = list(dirs.get("prefer_nodes") or [])
     requested_brain_mode: str = str(cfg.get("mode") or "auto")
     conductor_local = str(cfg.get("conductor_node") or "local_mlx")
     hands_local = str(cfg.get("hands_node") or conductor_local or "local_mlx")
@@ -242,17 +379,33 @@ def plan_brain_topology(
 
     local_cooldown, cooldown_reason = is_node_in_cooldown(conductor_local)
     hands_cooldown, _ = is_node_in_cooldown(hands_local)
-    ranked_cloud = _rank_cloud_nodes(
+    ranked_cloud_gen = _rank_cloud_nodes(
         available_cloud_nodes,
+        has_attachments=has_attachments,
+        has_notebook_sources=has_notebook_sources,
+        role="gen",
+        prefer_nodes=prefer_nodes,
+    )
+    ranked_cloud_reflex = _rank_cloud_nodes(
+        available_cloud_nodes,
+        has_attachments=has_attachments,
+        has_notebook_sources=has_notebook_sources,
+        role="reflex",
+        prefer_nodes=prefer_nodes,
+    )
+    dual_cloud_chain = pick_dual_cloud_chain(
+        available_cloud_nodes,
+        prefer_nodes=prefer_nodes,
         has_attachments=has_attachments,
         has_notebook_sources=has_notebook_sources,
     )
 
     # Forced air-gapped local mode
-    if local_only_locked or requested_brain_mode == "local_offline" or not ranked_cloud:
+    if local_only_locked or requested_brain_mode == "local_offline" or not ranked_cloud_gen:
         topo_mode = "local_offline"
         label = "纯本地离线闭环"
         prefrontal_nodes = [conductor_local]
+        dual_cloud_chain = []
         failover_used = False
         reason = (
             "BBB local_only 物理断网保护"
@@ -267,12 +420,13 @@ def plan_brain_topology(
             effective_mode=effective_mode,
         )
         if requested_brain_mode != "auto":
+            # Only explicit top-panel lock can enter `council` (or force `reflex` / `hybrid_dual`)
             topo_mode = requested_brain_mode
-        elif effective_mode == "chat" and complexity == "light":
+        elif complexity == "light":
             topo_mode = "reflex"
-        elif complexity == "heavy" or dirs.get("prefer_discussion") or dirs.get("require_critique"):
-            topo_mode = "council"
         else:
+            # Smart mode (`auto`) STRICTLY caps complex tasks to `hybrid_dual` (max 2 cloud nodes serial);
+            # NEVER auto-triggers 4~8 node `council`.
             topo_mode = "hybrid_dual"
 
         failover_used = False
@@ -282,12 +436,12 @@ def plan_brain_topology(
                 prefrontal_nodes = [conductor_local]
                 reason = "遵循核心指令：简单任务走本地快速脑区（¥0）"
             elif local_cooldown:
-                prefrontal_nodes = ranked_cloud[:1]
+                prefrontal_nodes = ranked_cloud_reflex[:1]
                 failover_used = True
-                reason = f"本地脑区处于冷静期（{cooldown_reason}），自动切云端轻拍"
+                reason = f"本地脑区处于冷静期（{cooldown_reason}），自动切云端单核轻拍"
             else:
-                prefrontal_nodes = ranked_cloud[:1] or [conductor_local]
-                reason = "轻量任务单核直出，最低延迟"
+                prefrontal_nodes = ranked_cloud_reflex[:1] or [conductor_local]
+                reason = "普通问答/短改写/基础概念查询：强制单核轻拍直出，最低延迟"
         elif topo_mode == "council":
             label = "深度协奏委员会（Brain Council）"
             prefrontal_nodes = []
@@ -295,24 +449,23 @@ def plan_brain_topology(
                 prefrontal_nodes.append(conductor_local)
             else:
                 failover_used = bool(local_cooldown)
-            for cn in ranked_cloud[:2]:
+            for cn in ranked_cloud_gen[:3]:
                 if cn not in prefrontal_nodes:
                     prefrontal_nodes.append(cn)
             reason = (
-                f"复杂任务启用多脑区协奏（本地冷静期已自动降权：{cooldown_reason}）"
+                f"用户已手动锁定委员会模式（本地冷静期已降权：{cooldown_reason}）"
                 if failover_used
-                else "复杂任务启用多脑区深度协奏（本地记忆/隐私 + 云端推理/挑刺）"
+                else "用户已手动锁定顶部委员会模式，启用多脑区深度协奏"
             )
         else:
             topo_mode = "hybrid_dual"
-            label = "异构双脑协奏（Fast-Slow）"
+            label = "异构双脑串联（Hybrid Dual）"
+            prefrontal_nodes = list(dual_cloud_chain[:2])
             if local_cooldown:
-                prefrontal_nodes = ranked_cloud[:2]
                 failover_used = True
-                reason = f"本地主脑刚超时（{cooldown_reason}），已由云端双脑无缝接力，避免再次干等 90s"
+                reason = f"本地脑区处于冷静期（{cooldown_reason}），云端双旗舰串联无缝接力（{' → '.join(prefrontal_nodes)}）"
             else:
-                prefrontal_nodes = [conductor_local, *ranked_cloud[:1]]
-                reason = "本地感知/海马体零成本前置 + 本地/云端异构双脑协同"
+                reason = f"复杂审稿/长文献/代码任务：异构双脑串联直出（{' → '.join(prefrontal_nodes)}），禁止过度会诊"
 
     sensory_active = list(sensory_notes or [])
     if not sensory_active:
@@ -338,7 +491,7 @@ def plan_brain_topology(
     # Skip redundant pre-L1 local contract_lock whenever cloud nodes are online (eliminates 30-45s
     # hidden overhead before L1 starts), or when local is in cooldown / reflex mode.
     skip_local_contract_lock = (
-        bool(ranked_cloud)
+        bool(ranked_cloud_gen)
         or local_cooldown
         or topo_mode == "reflex"
         or (len((prompt or "").strip()) >= 140 and (has_attachments or has_notebook_sources))
@@ -348,7 +501,9 @@ def plan_brain_topology(
     # rely on deterministic chunked retrieval instead!
     skip_mlx_compression = True
 
-    prefrontal_str = " + ".join(prefrontal_nodes) if prefrontal_nodes else "fallback"
+    prefrontal_str = " → ".join(prefrontal_nodes) if topo_mode == "hybrid_dual" else (
+        " + ".join(prefrontal_nodes) if prefrontal_nodes else "fallback"
+    )
     path_summary = (
         f"感知: {' / '.join(sensory_active[:2])} → "
         f"海马体: {'+'.join(hippo_active)} → "
@@ -365,6 +520,7 @@ def plan_brain_topology(
         "cooldown_reason": cooldown_reason,
         "conductor_node": conductor_local,
         "hands_node": hands_local,
+        "dual_cloud_chain": dual_cloud_chain[:2],
         "skip_local_contract_lock": skip_local_contract_lock,
         "skip_local_vlm": skip_local_vlm,
         "skip_mlx_compression": skip_mlx_compression,

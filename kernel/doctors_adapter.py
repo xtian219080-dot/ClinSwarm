@@ -50,6 +50,8 @@ logger = logging.getLogger("helix.luma.adapter")
 
 VERTEX_TOKEN_TTL_SEC = 50 * 60  # 50-minute in-memory Bearer token cache
 VERTEX_ANTHROPIC_VERSION = "vertex-2023-10-16"
+DEFAULT_CLOUD_MAX_TOKENS = 16384
+DEFAULT_CLOUD_TIMEOUT_SEC = 120.0
 
 # Extra binary search paths for macOS GUI launches where Homebrew / Cloud SDK aren't on PATH
 GCLOUD_SEARCH_CANDIDATES = (
@@ -787,6 +789,7 @@ class DoctorsAdapter:
         history_messages: Optional[List[Dict[str, str]]] = None,
         images: Optional[List[Dict[str, str]]] = None,
         documents: Optional[List[Dict[str, str]]] = None,
+        max_tokens: Optional[int] = None,
     ) -> NodeCallResult:
         """Dispatch to cloud model via `vertex_ai`, `openai_compat`, or `doctors.py:call_doctor` with strict BBB check."""
         # Hard BBB enforcement right before leaving the process
@@ -809,7 +812,20 @@ class DoctorsAdapter:
 
         spec = get_node_spec(node_id)
         t0 = time.perf_counter()
-        timeout = timeout_sec or settings.node_timeout_sec
+        effective_max_tokens = (
+            int(max_tokens)
+            if (max_tokens is not None and int(max_tokens) > 0)
+            else DEFAULT_CLOUD_MAX_TOKENS
+        )
+        if timeout_sec is not None:
+            timeout = float(timeout_sec)
+        else:
+            base_timeout = float(getattr(settings, "node_timeout_sec", DEFAULT_CLOUD_TIMEOUT_SEC) or DEFAULT_CLOUD_TIMEOUT_SEC)
+            nid_low = (node_id or "").strip().lower()
+            is_cf_flagship = nid_low in ("cf_opus", "cf_astra") or (
+                spec is not None and any(k in f"{spec.display_name} {spec.model_id}".lower() for k in ("astra", "gpt-6.3", "opus"))
+            )
+            timeout = max(base_timeout, DEFAULT_CLOUD_TIMEOUT_SEC) if is_cf_flagship else base_timeout
 
         # Path 0: Native Google Cloud Vertex AI (Gemini generateContent / Claude rawPredict)
         if spec and spec.provider_type == "vertex_ai":
@@ -822,19 +838,32 @@ class DoctorsAdapter:
                 history_messages=safe_history,
                 images=images,
                 documents=documents,
+                max_tokens=effective_max_tokens,
             )
 
         # Path 1: Custom OpenAI-compatible provider registered in models_registry.json
         if spec and spec.provider_type == "openai_compat":
             return await self._call_openai_compat(
-                spec, safe_prompt, safe_sys, timeout, history_messages=safe_history, images=images
+                spec,
+                safe_prompt,
+                safe_sys,
+                timeout,
+                history_messages=safe_history,
+                images=images,
+                max_tokens=effective_max_tokens,
             )
 
         # Path 2: Local `doctors.py:call_doctor`
         if self.doctors_available and self._call_doctor_fn is not None:
             try:
                 ok_flag, text, usage = await asyncio.wait_for(
-                    self._invoke_call_doctor(node_id, safe_prompt, safe_sys, history_messages=safe_history),
+                    self._invoke_call_doctor(
+                        node_id,
+                        safe_prompt,
+                        safe_sys,
+                        history_messages=safe_history,
+                        max_tokens=effective_max_tokens,
+                    ),
                     timeout=timeout,
                 )
                 latency = int((time.perf_counter() - t0) * 1000)
@@ -936,6 +965,7 @@ class DoctorsAdapter:
         timeout: float,
         history_messages: Optional[List[Dict[str, str]]] = None,
         images: Optional[List[Dict[str, str]]] = None,
+        max_tokens: Optional[int] = None,
     ) -> NodeCallResult:
         t0 = time.perf_counter()
         api_key = resolve_api_key(spec.api_key_env)
@@ -969,16 +999,26 @@ class DoctorsAdapter:
         else:
             messages.append({"role": "user", "content": prompt})
 
+        effective_max_tokens = (
+            int(max_tokens)
+            if (max_tokens is not None and int(max_tokens) > 0)
+            else DEFAULT_CLOUD_MAX_TOKENS
+        )
+        effective_read_timeout = float(timeout or DEFAULT_CLOUD_TIMEOUT_SEC)
+        http_timeout = httpx.Timeout(connect=15.0, read=effective_read_timeout, write=30.0, pool=15.0)
+        payload: Dict[str, Any] = {
+            "model": spec.model_id,
+            "messages": messages,
+            "temperature": 0.4,
+            "max_tokens": effective_max_tokens,
+        }
+
         try:
-            async with httpx.AsyncClient(timeout=timeout) as client:
+            async with httpx.AsyncClient(timeout=http_timeout) as client:
                 resp = await client.post(
                     url,
                     headers={"Authorization": f"Bearer {api_key}"},
-                    json={
-                        "model": spec.model_id,
-                        "messages": messages,
-                        "temperature": 0.4,
-                    },
+                    json=payload,
                 )
                 # Graceful fallback to text-only if cloud endpoint rejects multimodal image blocks
                 if resp.status_code in (400, 422) and valid_images:
@@ -990,7 +1030,21 @@ class DoctorsAdapter:
                             "model": spec.model_id,
                             "messages": text_messages,
                             "temperature": 0.4,
+                            "max_tokens": effective_max_tokens,
                         },
+                    )
+                # Graceful fallback if a legacy gateway caps max_tokens below 16384
+                if (
+                    resp.status_code in (400, 422)
+                    and effective_max_tokens > 8192
+                    and "max_tokens" in (resp.text or "").lower()
+                ):
+                    retry_payload = dict(payload)
+                    retry_payload["max_tokens"] = 8192
+                    resp = await client.post(
+                        url,
+                        headers={"Authorization": f"Bearer {api_key}"},
+                        json=retry_payload,
                     )
                 latency = int((time.perf_counter() - t0) * 1000)
                 if resp.status_code != 200:
@@ -1037,7 +1091,7 @@ class DoctorsAdapter:
             lat = int((time.perf_counter() - t0) * 1000)
             try:
                 from kernel.brain_topology import record_node_health
-                record_node_health(spec.id, ok=False, latency_ms=lat, error=f"自定义节点超时 (>{timeout:.0f}s)")
+                record_node_health(spec.id, ok=False, latency_ms=lat, error=f"自定义节点超时 (>{effective_read_timeout:.0f}s)")
             except Exception:
                 pass
             return NodeCallResult(
@@ -1047,7 +1101,7 @@ class DoctorsAdapter:
                 cost_cny=0.0,
                 ok=False,
                 degraded=True,
-                error=f"自定义节点超时 (>{timeout:.0f}s)",
+                error=f"自定义节点超时 (>{effective_read_timeout:.0f}s)",
                 model_used=spec.model_id,
             )
         except Exception as exc:
@@ -1064,8 +1118,12 @@ class DoctorsAdapter:
 
     @staticmethod
     def _build_vertex_httpx_kwargs(timeout: float, settings: Optional[KernelSettings]) -> Dict[str, Any]:
-        """Build httpx.AsyncClient kwargs with trust_env=True and optional explicit proxy."""
-        kw: Dict[str, Any] = {"timeout": timeout, "trust_env": True}
+        """Build httpx.AsyncClient kwargs with trust_env=True, explicit read timeout, and optional proxy."""
+        read_t = float(timeout or DEFAULT_CLOUD_TIMEOUT_SEC)
+        kw: Dict[str, Any] = {
+            "timeout": httpx.Timeout(connect=15.0, read=read_t, write=30.0, pool=15.0),
+            "trust_env": True,
+        }
         proxy_url = str(getattr(settings, "vertex_proxy_url", "") or "").strip()
         if proxy_url:
             kw["proxy"] = proxy_url
@@ -1115,8 +1173,8 @@ class DoctorsAdapter:
         contents.append({"role": "user", "parts": user_parts})
 
         # Ensure thinking-enabled Gemini models (e.g. gemini-helium) always have >=512 tokens
-        # for internal thoughts + visible answer text.
-        out_tokens = max(512, int(max_tokens)) if (max_tokens is not None and max_tokens > 0) else 8192
+        # and default to 16384 for untruncated long-form / HTML outputs.
+        out_tokens = max(512, int(max_tokens)) if (max_tokens is not None and max_tokens > 0) else DEFAULT_CLOUD_MAX_TOKENS
         gen_cfg: Dict[str, Any] = {
             "temperature": 0.4,
             "maxOutputTokens": out_tokens,
@@ -1199,7 +1257,7 @@ class DoctorsAdapter:
 
         body: Dict[str, Any] = {
             "anthropic_version": VERTEX_ANTHROPIC_VERSION,
-            "max_tokens": max(256, int(max_tokens or 4096)),
+            "max_tokens": max(256, int(max_tokens or DEFAULT_CLOUD_MAX_TOKENS)),
             "temperature": 0.4,
             "messages": messages,
         }
@@ -1474,6 +1532,7 @@ class DoctorsAdapter:
         prompt: str,
         system_prompt: str,
         history_messages: Optional[List[Dict[str, str]]] = None,
+        max_tokens: Optional[int] = None,
     ) -> tuple[bool, str, Dict[str, Any]]:
         fn = self._call_doctor_fn
         assert fn is not None
@@ -1488,6 +1547,8 @@ class DoctorsAdapter:
 
         effective_prompt = prompt
         extra_kwargs: Dict[str, Any] = {}
+        if max_tokens is not None and ("max_tokens" in params or has_var_kw):
+            extra_kwargs["max_tokens"] = int(max_tokens)
         if history_messages:
             if "messages" in params or has_var_kw:
                 extra_kwargs["messages"] = full_messages
