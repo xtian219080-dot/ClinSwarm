@@ -9,12 +9,12 @@ from plugins.skydive_fogg.engine import SkydiveFoggEngine
 
 class SkydiveFoggPlugin:
     id = "skydive_fogg"
-    name = "深潜奏鸣 · Skydive & Fogg Studio"
+    name = "Skydive · 心流起搏"
     type = "ui"
     meta = {
         "icon": "waves",
-        "badge": "自由调双时长 · QQ音乐联动 · 一键备忘录 · 苹果日历",
-        "description": "全屏毛玻璃深潜伴学舱：2min 试学无感滑行至 25min 番茄钟（双时长自由调控）、本机 QQ音乐曲目读取与切歌/暂停、一键打开 Mac 备忘录记杂念、福格微习惯与 .ics 苹果日历导出。",
+        "badge": "起搏→心流→舒张 · QQ音乐 · 备忘录 · 苹果日历",
+        "description": "极简毛玻璃深潜专注模式：自由调控起搏与心流双时长、本机 QQ音乐曲目与切歌、一键打开 Mac 备忘录、福格日程与苹果日历 .ics 导出，并与 Angel Beats! 外观原生联动。",
         "version": "1.0.0",
         "hook_priority": 50,
     }

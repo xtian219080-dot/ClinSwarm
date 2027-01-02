@@ -9,12 +9,12 @@ from plugins.persona_aria.engine import PersonaAriaEngine
 
 class PersonaAriaPlugin:
     id = "persona_aria"
-    name = "声部人格 · Persona Aria"
+    name = "表型 · Phenotype"
     type = "kernel"
     meta = {
         "icon": "masks",
-        "badge": "项目 + 对话双层自定义人格",
-        "description": "支持在每个 Project 与每场独立对话中自由绑定或手写专属人格（如期末复习严师、立华奏、架构师），底层保持蜂群满血专业推理。",
+        "badge": "项目 + 对话双层自定义表型",
+        "description": "同一套蜂群基因在不同项目与对话中表达不同表型（如期末复习严师、立华奏、架构师），底层保持满血专业推理。",
         "version": "1.0.0",
         "hook_priority": 15,
         "hooks": ["on_before_cloud_prompt"],

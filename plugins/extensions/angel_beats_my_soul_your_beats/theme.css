@@ -497,3 +497,37 @@ html[data-theme="light"] body .atp-fill {
     animation: none !important;
   }
 }
+
+
+/* ==========================================================================
+   Angel Beats! × Skydive Synergy — Luminous Heartbeat Focus Bar
+   ========================================================================== */
+body.skydive-mode .skydive-bar {
+  border-color: rgba(125, 211, 252, 0.36);
+  box-shadow:
+    0 12px 34px -14px rgba(56, 189, 248, 0.38),
+    0 0 0 1px rgba(255, 255, 255, 0.14) inset;
+}
+html[data-theme="dark"] body.skydive-mode .skydive-bar {
+  background: linear-gradient(135deg, rgba(11, 18, 36, 0.86), rgba(18, 32, 62, 0.82));
+}
+html[data-theme="light"] body.skydive-mode .skydive-bar {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.90), rgba(240, 249, 255, 0.88));
+}
+body.skydive-mode .skydive-bar::after {
+  content: "";
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 0;
+  height: 1.5px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, #7DD3FC 35%, #FDA4AF 65%, transparent);
+  opacity: 0.72;
+  animation: abSkydivePulse 3.6s ease-in-out infinite;
+  pointer-events: none;
+}
+@keyframes abSkydivePulse {
+  0%, 100% { opacity: 0.32; transform: scaleX(0.92); }
+  50% { opacity: 0.85; transform: scaleX(1); }
+}

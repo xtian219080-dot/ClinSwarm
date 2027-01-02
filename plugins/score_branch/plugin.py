@@ -9,12 +9,12 @@ from plugins.score_branch.engine import ScoreBranchEngine
 
 class ScoreBranchPlugin:
     id = "score_branch"
-    name = "平行乐章 · Score Branch & Scalpel"
+    name = "树突分枝 · Dendrite"
     type = "kernel"
     meta = {
         "icon": "git-branch",
-        "badge": "对话分叉树 · 单轮静音手术刀 · 分支合流",
-        "description": "从任意历史轮次无损分叉出平行乐章、换模型对比重跑与分支合流；支持对过期/跑偏轮次一键静音，节省 Token 并保持注意力纯净。",
+        "badge": "对话分枝 · 单轮突触修剪",
+        "description": "从任意轮次无损拉出树突分枝并支持合流；对过期或跑偏轮次一键突触静音，节省 Token 并保持注意力纯净。",
         "version": "1.0.0",
         "hook_priority": 10,
         "hooks": ["on_before_cloud_prompt"],

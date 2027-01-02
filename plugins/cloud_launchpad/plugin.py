@@ -9,12 +9,12 @@ from plugins.cloud_launchpad.engine import CloudLaunchpadEngine
 
 class CloudLaunchpadPlugin:
     id = "cloud_launchpad"
-    name = "星云发射台 · Cloud Launchpad"
+    name = "云端释放 · Release"
     type = "ui"
     meta = {
         "icon": "rocket",
         "badge": "GitHub Pages · Google Drive · 每次自选",
-        "description": "将 Kanade 生成的 HTML 作品或 Markdown 笔记一键发布至 GitHub Pages（新建独立仓库 / 存入作品集仓库）或同步至 Google Drive，每次发射均由你自选去向。",
+        "description": "将生成的 HTML 作品或笔记一键释放至 GitHub Pages（独立仓库 / 作品集）或同步至 Google Drive，每次均由你自选去向。",
         "version": "1.0.0",
         "hook_priority": 55,
     }
