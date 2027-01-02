@@ -110,6 +110,92 @@ def _is_temperature_unsupported_error(resp_text: str) -> bool:
         )
     )
 
+
+_INVALID_LITERAL_TEXTS = frozenset({"none", "null", "undefined"})
+
+
+def is_valid_model_text(text: Any) -> bool:
+    """Return True iff `text` is a non-empty string and not a literal 'None'/'null' sentinel."""
+    if not isinstance(text, str):
+        return False
+    stripped = text.strip()
+    if not stripped:
+        return False
+    return stripped.lower() not in _INVALID_LITERAL_TEXTS
+
+
+def _extract_content_blocks(raw_content: Any) -> str:
+    """Safely extract text from string or Anthropic/multimodal list-of-blocks content.
+
+    NEVER converts `None` into the literal string `"None"`.
+    """
+    if raw_content is None:
+        return ""
+    if isinstance(raw_content, str):
+        return raw_content.strip()
+    if isinstance(raw_content, list):
+        parts: List[str] = []
+        for item in raw_content:
+            if isinstance(item, str):
+                s = item.strip()
+                if s:
+                    parts.append(s)
+            elif isinstance(item, dict):
+                btype = str(item.get("type") or "").strip().lower()
+                if btype in ("thinking", "reasoning", "redacted_thinking"):
+                    continue
+                txt = item.get("text")
+                if txt is None and isinstance(item.get("content"), str):
+                    txt = item.get("content")
+                if isinstance(txt, str) and txt.strip():
+                    parts.append(txt.strip())
+        return "\n".join(parts).strip()
+    return ""
+
+
+def extract_openai_message_text(
+    data: Any,
+    *,
+    node_id: str = "",
+) -> Tuple[str, str]:
+    """Extract clean assistant text from OpenAI-compat / Cloudflare / Anthropic JSON payload.
+
+    Returns `(clean_text, diagnostic_hint)`.
+    - Handles `content: null`, string `content`, and list-of-blocks `content`.
+    - Logs `reasoning_content` / `thinking` if `content` is empty without converting `None` to `"None"`.
+    """
+    if not isinstance(data, dict):
+        return "", f"unexpected_json_type={type(data).__name__}"
+
+    msg: Dict[str, Any] = {}
+    choices = data.get("choices")
+    if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+        raw_msg = choices[0].get("message")
+        if isinstance(raw_msg, dict):
+            msg = raw_msg
+        elif isinstance(choices[0].get("text"), str):
+            txt = (choices[0].get("text") or "").strip()
+            return (txt if is_valid_model_text(txt) else ""), ""
+
+    raw_content = msg.get("content") if msg else data.get("content")
+    text = _extract_content_blocks(raw_content)
+
+    # Check reasoning_content / thinking if main content is empty
+    reasoning = msg.get("reasoning_content") or msg.get("thinking") or data.get("reasoning_content") or ""
+    reasoning_hint = ""
+    if not is_valid_model_text(text):
+        if isinstance(reasoning, str) and reasoning.strip():
+            logger.warning(
+                "Node %s returned empty content with non-empty reasoning/thinking (%d chars): %s",
+                node_id or "unknown",
+                len(reasoning.strip()),
+                reasoning.strip()[:160],
+            )
+            reasoning_hint = f"reasoning_only({len(reasoning.strip())} chars)"
+        return "", reasoning_hint
+
+    return text, ""
+
 # Extra binary search paths for macOS GUI launches where Homebrew / Cloud SDK aren't on PATH
 GCLOUD_SEARCH_CANDIDATES = (
     "/opt/homebrew/bin/gcloud",
@@ -779,9 +865,29 @@ class DoctorsAdapter:
                             model_used=active_model,
                         )
                     data = resp.json()
-                    raw_text = str(data["choices"][0]["message"]["content"] or "")
+                    raw_text, diag_hint = extract_openai_message_text(data, node_id=node_id)
                     text = re.sub(r"<think>[\s\S]*?</think>", "", raw_text, flags=re.IGNORECASE).strip() or raw_text.strip()
                     latency = int((time.perf_counter() - t0) * 1000)
+                    if not is_valid_model_text(text):
+                        raw_body = (resp.text or json.dumps(data, ensure_ascii=False))[:400]
+                        err_detail = f"本地 MLX 返回空/无效内容 (HTTP {resp.status_code}{', ' + diag_hint if diag_hint else ''}): {raw_body}"
+                        logger.warning(err_detail)
+                        try:
+                            from kernel.brain_topology import record_node_health
+                            record_node_health(node_id, ok=False, latency_ms=latency, error=err_detail[:220])
+                        except Exception:
+                            pass
+                        return NodeCallResult(
+                            node_id=node_id,
+                            content="",
+                            latency_ms=latency,
+                            cost_cny=0.0,
+                            ok=False,
+                            degraded=True,
+                            error=err_detail,
+                            tokens_est=0,
+                            model_used=active_model,
+                        )
                     usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
                     tokens = int(usage.get("total_tokens") or max(1, (len(prompt) + len(text)) // 3))
                     try:
@@ -791,7 +897,7 @@ class DoctorsAdapter:
                         pass
                     return NodeCallResult(
                         node_id=node_id,
-                        content=str(text).strip(),
+                        content=text.strip(),
                         latency_ms=latency,
                         cost_cny=0.0,
                         ok=True,
@@ -862,9 +968,9 @@ class DoctorsAdapter:
         history_chars = 0
         if history_messages:
             for msg in history_messages:
-                role = str(msg.get("role", "")).strip()
-                raw_content = str(msg.get("content", "")).strip()
-                if role in ("user", "assistant") and raw_content:
+                role = (msg.get("role") or "").strip()
+                raw_content = _extract_content_blocks(msg.get("content"))
+                if role in ("user", "assistant") and is_valid_model_text(raw_content):
                     safe_c, _ = sanitize_for_cloud(raw_content, strict_reject=False)
                     assert_cloud_payload_clean(safe_c)
                     safe_history.append({"role": role, "content": safe_c})
@@ -1141,10 +1247,17 @@ class DoctorsAdapter:
                         json=retry_payload,
                     )
                 latency = int((time.perf_counter() - t0) * 1000)
+                raw_resp_text = ""
+                try:
+                    raw_resp_text = str(resp.text or "")
+                except Exception:
+                    raw_resp_text = ""
                 if resp.status_code != 200:
+                    err_detail = f"HTTP {resp.status_code}: {raw_resp_text[:400]}"
+                    logger.warning("Cloud node %s HTTP error: %s", spec.id, err_detail)
                     try:
                         from kernel.brain_topology import record_node_health
-                        record_node_health(spec.id, ok=False, latency_ms=latency, error=f"HTTP {resp.status_code}")
+                        record_node_health(spec.id, ok=False, latency_ms=latency, error=err_detail[:220])
                     except Exception:
                         pass
                     return NodeCallResult(
@@ -1154,11 +1267,53 @@ class DoctorsAdapter:
                         cost_cny=0.0,
                         ok=False,
                         degraded=True,
-                        error=f"HTTP {resp.status_code}: {resp.text[:180]}",
+                        error=err_detail,
                         model_used=spec.model_id,
                     )
-                data = resp.json()
-                text = str(data["choices"][0]["message"]["content"]).strip()
+                try:
+                    data = resp.json()
+                except Exception as parse_exc:
+                    err_detail = f"JSON解析异常 ({type(parse_exc).__name__}, HTTP {resp.status_code}): {parse_exc} | raw={raw_resp_text[:400]}"
+                    logger.warning("Cloud node %s JSON parse failed: %s", spec.id, err_detail)
+                    try:
+                        from kernel.brain_topology import record_node_health
+                        record_node_health(spec.id, ok=False, latency_ms=latency, error=err_detail[:220])
+                    except Exception:
+                        pass
+                    return NodeCallResult(
+                        node_id=spec.id,
+                        content="",
+                        latency_ms=latency,
+                        cost_cny=0.0,
+                        ok=False,
+                        degraded=True,
+                        error=err_detail,
+                        model_used=spec.model_id,
+                    )
+                text, diag_hint = extract_openai_message_text(data, node_id=spec.id)
+                if not is_valid_model_text(text):
+                    try:
+                        raw_body = (raw_resp_text or json.dumps(data, ensure_ascii=False))[:480]
+                    except Exception:
+                        raw_body = str(data)[:480]
+                    hint_part = f", {diag_hint}" if diag_hint else ""
+                    err_detail = f"空/无效响应 (HTTP {resp.status_code}{hint_part}): {raw_body}"
+                    logger.warning("Cloud node %s failed validity check: %s", spec.id, err_detail)
+                    try:
+                        from kernel.brain_topology import record_node_health
+                        record_node_health(spec.id, ok=False, latency_ms=latency, error=err_detail[:220])
+                    except Exception:
+                        pass
+                    return NodeCallResult(
+                        node_id=spec.id,
+                        content="",
+                        latency_ms=latency,
+                        cost_cny=0.0,
+                        ok=False,
+                        degraded=True,
+                        error=err_detail,
+                        model_used=spec.model_id,
+                    )
                 usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
                 tokens, cost = self._compute_usage_cost(
                     node_id=spec.id,
@@ -1181,11 +1336,13 @@ class DoctorsAdapter:
                     tokens_est=tokens,
                     model_used=spec.model_id,
                 )
-        except httpx.TimeoutException:
+        except httpx.TimeoutException as exc:
             lat = int((time.perf_counter() - t0) * 1000)
+            err_detail = f"TimeoutException (>{effective_read_timeout:.0f}s): {exc}"
+            logger.warning("Cloud node %s timeout: %s", spec.id, err_detail)
             try:
                 from kernel.brain_topology import record_node_health
-                record_node_health(spec.id, ok=False, latency_ms=lat, error=f"自定义节点超时 (>{effective_read_timeout:.0f}s)")
+                record_node_health(spec.id, ok=False, latency_ms=lat, error=err_detail[:220])
             except Exception:
                 pass
             return NodeCallResult(
@@ -1195,18 +1352,26 @@ class DoctorsAdapter:
                 cost_cny=0.0,
                 ok=False,
                 degraded=True,
-                error=f"自定义节点超时 (>{effective_read_timeout:.0f}s)",
+                error=err_detail,
                 model_used=spec.model_id,
             )
         except Exception as exc:
+            lat = int((time.perf_counter() - t0) * 1000)
+            err_detail = f"{type(exc).__name__}: {exc}"
+            logger.warning("Cloud node %s exception: %s", spec.id, err_detail)
+            try:
+                from kernel.brain_topology import record_node_health
+                record_node_health(spec.id, ok=False, latency_ms=lat, error=err_detail[:220])
+            except Exception:
+                pass
             return NodeCallResult(
                 node_id=spec.id,
                 content="",
-                latency_ms=int((time.perf_counter() - t0) * 1000),
+                latency_ms=lat,
                 cost_cny=0.0,
                 ok=False,
                 degraded=True,
-                error=f"{type(exc).__name__}: {exc}",
+                error=err_detail,
                 model_used=spec.model_id,
             )
 
@@ -1506,10 +1671,10 @@ class DoctorsAdapter:
                     cands = data.get("candidates") if isinstance(data.get("candidates"), list) else []
                     finish_reason = str((cands[0] or {}).get("finishReason") or "") if (cands and isinstance(cands[0], dict)) else ""
 
-                if not text:
-                    raw_snippet = json.dumps(data, ensure_ascii=False)[:200]
+                if not is_valid_model_text(text):
+                    raw_snippet = json.dumps(data, ensure_ascii=False)[:480]
                     err_detail = (
-                        f"Vertex 返回空内容 ({model_id}, finishReason={finish_reason or 'UNKNOWN'}): {raw_snippet}"
+                        f"Vertex 返回空/无效内容 (HTTP {resp.status_code}, {model_id}, finishReason={finish_reason or 'UNKNOWN'}): {raw_snippet}"
                     )
                     try:
                         from kernel.brain_topology import record_node_health
@@ -1683,28 +1848,29 @@ class DoctorsAdapter:
         else:
             res = await asyncio.to_thread(_sync_call)
 
+        def _finalize(ok_flag: bool, raw_val: Any, usage_obj: Any) -> Tuple[bool, str, Dict[str, Any]]:
+            txt = _extract_content_blocks(raw_val) if isinstance(raw_val, (str, list, type(None))) else str(raw_val).strip()
+            usage_dict = usage_obj if isinstance(usage_obj, dict) else {}
+            if not ok_flag or not is_valid_model_text(txt):
+                return (False, "", usage_dict)
+            return (True, txt, usage_dict)
+
         # Unpack (ok, text, usage) 3-tuple returned by doctors.py:call_doctor
         if isinstance(res, (tuple, list)):
             if len(res) >= 3:
-                ok_flag, raw_text, raw_usage = res[0], res[1], res[2]
-                return (
-                    bool(ok_flag),
-                    "" if raw_text is None else str(raw_text),
-                    raw_usage if isinstance(raw_usage, dict) else {},
-                )
+                return _finalize(bool(res[0]), res[1], res[2])
             if len(res) == 2:
-                return (bool(res[0]), "" if res[1] is None else str(res[1]), {})
+                return _finalize(bool(res[0]), res[1], {})
             if len(res) == 1:
-                return (True, "" if res[0] is None else str(res[0]), {})
+                return _finalize(True, res[0], {})
             return (False, "", {})
 
         if isinstance(res, dict):
             ok_flag = bool(res.get("ok", True))
             raw_text = res.get("content") if "content" in res else res.get("text", "")
-            raw_usage = res.get("usage") if isinstance(res.get("usage"), dict) else {}
-            return (ok_flag, "" if raw_text is None else str(raw_text), raw_usage)
+            return _finalize(ok_flag, raw_text, res.get("usage"))
 
-        return (True, "" if res is None else str(res), {})
+        return _finalize(True, res, {})
 
     def _build_sandbox_reply(self, node_id: str, prompt: str) -> str:
         role_map = {

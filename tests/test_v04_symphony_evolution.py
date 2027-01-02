@@ -343,3 +343,137 @@ def test_recursive_symphony_tree_plan_gate_baton_and_lock(tmp_path, monkeypatch)
     assert final
     assert leaf.output == "PINNED_HUMAN_PERFECT_CODE"
     assert len(calls) >= 2
+
+
+def test_extract_openai_message_text_and_none_guard():
+    from kernel.doctors_adapter import extract_openai_message_text, is_valid_model_text
+
+    assert is_valid_model_text("有效正文") is True
+    for bad in (None, "", "   ", "None", "none", "null", "NULL", "undefined"):
+        assert is_valid_model_text(bad) is False
+
+    # content: None + reasoning_content -> NEVER turns into literal "None"
+    txt, hint = extract_openai_message_text(
+        {"choices": [{"message": {"role": "assistant", "content": None, "reasoning_content": "internal thought"}}]},
+        node_id="cf_opus",
+    )
+    assert txt == ""
+    assert "reasoning_only" in hint
+
+    # Anthropic/multimodal list blocks -> joins text blocks and skips thinking blocks
+    txt_blocks, _ = extract_openai_message_text(
+        {
+            "choices": [
+                {
+                    "message": {
+                        "content": [
+                            {"type": "thinking", "text": "secret"},
+                            {"type": "text", "text": "第一段"},
+                            {"type": "text", "text": "第二段"},
+                        ]
+                    }
+                }
+            ]
+        },
+        node_id="cf_opus",
+    )
+    assert txt_blocks == "第一段\n第二段"
+
+
+def test_openai_compat_null_content_returns_ok_false_with_raw_json(monkeypatch):
+    import httpx
+    from kernel.doctors_adapter import DoctorsAdapter
+    from kernel.registry import ComputeNodeSpec
+
+    class _FakeResp:
+        status_code = 200
+        text = '{"id":"chatcmpl-1","choices":[{"message":{"role":"assistant","content":null,"reasoning_content":"hmm"}}]}'
+
+        def json(self):
+            return json.loads(self.text)
+
+    class _FakeClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, *a, **kw):
+            return _FakeResp()
+
+    monkeypatch.setattr(httpx, "AsyncClient", _FakeClient)
+    monkeypatch.setenv("TEST_CF_OPUS_KEY", "sk-test")
+
+    spec = ComputeNodeSpec(
+        id="cf_opus",
+        display_name="Cloudflare Opus",
+        provider_type="openai_compat",
+        model_id="claude-opus",
+        base_url="https://example.com/v1",
+        api_key_env="TEST_CF_OPUS_KEY",
+    )
+    adapter = DoctorsAdapter()
+    res = asyncio.run(
+        adapter._call_openai_compat(
+            spec=spec,
+            prompt="hello",
+            system_prompt="sys",
+            timeout=10.0,
+            history_messages=None,
+            images=None,
+            max_tokens=512,
+        )
+    )
+    assert res.ok is False
+    assert res.content == ""
+    assert "HTTP 200" in (res.error or "")
+    assert "reasoning_only" in (res.error or "")
+    assert '"content":null' in (res.error or "")
+
+
+def test_final_review_none_falls_back_to_upstream_deepseek():
+    from kernel.doctors_adapter import DoctorsAdapter, NodeCallResult
+    from kernel.extensions import ExtensionBus
+    from kernel.plugin_loader import PluginRegistry
+    from kernel.router import SwarmRouter
+
+    router = SwarmRouter(
+        adapter=DoctorsAdapter(),
+        plugins=PluginRegistry(),
+        extensions=ExtensionBus(),
+    )
+    ds_res = NodeCallResult(
+        node_id="deepseek",
+        content="这是 DeepSeek 给出的完整且有效的终极方案。",
+        latency_ms=1200,
+        cost_cny=0.002,
+        ok=True,
+    )
+    opus_bad = NodeCallResult(
+        node_id="cf_opus",
+        content="None",
+        latency_ms=6500,
+        cost_cny=0.0,
+        ok=True,
+    )
+    ecg_notes: list[str] = []
+    slide = router._synthesize_single_slide(
+        prompt="测试终审失败回退",
+        mode="swarm",
+        contract="",
+        cloud_results=[ds_res, opus_bad],
+        plugin_payload=None,
+        fuse_tripped_msg=None,
+        bbb_redactions=0,
+        local_degraded=False,
+        final_refined_output="None",
+        ecg_notes_out=ecg_notes,
+    )
+    assert "DeepSeek 给出的完整且有效的终极方案" in slide
+    assert slide.strip() != "None"
+    assert any("回退" in n and "deepseek" in n for n in ecg_notes)
+

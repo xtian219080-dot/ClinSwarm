@@ -2360,6 +2360,74 @@
     cursor: pointer;
   }
   .squad-baton-btn:hover { color: var(--text-main); border-color: rgba(107, 168, 229, 0.55); }
+  .nav-act-btn.promote-proj {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: rgba(124, 178, 236, 0.92);
+    border-color: rgba(124, 178, 236, 0.28);
+    background: rgba(124, 178, 236, 0.08);
+    transition: all 0.18s ease;
+  }
+  .nav-act-btn.promote-proj:hover {
+    color: #fff;
+    background: linear-gradient(135deg, rgba(104, 162, 232, 0.88), rgba(136, 176, 240, 0.88));
+    border-color: rgba(136, 176, 240, 0.72);
+    transform: translateY(-1px);
+    box-shadow: 0 3px 10px rgba(104, 162, 232, 0.28);
+  }
+  .promote-proj-popover {
+    position: fixed;
+    z-index: 9999;
+    min-width: 210px;
+    max-width: 260px;
+    padding: 8px;
+    border-radius: 14px;
+    border: 1px solid rgba(140, 184, 236, 0.34);
+    background: var(--bg-card);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    box-shadow: 0 12px 32px rgba(10, 18, 34, 0.28), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+    animation: kanadePopIn 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  @keyframes kanadePopIn {
+    from { opacity: 0; transform: translateY(-4px) scale(0.97); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  .promote-proj-head {
+    font-size: 10.5px;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+    padding: 2px 6px 6px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 5px;
+  }
+  .promote-proj-item {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border: none;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--text-main);
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.14s ease, color 0.14s ease;
+  }
+  .promote-proj-item:hover {
+    background: rgba(114, 170, 236, 0.15);
+    color: var(--text-main);
+  }
+  .promote-proj-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: rgba(114, 170, 236, 0.85);
+    flex-shrink: 0;
+  }
 </style>
 </head>
 <body>
@@ -4552,6 +4620,7 @@
         id: s.session_id,
         session_id: s.session_id,
         title: s.title || '历史对话',
+        project_id: s.project_id || 'global',
         projectId: s.project_id || 'global',
         turns: null, // lazy-loaded when selected
         turnCount: Number(s.turn_count || 0),
@@ -4997,18 +5066,25 @@
 
     cList.innerHTML = '';
     const scopedChats = state.chats.filter(c => {
-      const cpid = c.project_id || 'global';
+      const cpid = c.project_id || c.projectId || 'global';
       return cpid === state.projectId;
     });
     if (!scopedChats.length) {
       cList.innerHTML = `<div style="padding:12px 10px;font-size:11.5px;color:var(--text-muted);text-align:center;border:1px dashed var(--border);border-radius:10px;">当前空间暂无对话，点击「＋ 新建对话」开始</div>`;
     }
+    const closePromotePop = () => {
+      document.querySelectorAll('.promote-proj-popover').forEach(el => el.remove());
+    };
     scopedChats.forEach(c => {
       const sid = c.session_id || c.id;
+      const cpid = c.project_id || c.projectId || 'global';
       const tCount = Array.isArray(c.turns) ? c.turns.length : Number(c.turnCount || 0);
       const subtitle = tCount > 0
         ? `工作记忆 ${tCount} 轮${c.hasRollingSummary ? ' · 含长期总谱' : ''}`
         : `全新会话 · ${sid.slice(0, 12)}`;
+      const promoteBtnHtml = (cpid === 'global' && state.projects.length > 0)
+        ? `<button class="nav-act-btn promote-proj" data-chat-promote="${c.id}" title="归档至项目笔记本"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path><polyline points="12 11 12 17"></polyline><polyline points="9 14 12 11 15 14"></polyline></svg></button>`
+        : '';
       const row = document.createElement('div');
       row.className = 'nav-item' + (state.activeChatId === c.id ? ' active' : '');
       row.innerHTML = `
@@ -5018,6 +5094,7 @@
             <small>${escapeHtml(subtitle)}</small>
           </div>
           <div class="nav-actions">
+            ${promoteBtnHtml}
             <button class="nav-act-btn" data-chat-rename="${c.id}" title="重命名对话">✎</button>
             <button class="nav-act-btn danger" data-chat-del="${c.id}" title="删除对话">✕</button>
           </div>
@@ -5025,14 +5102,62 @@
       `;
       row.onclick = () => {
         state.activeChatId = c.id;
-        if (c.project_id && c.project_id !== state.projectId) {
-          state.projectId = c.project_id;
+        if (cpid && cpid !== state.projectId) {
+          state.projectId = cpid;
           if (typeof refreshNotebookWorkspace === 'function') refreshNotebookWorkspace();
         }
         renderProjectsAndChats();
         restoreChatView(c);
         document.getElementById('leftDrawer').classList.remove('open');
       };
+      const promoteBtn = row.querySelector('[data-chat-promote]');
+      if (promoteBtn) {
+        promoteBtn.onclick = (e) => {
+          e.stopPropagation();
+          closePromotePop();
+          const rect = promoteBtn.getBoundingClientRect();
+          const pop = document.createElement('div');
+          pop.className = 'promote-proj-popover';
+          pop.style.left = `${Math.min(window.innerWidth - 250, Math.max(12, rect.right + 8))}px`;
+          pop.style.top = `${Math.min(window.innerHeight - 220, Math.max(12, rect.top - 8))}px`;
+          pop.innerHTML = `
+            <div class="promote-proj-head">归档此对话至项目笔记本</div>
+            ${state.projects.map(p => `
+              <button type="button" class="promote-proj-item" data-target-proj="${escapeHtml(p.id)}">
+                <span class="promote-proj-dot"></span>
+                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(p.name)}</span>
+              </button>
+            `).join('')}
+          `;
+          pop.onclick = (ev) => ev.stopPropagation();
+          pop.querySelectorAll('[data-target-proj]').forEach(itemBtn => {
+            itemBtn.onclick = async () => {
+              const targetPid = itemBtn.getAttribute('data-target-proj');
+              const targetProj = state.projects.find(x => x.id === targetPid);
+              closePromotePop();
+              if (!targetPid) return;
+              try {
+                const res = await api(`/api/sessions/${encodeURIComponent(sid)}/move-project`, {
+                  method: 'POST',
+                  body: JSON.stringify({ target_project_id: targetPid })
+                });
+                c.project_id = targetPid;
+                c.projectId = targetPid;
+                const attNote = res.migrated_attachments > 0 ? `（含 ${res.migrated_attachments} 份附件已迁入资料舱）` : '';
+                showToast(`📘 已归档至「${targetProj ? targetProj.name : targetPid}」${attNote}`);
+                renderProjectsAndChats();
+                if (typeof refreshNotebookWorkspace === 'function') refreshNotebookWorkspace();
+              } catch (err) {
+                showToast('归档失败: ' + err.message);
+              }
+            };
+          });
+          document.body.appendChild(pop);
+          setTimeout(() => {
+            document.addEventListener('click', closePromotePop, { once: true });
+          }, 0);
+        };
+      }
       row.querySelector('[data-chat-rename]').onclick = async (e) => {
         e.stopPropagation();
         const nextTitle = window.prompt('重命名对话：', c.title);
@@ -5059,6 +5184,8 @@
           const fresh = {
             id: freshSid,
             session_id: freshSid,
+            project_id: state.projectId || 'global',
+            projectId: state.projectId || 'global',
             title: '新建对话',
             turns: [],
             turnCount: 0,
@@ -6460,9 +6587,12 @@
   };
   const startNewChatSession = () => {
     const sid = createSessionId();
+    const pid = state.projectId || 'global';
     state.chats.unshift({
       id: sid,
       session_id: sid,
+      project_id: pid,
+      projectId: pid,
       title: '新建对话',
       turns: [],
       turnCount: 0,

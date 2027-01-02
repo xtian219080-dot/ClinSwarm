@@ -479,6 +479,24 @@ class SessionMemoryStore:
             )
             return cur.rowcount > 0
 
+    def move_session_to_project(self, session_id: str, project_id: str) -> bool:
+        """Move a session (e.g. Daily Chat) into a target Project Notebook."""
+        target_pid = (project_id or "global").strip() or "global"
+        now = time.time()
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE sessions SET project_id = ?, updated_at = ? WHERE session_id = ?",
+                (target_pid, now, session_id),
+            )
+            try:
+                conn.execute(
+                    "UPDATE session_turns_fts SET project_id = ? WHERE session_id = ?",
+                    (target_pid, session_id),
+                )
+            except Exception:
+                pass
+            return cur.rowcount > 0
+
     def delete_session(self, session_id: str) -> bool:
         task = self._compression_tasks.pop(session_id, None)
         if task is not None and not task.done():

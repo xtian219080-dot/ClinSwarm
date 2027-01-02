@@ -2381,6 +2381,29 @@ async def api_promote_session_attachment(
         raise HTTPException(status_code=404, detail=str(exc))
 
 
+@app.post("/api/sessions/{session_id}/move-project")
+async def api_move_session_to_project(session_id: str, req: PromoteAttachmentRequest) -> Dict[str, Any]:
+    """Archive/upload a Daily Chat into a target Project Notebook and migrate its session attachments."""
+    target_pid = (req.target_project_id or "").strip()
+    if not target_pid:
+        raise HTTPException(status_code=400, detail="target_project_id is required")
+    session_store.ensure_session(session_id, project_id="global")
+    ok = session_store.move_session_to_project(session_id, target_pid)
+    migrated_atts = 0
+    for att in list_session_attachments(session_id):
+        try:
+            promote_session_attachment_to_project(session_id, str(att["id"]), target_pid)
+            migrated_atts += 1
+        except Exception:
+            pass
+    return {
+        "moved": ok,
+        "session_id": session_id,
+        "project_id": target_pid,
+        "migrated_attachments": migrated_atts,
+    }
+
+
 class SymphonyPlanRequest(BaseModel):
     prompt: str = Field(..., min_length=1, max_length=16000)
     project_id: str = Field(default="global")

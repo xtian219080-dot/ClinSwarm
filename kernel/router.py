@@ -22,7 +22,7 @@ from typing import Any, AsyncGenerator, Dict, List, Optional
 from kernel.billing import get_session_spent_cny, record_billing_entry
 from kernel.brain_topology import load_brain_topology_config, plan_brain_topology
 from kernel.config import KernelSettings, load_settings
-from kernel.doctors_adapter import DoctorsAdapter, NodeCallResult
+from kernel.doctors_adapter import DoctorsAdapter, NodeCallResult, is_valid_model_text
 from kernel.dual_evolution import record_conductor_sample, record_worker_distillation_sample
 from kernel.evolution import (
     append_human_growth_log,
@@ -231,6 +231,8 @@ def sanitize_final_deliverable(text: str) -> Tuple[str, List[str]]:
     cleaned = "\n".join(out_lines).strip()
     cleaned = _normalize_markdown_headings(cleaned)
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+    if not is_valid_model_text(cleaned):
+        return "", internal_notes
     return cleaned, internal_notes
 
 
@@ -1433,7 +1435,10 @@ class SwarmRouter:
                             final_delivery_node_id = best_strong.node_id
                             discussion_synthesis = ""
                 elif prim == "ADVERSARIAL_CRITIQUE":
-                    valid_prev = [r for r in cloud_results if r.ok and r.content.strip()]
+                    valid_prev = [
+                        r for r in cloud_results
+                        if r.ok and is_valid_model_text(r.content) and not is_internal_triage_json(r.content)
+                    ]
                     candidate = max(valid_prev, key=lambda r: len(r.content)).content if valid_prev else cloud_prompt
                     critic_res = await run_adversarial_critique(
                         step_nodes[0],
@@ -1449,7 +1454,7 @@ class SwarmRouter:
                         upstream_results=valid_prev,
                     )
                     step_results = [critic_res]
-                    if critic_res.ok and critic_res.content.strip():
+                    if critic_res.ok and is_valid_model_text(critic_res.content):
                         if is_final_delivery_step:
                             # Final step outputs the self-contained repaired deliverable directly to the user
                             final_refined_output = critic_res.content.strip()
@@ -1463,6 +1468,21 @@ class SwarmRouter:
                             textual_gradient = " / ".join(lines[:2])[:180]
                         else:
                             textual_gradient = await propagate_backward_gradient(critic_res.content, self.adapter, settings)
+                    elif is_final_delivery_step and valid_prev:
+                        # Final-review node failed or returned empty/"None": NEVER overwrite valid upstream output!
+                        fallback_node = max(valid_prev, key=lambda r: (not is_local_mlx_node(r.node_id), len(r.content.strip())))
+                        final_refined_output = fallback_node.content.strip()
+                        final_delivery_node_id = fallback_node.node_id
+                        err_reason = str(critic_res.error or "返回空/无效内容")[:140]
+                        turn_dish.ecg_trace.append(
+                            {
+                                "event": "fallback",
+                                "track": "main",
+                                "text": f"终审节点 {critic_res.node_id} 失败回退（{err_reason}）→ 已自动交付上游节点 {fallback_node.node_id} 的完整有效输出",
+                                "concentration": 0.65,
+                                "ts": round(time.time(), 2),
+                            }
+                        )
                 elif prim == "LOCAL_DISTILL":
                     hands_target = step_nodes[0] if step_nodes else str(brain_topo.get("hands_node") or "local_mlx")
                     distill_res = await run_local_distill(
@@ -1502,11 +1522,21 @@ class SwarmRouter:
 
                 step_timings_by_node: Dict[str, Dict[str, Any]] = {}
                 for res in step_results:
+                    if not res.ok:
+                        turn_dish.ecg_trace.append(
+                            {
+                                "event": "node_error",
+                                "track": "main",
+                                "text": f"⚠️ 节点 {res.node_id} 异常（{res.latency_ms}ms）：{str(res.error or '未知错误')[:280]}",
+                                "concentration": 0.2,
+                                "ts": round(time.time(), 2),
+                            }
+                        )
                     if prim not in ("MINIONS_FUNNEL", "LOCAL_DISTILL"):
                         # Deduplicate by node_id so the same node's verification is never appended twice
                         existing_idx = next((i for i, prev in enumerate(cloud_results) if prev.node_id == res.node_id), None)
                         if existing_idx is not None:
-                            if res.ok and res.content.strip():
+                            if res.ok and is_valid_model_text(res.content):
                                 cloud_results[existing_idx] = res
                         else:
                             cloud_results.append(res)
@@ -2100,7 +2130,7 @@ class SwarmRouter:
             if p_note and ecg_notes_out is not None:
                 ecg_notes_out.append(p_note)
 
-        all_ok = [r for r in cloud_results if r.ok and r.content.strip()]
+        all_ok = [r for r in cloud_results if r.ok and is_valid_model_text(r.content)]
         valid = [r for r in all_ok if not is_internal_triage_json(r.content)]
 
         def _clean(raw_text: str) -> str:
@@ -2111,12 +2141,12 @@ class SwarmRouter:
 
         clean_distilled = (
             _clean(distilled_output)
-            if (distilled_output and distilled_output.strip() and not is_internal_triage_json(distilled_output))
+            if (is_valid_model_text(distilled_output) and not is_internal_triage_json(distilled_output))
             else ""
         )
         clean_refined = (
             _clean(final_refined_output)
-            if (final_refined_output and final_refined_output.strip() and not is_internal_triage_json(final_refined_output))
+            if (is_valid_model_text(final_refined_output) and not is_internal_triage_json(final_refined_output))
             else ""
         )
 
@@ -2128,6 +2158,8 @@ class SwarmRouter:
         elif valid:
             # Prefer natural-language cloud deliverable over local fallback when selecting primary answer
             primary = max(valid, key=lambda r: (not is_local_mlx_node(r.node_id), len(r.content.strip())))
+            if final_refined_output and not is_valid_model_text(final_refined_output) and ecg_notes_out is not None:
+                ecg_notes_out.append(f"终审节点返回无效文本，已自动回退至上游节点 {primary.node_id} 的有效输出")
             parts.append(_clean(primary.content))
         else:
             parts.append(
