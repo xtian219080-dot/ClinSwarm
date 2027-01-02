@@ -31,6 +31,83 @@ SLIDING_WINDOW_TURNS = 6
 ROLLING_SUMMARY_MAX_CHARS = 200
 
 
+LONG_CODE_FOLD_LINE_THRESHOLD = 40
+
+_CODE_FOLLOWUP_CUES = (
+    "修改代码", "改一下代码", "改代码", "修一下", "修复", "改一下刚才", "上面的代码", "上面代码",
+    "那个网页", "这个网页", "那个html", "这个html", "html中", "html里", "源码", "重构",
+    "加个按钮", "改一下样式", "改配色", "debug", "fix the code", "modify the code", "update the html",
+    "refactor", "edit the code", "bug",
+)
+
+_FENCED_CODE_RE = re.compile(r"```([\w+-]*)\s*\n(.*?)```", re.DOTALL)
+_HTML_TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
+_HTML_HEADING_RE = re.compile(r"<h[12][^>]*>(.*?)</h[12]>", re.IGNORECASE | re.DOTALL)
+
+
+def _prompt_requests_code_edit(current_prompt: str) -> bool:
+    low = (current_prompt or "").strip().lower()
+    if not low:
+        return False
+    return any(cue in low for cue in _CODE_FOLLOWUP_CUES)
+
+
+def _extract_code_summary_title(lang: str, body: str) -> str:
+    if lang in ("html", "htm", "svg"):
+        m = _HTML_TITLE_RE.search(body)
+        if m:
+            t = re.sub(r"<[^>]+>", "", m.group(1)).strip()
+            t = " ".join(t.split())
+            if t:
+                return t[:42]
+        m2 = _HTML_HEADING_RE.search(body)
+        if m2:
+            t2 = re.sub(r"<[^>]+>", "", m2.group(1)).strip()
+            t2 = " ".join(t2.split())
+            if t2:
+                return t2[:42]
+    return ""
+
+
+def fold_long_code_blocks_for_memory(
+    text: str,
+    *,
+    current_prompt: str = "",
+    line_threshold: int = LONG_CODE_FOLD_LINE_THRESHOLD,
+) -> str:
+    """Fold fenced code blocks exceeding `line_threshold` lines in historical turns into
+    compact summaries (e.g. `[已生成交互式 HTML：高钾血症急救模拟器，约 150 行]`) so prior giant
+    code artifacts do not bloat subsequent turns' latency and token cost.
+
+    Automatically preserves full code when `current_prompt` explicitly asks to edit/debug it.
+    """
+    raw = str(text or "")
+    if "```" not in raw or _prompt_requests_code_edit(current_prompt):
+        return raw
+
+    def _replace_block(match: re.Match[str]) -> str:
+        lang = (match.group(1) or "").strip().lower()
+        body = match.group(2) or ""
+        lines = body.splitlines()
+        if len(lines) <= line_threshold:
+            return match.group(0)
+        approx = len(lines)
+        if lang in ("html", "htm"):
+            title = _extract_code_summary_title(lang, body)
+            if title:
+                return f"[已生成交互式 HTML：{title}，约 {approx} 行]"
+            return f"[已生成交互式 HTML 代码，约 {approx} 行]"
+        if lang == "svg":
+            title = _extract_code_summary_title(lang, body)
+            if title:
+                return f"[已生成 SVG 矢量图：{title}，约 {approx} 行]"
+            return f"[已生成 SVG 代码，约 {approx} 行]"
+        lang_label = lang.upper() if lang else "代码"
+        return f"[已生成 {lang_label} 代码块，约 {approx} 行]"
+
+    return _FENCED_CODE_RE.sub(_replace_block, raw)
+
+
 def _auto_title(text: str) -> str:
     clean = " ".join((text or "").strip().split()).lstrip("，。？！、,.!? ")
     if not clean:

@@ -20,7 +20,7 @@ import uuid
 from typing import Any, AsyncGenerator, Dict, List, Optional
 
 from kernel.billing import get_session_spent_cny, record_billing_entry
-from kernel.brain_topology import plan_brain_topology
+from kernel.brain_topology import load_brain_topology_config, plan_brain_topology
 from kernel.config import KernelSettings, load_settings
 from kernel.doctors_adapter import DoctorsAdapter, NodeCallResult
 from kernel.dual_evolution import record_conductor_sample, record_worker_distillation_sample
@@ -61,7 +61,11 @@ from kernel.orders import (
 from kernel.pacemaker_rl import maybe_apply_epsilon_exploration, record_pacemaker_episode
 from kernel.plugin_loader import PluginRegistry
 from kernel.registry import is_local_mlx_node, list_registry_nodes
-from kernel.sessions import SLIDING_WINDOW_TURNS, SessionMemoryStore
+from kernel.sessions import (
+    SLIDING_WINDOW_TURNS,
+    SessionMemoryStore,
+    fold_long_code_blocks_for_memory,
+)
 from kernel.skill_plasmids import SkillPlasmid, SkillPlasmidWorkshop
 from kernel.synaptic_evolution import (
     POOL_LABELS,
@@ -70,10 +74,16 @@ from kernel.synaptic_evolution import (
     detect_implicit_pain_signals,
     get_pool_weights,
     list_available_rhythms,
+    load_synaptic_weights,
     lookup_spinal_reflex,
     run_fast_loop_tuning,
 )
 from kernel.synaptic_field import SynapticConcentrationDish
+from kernel.synaptic_kernel import (
+    assess_objective_complexity,
+    parse_cortex_blueprint_json,
+    select_lightweight_cloud_cortex,
+)
 
 
 class BudgetFuseTripped(RuntimeError):
@@ -85,6 +95,108 @@ class BudgetFuseTripped(RuntimeError):
         super().__init__(
             f"物理保险丝熔断：当前轮次 ATP 消耗 ¥{spent_cny:.4f} 已触发单次硬熔断红线 ¥{limit_cny:.4f}，已立即切断后续云端调用。"
         )
+
+
+_CASUAL_GREETINGS = frozenset({
+    "你好", "您好", "嗨", "哈喽", "在吗", "在么", "hi", "hello", "hey",
+    "早上好", "中午好", "下午好", "晚上好", "谢谢", "感谢", "你是谁", "测试", "test", "ping",
+})
+
+
+def is_internal_triage_json(text: str) -> bool:
+    """Detect internal routing/triage JSON blobs (e.g. 【意图分诊】【路由决策】) that must NEVER leak as user prose."""
+    raw = str(text or "").strip()
+    if not raw:
+        return False
+    triage_markers = ("【意图分诊】", "【路由决策】", "【分诊结果】", "【任务路由】", "\"routing_decision\"", "\"thalamus_confidence\"")
+    if any(m in raw for m in triage_markers):
+        return True
+    stripped = raw
+    m = re.match(r"^```(?:json)?\s*([\s\S]*?)\s*```$", stripped, flags=re.IGNORECASE)
+    if m:
+        stripped = m.group(1).strip()
+    if stripped.startswith("{") and stripped.endswith("}"):
+        low = stripped.lower()
+        internal_keys = (
+            "\"route\"", "\"intent\"", "\"actions\"", "\"spawn_bees\"",
+            "\"tracks\"", "\"selected_rhythm\"", "\"primitive\"", "\"steps\"",
+            "\"complexity\"", "\"triage\"",
+        )
+        if sum(1 for k in internal_keys if k in low) >= 2:
+            return True
+    return False
+
+
+_LEGACY_SHELL_SECTION_RE = re.compile(
+    r"(?:\n|^)\s*#{1,4}\s*(?:蜂群交叉验证要点|💬\s*共享黑板讨论汇总(?:（[^）]*）)?|🔬\s*对抗挑刺文本梯度)[\s\S]*$",
+    re.MULTILINE,
+)
+_LEGACY_SHELL_HEADING_RE = re.compile(
+    r"^\s*#{1,4}\s*(?:⚗️\s*|💬\s*|🔬\s*)?(?:提纯交付方案|本地蒸馏提纯交付|本地蒸馏提纯|本地确定性降级交付)\s*\n+",
+    re.MULTILINE,
+)
+_LOCAL_DISTILL_OFFLINE_TAIL_RE = re.compile(
+    r"\n*---\s*\n+\*（本地蒸馏节点\s*`?[^）\n]+`?\s*暂离线[^）\n]*）\*\s*$",
+    re.MULTILINE,
+)
+_INTERNAL_PEER_CHATTER_LINE_RE = re.compile(
+    r"^\s*(?:>?\s*)?(?:"
+    r"(?:我已?|已)收到同伴[\s\S]{0,160}|"
+    r"针对同伴首轮(?:的笔误|的观点|初稿)[\s\S]{0,160}|"
+    r"同伴(?:首轮|节点|初稿|回答|输出)?(?:存在|有|的笔误|的分诊|的漏洞)[\s\S]{0,160}|"
+    r"(?:根据|综合|吸收)?上游(?:节点|专家|初稿)(?:\s*\[?[a-zA-Z0-9_.-]+\]?)?(?:的(?:分诊|笔误|漏洞|初稿|输出))[\s\S]{0,160}|"
+    r"初稿第\s*\d+\s*点(?:存在)?漏洞[\s\S]{0,160}|"
+    r"【(?:意图分诊|路由决策|分诊结果|本地校验|内部评审)】[\s\S]{0,180}"
+    r")$",
+    re.MULTILINE,
+)
+
+
+def sanitize_final_deliverable(text: str) -> Tuple[str, List[str]]:
+    """Strip legacy concatenated shell headers/footers and internal swarm peer-chatter lines
+    from final user-facing content.
+
+    Returns `(clean_markdown, extracted_internal_notes)` so internal collaboration notes can be
+    routed into the collapsible Synaptic ECG panel instead of leaking into the user answer body.
+    """
+    raw = str(text or "").strip()
+    if not raw:
+        return "", []
+    internal_notes: List[str] = []
+
+    # 1. Cut legacy trailing sections (蜂群交叉验证要点 / 共享黑板讨论汇总 / 对抗挑刺文本梯度)
+    m_sec = _LEGACY_SHELL_SECTION_RE.search(raw)
+    if m_sec:
+        clipped = m_sec.group(0).strip()
+        if clipped:
+            internal_notes.append(f"已收纳内部交叉验证段落（{len(clipped)} 字）")
+        raw = raw[: m_sec.start()].strip()
+
+    # 2. Strip legacy opening shell titles (### 提纯交付方案 / ### ⚗️ 本地蒸馏提纯交付)
+    raw = _LEGACY_SHELL_HEADING_RE.sub("", raw).strip()
+
+    # 3. Strip legacy local-distill offline tail notice
+    m_tail = _LOCAL_DISTILL_OFFLINE_TAIL_RE.search(raw)
+    if m_tail:
+        internal_notes.append("本地蒸馏离线尾注已收纳至心电图")
+        raw = raw[: m_tail.start()].strip()
+
+    # 4. Filter standalone internal swarm peer-chatter lines (NEVER touch lines inside fenced code blocks!)
+    out_lines: List[str] = []
+    in_fence = False
+    for line in raw.splitlines():
+        if line.strip().startswith("```"):
+            in_fence = not in_fence
+            out_lines.append(line)
+            continue
+        if not in_fence and _INTERNAL_PEER_CHATTER_LINE_RE.match(line.strip()):
+            internal_notes.append(f"内部协作台词已隔离：{line.strip()[:80]}")
+            continue
+        out_lines.append(line)
+
+    cleaned = "\n".join(out_lines).strip()
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned, internal_notes
 
 
 _EXCERPT_BOILERPLATE_PREFIXES = (
@@ -219,35 +331,25 @@ class SwarmRouter:
         has_notebook_sources: bool = False,
         has_attachments: bool = False,
         order_directives: Optional[Dict[str, Any]] = None,
+        active_rhythm: str = "",
     ) -> str:
-        """Tightened Smart Mode triage:
-        - Ordinary short Q&A, short rewrites, and single-file small scripts default to SOLO (`chat`).
-        - Only trigger a lean swarm when Notebook PDF/long docs or attachments are mounted,
-          multi-source long-doc synthesis is requested, or the user explicitly asks for
-          adversarial critique / consultation / peer review / multi-perspective deliberation.
+        """Synaptic Microkernel Fast-Path Triage:
+        - Casual greetings & simple `quick_qa` (快反节律) queries ALWAYS take single-node fast direct output (`chat`),
+          even when standing orders or notebook sources exist (preventing legacy 2-layer DAG hijacking).
+        - Only trigger swarm deliberation when attachments/complex multi-source tasks or explicit critique/code triggers apply.
         """
+        text = (prompt or "").strip()
+        lower = text.lower()
+        cleaned_greeting = lower.rstrip("！!？?。. ~～呀啊呢吗吧")
+
+        # 1) Pure greetings / ping ALWAYS route to single-node fast direct reply (unless user explicitly locked swarm + no greeting)
+        if requested_mode != "swarm" and (cleaned_greeting in _CASUAL_GREETINGS or (len(cleaned_greeting) <= 8 and any(cleaned_greeting.startswith(g) for g in ("你好", "您好", "在吗", "hi ", "hello ")))):
+            return "chat"
+
         if requested_mode in ("chat", "swarm"):
             return requested_mode
         if plugin_id or skill_ids or human_hypothesis.strip() or human_initial_judgment.strip():
             return "swarm"
-
-        dirs = order_directives or {}
-        if (
-            dirs.get("require_critique")
-            or dirs.get("force_hybrid_local_cloud")
-            or dirs.get("prefer_discussion")
-            or dirs.get("prefer_isolated")
-        ):
-            return "swarm"
-
-        if has_notebook_sources or has_attachments:
-            return "swarm"
-
-        text = (prompt or "").strip()
-        lower = text.lower()
-        casual_exact = {"你好", "您好", "嗨", "哈喽", "在吗", "在么", "hi", "hello", "hey", "早上好", "晚上好", "谢谢", "你是谁"}
-        if lower.rstrip("！!？?。. ") in casual_exact:
-            return "chat"
 
         explicit_swarm_triggers = (
             # Explicit adversarial review / multi-perspective consultation triggers
@@ -261,7 +363,25 @@ class SwarmRouter:
             "live canvas", "canvas", "单文件html", "单文件代码", "单文件应用", "网页应用", "交互演示",
             "仪表盘", "dashboard", "前端页面", "svg动画", "three.js", "echarts",
         )
-        if any(k in lower for k in explicit_swarm_triggers):
+        has_explicit_swarm = any(k in lower for k in explicit_swarm_triggers)
+
+        # 2) Fast-path alignment: when active rhythm is `quick_qa` (快反节律) and prompt is short without attachments/explicit triggers -> single-node direct!
+        if active_rhythm == "quick_qa" and not has_attachments and not has_explicit_swarm and len(text) <= 80:
+            return "chat"
+
+        dirs = order_directives or {}
+        if (
+            dirs.get("require_critique")
+            or dirs.get("force_hybrid_local_cloud")
+            or dirs.get("prefer_discussion")
+            or dirs.get("prefer_isolated")
+        ):
+            return "swarm"
+
+        if has_notebook_sources or has_attachments:
+            return "swarm"
+
+        if has_explicit_swarm:
             return "swarm"
 
         # Only very long multi-part complex briefs trigger swarm automatically
@@ -403,8 +523,10 @@ class SwarmRouter:
                 history_redactions += r_u
                 cloud_history_messages.append({"role": "user", "content": u_safe})
             if a_raw:
-                local_history_messages.append({"role": "assistant", "content": a_raw})
-                a_safe, r_a = sanitize_for_cloud(a_raw, strict_reject=False)
+                # Fold >40-line HTML/SVG/code blocks in history into compact summaries unless user asks to edit that code
+                a_folded = fold_long_code_blocks_for_memory(a_raw, current_prompt=prompt)
+                local_history_messages.append({"role": "assistant", "content": a_folded})
+                a_safe, r_a = sanitize_for_cloud(a_folded, strict_reject=False)
                 history_redactions += r_a
                 cloud_history_messages.append({"role": "assistant", "content": a_safe})
 
@@ -463,7 +585,7 @@ class SwarmRouter:
             formula_expr=str(pool_weights["formula_expr"]),
         )
 
-        # Re-evaluate Smart Mode (`auto`) with full awareness of Notebook sources, attachments, and active orders
+        # Re-evaluate Smart Mode (`auto`) with full awareness of active Rhythm (`quick_qa` fast-path), Notebook sources, attachments, and orders
         if mode == "auto":
             effective_mode = self._resolve_effective_mode(
                 prompt,
@@ -475,6 +597,7 @@ class SwarmRouter:
                 has_notebook_sources=bool(notebook_sources_used),
                 has_attachments=bool(attachment_ids),
                 order_directives=order_directives,
+                active_rhythm=active_pool,
             )
 
         # Pre-compute available local/cloud pools so Brainstem Pacemaker can plan active brain topology
@@ -557,7 +680,8 @@ class SwarmRouter:
 
         shared_ctx = build_cloud_context(project_id=project_id, query=prompt)
 
-        # Preliminary Dynamic Brain Topology (Brainstem Pacemaker Gate)
+        # Preliminary Dynamic Brain Topology (Brainstem Pacemaker Gate — reads live Rhythm λ/α/β & node_trust)
+        live_syn_weights = load_synaptic_weights()
         brain_topo = plan_brain_topology(
             prompt=prompt,
             effective_mode=effective_mode,
@@ -569,6 +693,8 @@ class SwarmRouter:
             has_notebook_sources=bool(notebook_sources_used),
             has_episodic_hits=bool(episodic_hits),
             has_semantic_memory=bool(shared_ctx),
+            synaptic_pool_weights=pool_weights,
+            node_trust_map=dict(live_syn_weights.get("node_trust") or {}),
         )
         if brain_topo["topology_mode"] == "local_offline":
             local_only_locked = True
@@ -921,6 +1047,15 @@ class SwarmRouter:
         mm_prompt_block = f"【多模态附件解析内容】\n{compressed_mm}\n\n" if compressed_mm else ""
         summary_block = f"\n【更早对话滚动摘要】\n{safe_rolling_summary}" if safe_rolling_summary else ""
         bee_orders_prefix = f"{bee_orders_block}\n\n" if bee_orders_block else ""
+        thalamocortical_meta: Dict[str, Any] = {
+            "route": "local_only_bbb" if local_only_locked else "thalamus_fast_path",
+            "cortex_used": False,
+            "cortex_node": None,
+            "cortex_display": None,
+            "planning_cost_cny": 0.0,
+            "escalation_reasons": [],
+            "ecg_header": None,
+        }
         if effective_mode == "chat" or brain_topo.get("topology_mode") == "reflex":
             cloud_system = (
                 bee_orders_prefix
@@ -949,6 +1084,70 @@ class SwarmRouter:
                 "steps": [{"layer": 1, "primitive": "SOLO", "nodes": chat_target, "goal": "自然语言直接回复"}],
             }
         else:
+            # Thalamocortical Loop: upward projection to lightweight cloud cortex on complex / escalated tasks
+            brain_topo_cfg = load_brain_topology_config()
+            cortex_cfg = str(brain_topo_cfg.get("cloud_cortex_node") or "auto")
+            obj_cx = assess_objective_complexity(
+                safe_user_prompt,
+                context_chars=len(safe_notebook_text) + len(safe_mm_context),
+            )
+            esc_reasons = list(obj_cx.get("reasons") or [])
+            if local_degraded:
+                esc_reasons.append("本地丘脑异常/降级")
+            if not local_only_locked and cortex_cfg != "local_only" and esc_reasons and spent_cny < limit_cny:
+                cortex_node = select_lightweight_cloud_cortex(
+                    active_cloud_nodes,
+                    cloud_cortex_node=cortex_cfg,
+                    slow_brain_pool=brain_topo_cfg.get("slow_brain_pool"),
+                )
+                if cortex_node:
+                    cortex_display = self.adapter.get_display_name(cortex_node)
+                    cortex_res = await self.adapter.call_cloud_node(
+                        node_id=cortex_node,
+                        prompt=(
+                            f"上行投射原因：{'；'.join(esc_reasons)}\n"
+                            f"当前激活节律：{active_pool}\n"
+                            f"可用节点：{active_cloud_nodes}\n"
+                            f"用户任务：{safe_user_prompt[:2000]}\n\n"
+                            "请只输出纯 JSON 调度蓝图（rhythm、tracks、depends_on、spawn_bees），严禁顺带撰写正文回答："
+                        ),
+                        system_prompt="你是 Kanade 云端轻量协作皮层（复杂拆题参谋），仅输出纯 JSON 调度蓝图，严禁撰写任务正文。",
+                        settings=settings,
+                        max_tokens=768,
+                        temperature=0.1,
+                    )
+                    plan_cost = round(float(cortex_res.cost_cny or 0.0), 6)
+                    if plan_cost > 0 or cortex_res.tokens_est > 0:
+                        spent_cny = round(spent_cny + plan_cost, 6)
+                        turn_tokens += int(cortex_res.tokens_est or 0)
+                        record_billing_entry(
+                            node_id=cortex_node,
+                            cost_cny=plan_cost,
+                            tokens_est=int(cortex_res.tokens_est or 0),
+                            source="thalamocortical_plan",
+                            run_id=run_id,
+                            is_local=False,
+                            session_id=persistent_session_id or None,
+                        )
+                    ok_bp, bp_data, _ = (
+                        parse_cortex_blueprint_json(cortex_res.content)
+                        if (cortex_res.ok and cortex_res.content.strip())
+                        else (False, {}, "")
+                    )
+                    if ok_bp and bp_data.get("tracks"):
+                        turn_dish.register_tracks(bp_data["tracks"])
+                    ecg_hdr = f"丘脑初筛 → 云端皮层联合排兵（{cortex_display}）"
+                    thalamocortical_meta = {
+                        "route": "thalamocortical_joint",
+                        "cortex_used": True,
+                        "cortex_node": cortex_node,
+                        "cortex_display": cortex_display,
+                        "planning_cost_cny": plan_cost,
+                        "escalation_reasons": esc_reasons,
+                        "broken_cycle_edges": list(turn_dish.broken_cycle_edges),
+                        "ecg_header": ecg_hdr,
+                    }
+
             cloud_system = (
                 bee_orders_prefix
                 + "你是 Kanade（奏）的突触蜂群专业微蜂。请给出准确、精炼、结构化的高质量解答；"
@@ -1021,24 +1220,23 @@ class SwarmRouter:
                 step_goal = str(step.get("goal") or prim)
                 step_t0 = time.perf_counter()
 
-                # Skip redundant trailing LOCAL_DISTILL when a cloud flagship already delivered cleanly
-                if (
-                    prim == "LOCAL_DISTILL"
-                    and not local_only_locked
-                    and final_refined_output
-                    and is_flagship_cloud_node(final_delivery_node_id)
-                ):
+                # Non-offline anti-tail guard: once cloud nodes completed cleanly, NEVER drag local MLX in for
+                # trailing verification unless the human explicitly issued a `require_local_distill` standing
+                # order AND no cloud flagship already delivered.
+                has_clean_cloud_output = bool(final_refined_output) or any(
+                    r.ok and r.content.strip() and not is_local_mlx_node(r.node_id) and not is_internal_triage_json(r.content)
+                    for r in cloud_results
+                )
+                explicit_local_distill_order = bool(order_directives.get("require_local_distill")) and not is_flagship_cloud_node(final_delivery_node_id)
+                if prim == "LOCAL_DISTILL" and not local_only_locked and has_clean_cloud_output and not explicit_local_distill_order:
                     continue
 
                 remaining_steps = formation_steps[step_idx:]
-                has_online_downstream_distill = any(
-                    str(s.get("primitive", "")).upper() == "LOCAL_DISTILL"
-                    for s in remaining_steps
-                ) and not (local_degraded or bool(brain_topo.get("local_in_cooldown")))
                 is_final_delivery_step = (step_idx == len(formation_steps)) or (
                     bool(remaining_steps)
                     and all(str(s.get("primitive", "")).upper() == "LOCAL_DISTILL" for s in remaining_steps)
-                    and (not has_online_downstream_distill or is_flagship_cloud_node(step_nodes[0]))
+                    and not local_only_locked
+                    and not explicit_local_distill_order
                 )
 
                 for nid in step_nodes:
@@ -1098,16 +1296,7 @@ class SwarmRouter:
                     def _mid_budget_check(delta_cny: float) -> None:
                         self.check_budget_fuse(round(spent_cny + delta_cny, 6), limit_cny)
 
-                    has_downstream_cloud_critic = any(
-                        str(s.get("primitive", "")).upper() == "ADVERSARIAL_CRITIQUE"
-                        and s.get("nodes")
-                        and is_strong_cloud_delivery_node(str(s["nodes"][0]))
-                        for s in remaining_steps
-                    )
-                    skip_disc_local_synth = (not local_only_locked) and (
-                        has_downstream_cloud_critic
-                        or (is_final_delivery_step and any(is_strong_cloud_delivery_node(n) for n in step_nodes))
-                    )
+                    skip_disc_local_synth = not local_only_locked
                     disc_out = await run_discussion_parallel(
                         step_nodes,
                         cloud_prompt,
@@ -1208,7 +1397,13 @@ class SwarmRouter:
                 step_timings_by_node: Dict[str, Dict[str, Any]] = {}
                 for res in step_results:
                     if prim not in ("MINIONS_FUNNEL", "LOCAL_DISTILL"):
-                        cloud_results.append(res)
+                        # Deduplicate by node_id so the same node's verification is never appended twice
+                        existing_idx = next((i for i, prev in enumerate(cloud_results) if prev.node_id == res.node_id), None)
+                        if existing_idx is not None:
+                            if res.ok and res.content.strip():
+                                cloud_results[existing_idx] = res
+                        else:
+                            cloud_results.append(res)
                     elif prim == "LOCAL_DISTILL" and not cloud_results:
                         cloud_results.append(res)
                     spent_cny = round(spent_cny + res.cost_cny, 6)
@@ -1342,6 +1537,7 @@ class SwarmRouter:
             textual_gradient = ""
 
         disagreements = detect_disagreements(cloud_results, self.adapter) if effective_mode == "swarm" else []
+        sanitized_ecg_notes: List[str] = []
         final_markdown = self._synthesize_single_slide(
             prompt=prompt,
             mode=effective_mode,
@@ -1356,11 +1552,27 @@ class SwarmRouter:
             pitfalls=pitfalls,
             distilled_output=distilled_output,
             final_refined_output=final_refined_output,
+            ecg_notes_out=sanitized_ecg_notes,
         )
-        if discussion_synthesis and not final_refined_output and not bypass_local_post:
-            final_markdown += f"\n\n#### 💬 共享黑板讨论汇总（本地模型收口）\n> {discussion_synthesis}"
-        if textual_gradient and not final_refined_output and not bypass_local_post:
-            final_markdown += f"\n\n#### 🔬 对抗挑刺文本梯度\n> {textual_gradient}"
+        for note in sanitized_ecg_notes[:3]:
+            turn_dish.ecg_trace.append(
+                {
+                    "event": "sanitize",
+                    "track": "main",
+                    "text": note,
+                    "concentration": 0.5,
+                    "ts": round(time.time(), 3),
+                }
+            )
+        delivery_label = (
+            "本地闭环"
+            if effective_mode == "local_only"
+            else (
+                "极简直出"
+                if effective_mode == "chat"
+                else ("本地蒸馏" if (distilled_output and not final_refined_output and not bypass_local_post) else "蜂群终审")
+            )
+        )
 
         # Persist ONLY (user_message, final_assistant_answer) into SQLite & trigger async compression if >6 turns
         if persistent_session_id:
@@ -1640,6 +1852,9 @@ class SwarmRouter:
             for entry in turn_dish.get_compact_ecg_lines(max_lines=5)
             if isinstance(entry, dict) and entry.get("text")
         ]
+        if thalamocortical_meta.get("ecg_header"):
+            hdr = str(thalamocortical_meta["ecg_header"])
+            synaptic_ecg_lines = [hdr, *[ln for ln in synaptic_ecg_lines if ln != hdr]][:5]
         if not synaptic_ecg_lines:
             synaptic_ecg_lines = [
                 f"⚡ 节律 [{rhythm_display}] · 节点 {ok_count}/{max(1, len(cloud_results))} 完成收口"
@@ -1648,6 +1863,7 @@ class SwarmRouter:
             "pool": active_pool,
             "pool_label": rhythm_display,
             "rhythm": rhythm_decision,
+            "thalamocortical": thalamocortical_meta,
             "generation": int(synaptic_tune.get("generation", pool_weights.get("generation", 1))),
             "lambda": synaptic_tune.get("lambda", pool_weights["lambda"]),
             "alpha": synaptic_tune.get("alpha", pool_weights["alpha"]),
@@ -1685,6 +1901,7 @@ class SwarmRouter:
                 "brain_topology": brain_topo,
                 "synaptic_pool": active_pool,
                 "rhythm": rhythm_decision,
+                "thalamocortical": thalamocortical_meta,
                 "synaptic_generation": synaptic_snapshot["generation"],
                 "synaptic_ecg": synaptic_ecg_lines,
                 "notebook_sources_used": notebook_sources_used,
@@ -1703,6 +1920,7 @@ class SwarmRouter:
                 "pacemaker_reward": episode["reward"],
                 "session_id": persistent_session_id or None,
                 "mode": effective_mode,
+                "delivery_label": delivery_label,
                 "title": "Kanade 提纯协奏交付" if effective_mode == "swarm" else "Kanade 轻量回复",
                 "markdown": final_markdown,
                 "contract": contract_text,
@@ -1742,6 +1960,12 @@ class SwarmRouter:
                 "data": {"state": "rest", "bpm": 68, "amplitude": 1.0, "color": "emerald", "label": "窦性平稳 · 交付完成"},
             }
 
+    @staticmethod
+    def _strip_meta_delivery_headings(text: str) -> str:
+        """Strip legacy system-explanatory headings/footers and internal swarm peer chatter."""
+        cleaned, _ = sanitize_final_deliverable(text)
+        return cleaned
+
     def _synthesize_single_slide(
         self,
         prompt: str,
@@ -1757,8 +1981,9 @@ class SwarmRouter:
         pitfalls: Optional[List[Dict[str, Any]]] = None,
         distilled_output: str = "",
         final_refined_output: str = "",
+        ecg_notes_out: Optional[List[str]] = None,
     ) -> str:
-        """Purify multi-node outputs into ONE clean deliverable."""
+        """Purify multi-node outputs into ONE clean deliverable without meta shells or peer chatter."""
         parts: List[str] = []
 
         if fuse_tripped_msg:
@@ -1767,38 +1992,38 @@ class SwarmRouter:
         if plugin_payload and plugin_payload.get("slide_markdown"):
             parts.append(str(plugin_payload["slide_markdown"]))
 
-        valid = [r for r in cloud_results if r.ok and r.content.strip()]
-        if distilled_output and distilled_output.strip():
-            parts.append(f"### ⚗️ 本地蒸馏提纯交付\n\n{distilled_output.strip()}")
-            if len(valid) >= 2:
-                peer_notes = []
-                for peer in valid[:4]:
-                    substantive = _extract_substantive_excerpt(peer.content, max_chars=150)
-                    label = self.adapter.get_display_name(peer.node_id)
-                    peer_notes.append(f"- **{label} 上游要点**：{substantive}")
-                if peer_notes:
-                    parts.append("\n#### 多路原始来源摘录\n" + "\n".join(peer_notes))
-        elif final_refined_output and final_refined_output.strip():
+        all_ok = [r for r in cloud_results if r.ok and r.content.strip()]
+        valid = [r for r in all_ok if not is_internal_triage_json(r.content)]
+
+        def _clean(raw_text: str) -> str:
+            body, notes = sanitize_final_deliverable(raw_text)
+            if notes and ecg_notes_out is not None:
+                ecg_notes_out.extend(notes)
+            return body
+
+        clean_distilled = (
+            _clean(distilled_output)
+            if (distilled_output and distilled_output.strip() and not is_internal_triage_json(distilled_output))
+            else ""
+        )
+        clean_refined = (
+            _clean(final_refined_output)
+            if (final_refined_output and final_refined_output.strip() and not is_internal_triage_json(final_refined_output))
+            else ""
+        )
+
+        if clean_refined:
             # Final pipeline node already absorbed & repaired upstream drafts into a standalone deliverable
-            parts.append(final_refined_output.strip())
+            parts.append(clean_refined)
+        elif clean_distilled:
+            parts.append(clean_distilled)
         elif valid:
-            primary = max(valid, key=lambda r: len(r.content))
-            if mode == "chat" or len(valid) == 1:
-                parts.append(primary.content.strip())
-            else:
-                parts.append(f"### 提纯交付方案\n\n{primary.content.strip()}")
-                peer_notes = []
-                for peer in valid:
-                    if peer.node_id == primary.node_id:
-                        continue
-                    substantive = _extract_substantive_excerpt(peer.content, max_chars=160)
-                    label = self.adapter.get_display_name(peer.node_id)
-                    peer_notes.append(f"- **{label} 协同校验**：{substantive}")
-                if peer_notes:
-                    parts.append("\n#### 蜂群交叉验证要点\n" + "\n".join(peer_notes))
+            # Prefer natural-language cloud deliverable over local fallback when selecting primary answer
+            primary = max(valid, key=lambda r: (not is_local_mlx_node(r.node_id), len(r.content.strip())))
+            parts.append(_clean(primary.content))
         else:
             parts.append(
-                f"### 本地确定性降级交付\n\n未能获取云端节点响应，已依据锁定契约生成基线结论：\n\n{contract}"
+                f"> 暂未获取到模型正文响应，以下为当前基线参考：\n\n{contract}"
             )
 
         footnotes: List[str] = []

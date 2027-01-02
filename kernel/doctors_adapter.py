@@ -53,6 +53,63 @@ VERTEX_ANTHROPIC_VERSION = "vertex-2023-10-16"
 DEFAULT_CLOUD_MAX_TOKENS = 16384
 DEFAULT_CLOUD_TIMEOUT_SEC = 120.0
 
+# Runtime cache of model_id / node_id pairs discovered to reject `temperature` (e.g. HTTP 400 code 7003)
+_NO_TEMPERATURE_MODELS: set[str] = set()
+
+# Known reasoning model substrings that disallow custom `temperature`
+_NO_TEMPERATURE_PATTERNS = (
+    "astra",
+    "gpt-5",
+    "gpt-6",
+    "o1-",
+    "o1",
+    "o3-",
+    "o3",
+    "o4-",
+    "deepseek-reasoner",
+)
+
+
+def model_disallows_temperature(model_id: str = "", node_id: str = "") -> bool:
+    """Return True if a reasoning model is known (statically or dynamically) to reject `temperature`."""
+    mid = str(model_id or "").strip().lower()
+    nid = str(node_id or "").strip().lower()
+    if (mid and mid in _NO_TEMPERATURE_MODELS) or (nid and nid in _NO_TEMPERATURE_MODELS):
+        return True
+    for key in (mid, nid):
+        if not key:
+            continue
+        if any(p in key for p in ("astra", "gpt-5", "gpt-6", "deepseek-reasoner", "o4-mini")):
+            return True
+        if key in ("o1", "o3", "o4") or key.startswith(("o1-", "o3-", "o4-")) or "/o1" in key or "/o3" in key or "/o4" in key:
+            return True
+    return False
+
+
+def mark_model_no_temperature(model_id: str = "", node_id: str = "") -> None:
+    """Remember in-process that a model/node rejects `temperature` so future calls omit it immediately."""
+    for key in (str(model_id or "").strip().lower(), str(node_id or "").strip().lower()):
+        if key:
+            _NO_TEMPERATURE_MODELS.add(key)
+
+
+def _is_temperature_unsupported_error(resp_text: str) -> bool:
+    low = str(resp_text or "").lower()
+    if "temperature" not in low:
+        return False
+    return any(
+        cue in low
+        for cue in (
+            "unsupported parameter",
+            "not supported",
+            "unsupported_value",
+            "cannot be set",
+            "7003",
+            "does not support",
+            "invalid_request_error",
+        )
+    )
+
 # Extra binary search paths for macOS GUI launches where Homebrew / Cloud SDK aren't on PATH
 GCLOUD_SEARCH_CANDIDATES = (
     "/opt/homebrew/bin/gcloud",
@@ -1013,12 +1070,14 @@ class DoctorsAdapter:
         effective_temp = round(max(0.0, min(1.5, float(temperature))), 2) if temperature is not None else 0.4
         effective_read_timeout = float(timeout or DEFAULT_CLOUD_TIMEOUT_SEC)
         http_timeout = httpx.Timeout(connect=15.0, read=effective_read_timeout, write=30.0, pool=15.0)
+        omit_temp = model_disallows_temperature(spec.model_id, spec.id)
         payload: Dict[str, Any] = {
             "model": spec.model_id,
             "messages": messages,
-            "temperature": effective_temp,
             "max_tokens": effective_max_tokens,
         }
+        if not omit_temp:
+            payload["temperature"] = effective_temp
 
         try:
             async with httpx.AsyncClient(timeout=http_timeout) as client:
@@ -1027,19 +1086,47 @@ class DoctorsAdapter:
                     headers={"Authorization": f"Bearer {api_key}"},
                     json=payload,
                 )
-                # Graceful fallback to text-only if cloud endpoint rejects multimodal image blocks
-                if resp.status_code in (400, 422) and valid_images:
-                    text_messages = list(messages[:-1]) + [{"role": "user", "content": prompt}]
+                # Automatic compatibility retry: strip `temperature` if reasoning model rejects it (e.g. HTTP 400 code 7003)
+                if (
+                    resp.status_code in (400, 422)
+                    and "temperature" in payload
+                    and _is_temperature_unsupported_error(resp.text)
+                ):
+                    mark_model_no_temperature(spec.model_id, spec.id)
+                    payload = dict(payload)
+                    payload.pop("temperature", None)
                     resp = await client.post(
                         url,
                         headers={"Authorization": f"Bearer {api_key}"},
-                        json={
-                            "model": spec.model_id,
-                            "messages": text_messages,
-                            "temperature": 0.4,
-                            "max_tokens": effective_max_tokens,
-                        },
+                        json=payload,
                     )
+                # Graceful fallback to text-only if cloud endpoint rejects multimodal image blocks
+                if resp.status_code in (400, 422) and valid_images:
+                    text_messages = list(messages[:-1]) + [{"role": "user", "content": prompt}]
+                    text_payload: Dict[str, Any] = {
+                        "model": spec.model_id,
+                        "messages": text_messages,
+                        "max_tokens": effective_max_tokens,
+                    }
+                    if not model_disallows_temperature(spec.model_id, spec.id) and "temperature" in payload:
+                        text_payload["temperature"] = effective_temp
+                    resp = await client.post(
+                        url,
+                        headers={"Authorization": f"Bearer {api_key}"},
+                        json=text_payload,
+                    )
+                    if (
+                        resp.status_code in (400, 422)
+                        and "temperature" in text_payload
+                        and _is_temperature_unsupported_error(resp.text)
+                    ):
+                        mark_model_no_temperature(spec.model_id, spec.id)
+                        text_payload.pop("temperature", None)
+                        resp = await client.post(
+                            url,
+                            headers={"Authorization": f"Bearer {api_key}"},
+                            json=text_payload,
+                        )
                 # Graceful fallback if a legacy gateway caps max_tokens below 16384
                 if (
                     resp.status_code in (400, 422)

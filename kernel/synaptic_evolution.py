@@ -52,6 +52,7 @@ ALPHA_CROSS_BOUNDS = (0.20, 0.65)
 ALPHA_SAME_BOUNDS = (0.10, 0.45)
 BETA_BOUNDS = (0.30, 0.95)
 TRUST_BOUNDS = (0.30, 1.00)  # Hard anti-Dead-ReLU floor >= 0.30
+RESIDUAL_ANCHOR_BOUNDS = (0.50, 2.00)
 
 HOMEOSTATIC_REBOUND_INTERVAL = 3  # Idle turns before uncalled low-trust node rebounds
 HOMEOSTATIC_REBOUND_RATE = 0.05   # 5% rebound toward neutral baseline 1.0
@@ -87,6 +88,7 @@ DEFAULT_NEUROMODULATOR_POOLS: Dict[str, Dict[str, Any]] = {
         "alpha_cross_vendor": 0.36,
         "alpha_same_model": 0.20,
         "beta": 0.78,
+        "residual_anchor_weight": 1.0,
     },
     "engineering_build": {
         "label": "工程节律",
@@ -97,6 +99,7 @@ DEFAULT_NEUROMODULATOR_POOLS: Dict[str, Dict[str, Any]] = {
         "alpha_cross_vendor": 0.40,
         "alpha_same_model": 0.26,
         "beta": 0.60,
+        "residual_anchor_weight": 1.0,
     },
     "open_explore": {
         "label": "探索节律",
@@ -107,6 +110,7 @@ DEFAULT_NEUROMODULATOR_POOLS: Dict[str, Dict[str, Any]] = {
         "alpha_cross_vendor": 0.36,
         "alpha_same_model": 0.24,
         "beta": 0.40,
+        "residual_anchor_weight": 1.0,
     },
     "quick_qa": {
         "label": "快反节律",
@@ -117,6 +121,7 @@ DEFAULT_NEUROMODULATOR_POOLS: Dict[str, Dict[str, Any]] = {
         "alpha_cross_vendor": 0.48,
         "alpha_same_model": 0.32,
         "beta": 0.55,
+        "residual_anchor_weight": 1.0,
     },
 }
 
@@ -187,6 +192,10 @@ def _normalize_pool_bucket(raw: Dict[str, Any], default_bucket: Dict[str, Any]) 
         *ALPHA_SAME_BOUNDS,
     )
     b["beta"] = _clamp(b.get("beta", default_bucket["beta"]), *BETA_BOUNDS)
+    b["residual_anchor_weight"] = _clamp(
+        b.get("residual_anchor_weight", default_bucket.get("residual_anchor_weight", 1.0)),
+        *RESIDUAL_ANCHOR_BOUNDS,
+    )
     return b
 
 
@@ -591,6 +600,9 @@ def run_fast_loop_tuning(
     pool_name: Optional[str] = None,
     explicit_rating: Optional[str] = None,
     implicit_signals: Optional[List[str]] = None,
+    pain_tag: Optional[str] = None,
+    pacemaker_reward: Optional[float] = None,
+    redundant_nodes: Optional[List[str]] = None,
     spent_cny: float = 0.0,
     total_ms: int = 0,
     complete_delivery: bool = True,
@@ -600,20 +612,22 @@ def run_fast_loop_tuning(
     """Pure-Python deterministic fast-loop parameter tuner (ZERO LLM tokens).
 
     - Tunes ONLY the active neuromodulator scenario pool (ZERO cross-pool contamination!).
-    - Enforces hard anti-Dead-ReLU trust floor (`>= 0.30`) and triggers homeostatic rebound
-      toward `1.0` for idle low-trust nodes every `rebound_interval` turns.
-    - Updates `spinal_reflex_cache` on consecutive positive adoptions in `reflex` mode.
-    - Monitors 5-turn canary observation window and performs silent auto-rollback if pain rises.
+    - Connects explicit human pain tags directly into clamped deterministic updates + rollback snapshot:
+      * `overkill_cost`: λ +0.08, α -0.06, slowest/redundant node trust -0.12
+      * `missed_hallucination`: β +0.10, λ -0.03, primary offending node trust -0.15
+      * `context_drift`: residual_anchor_weight +0.15, β +0.03 (plus forwarded to rhythm_architect)
+    - Enforces hard anti-Dead-ReLU trust floor (`>= 0.30`) and homeostatic rebound.
     """
     w = load_synaptic_weights()
     sig = classify_task_signature(prompt)
     active_pool = classify_neuromodulator_pool(prompt, explicit_pool=pool_name, weights_data=w)
     w["active_pool"] = active_pool
     imp = list(implicit_signals or [])
+    norm_pain_tag = str(pain_tag or "").strip().lower()
     is_positive = explicit_rating == "positive"
-    is_negative = (explicit_rating == "negative") or bool(imp)
+    is_negative = (explicit_rating == "negative") or bool(imp) or bool(norm_pain_tag)
 
-    if card_events is not None or explicit_rating is not None:
+    if card_events is not None or explicit_rating is not None or norm_pain_tag:
         append_synaptic_trajectory(
             {
                 "ts": time.time(),
@@ -622,6 +636,8 @@ def run_fast_loop_tuning(
                 "metabolic_mode": metabolic_mode,
                 "nodes_used": list(dict.fromkeys(nodes_used or [])),
                 "explicit_rating": explicit_rating,
+                "pain_tag": norm_pain_tag or None,
+                "pacemaker_reward": round(float(pacemaker_reward), 3) if pacemaker_reward is not None else None,
                 "implicit_signals": imp,
                 "spent_cny": round(float(spent_cny or 0.0), 6),
                 "total_ms": int(total_ms or 0),
@@ -637,8 +653,12 @@ def run_fast_loop_tuning(
             "frozen": True,
             "active_pool": active_pool,
             "generation": w["generation"],
+            "delta_alpha": 0.0,
             "delta_beta": 0.0,
             "delta_lambda": 0.0,
+            "delta_residual_anchor": 0.0,
+            "node_weight_deltas": {},
+            "param_summary": "进化已冻结（参数保持不变）",
             "needs_slow_loop": False,
             "rollback_event": None,
             "rebounded_nodes": [],
@@ -652,42 +672,114 @@ def run_fast_loop_tuning(
     )
     bucket = _normalize_pool_bucket(raw_bucket, fallback_def)
 
+    # Save pre-tuning snapshot for 1-click rollback whenever an explicit pain-tag correction arrives
+    if norm_pain_tag in ("overkill_cost", "missed_hallucination", "context_drift"):
+        hist = list(w.get("formula_history") or [])
+        hist.append(
+            {
+                "generation": int(w.get("generation", 1)),
+                "formula_expr": str(w.get("formula_expr") or DEFAULT_FORMULA_EXPR),
+                "active_pool": active_pool,
+                "lambda": float(bucket["lambda"]),
+                "alpha": float(bucket["alpha"]),
+                "alpha_cross_vendor": float(bucket["alpha_cross_vendor"]),
+                "alpha_same_model": float(bucket["alpha_same_model"]),
+                "beta": float(bucket["beta"]),
+                "neuromodulator_pools": copy.deepcopy(pools),
+                "node_trust": copy.deepcopy(dict(w.get("node_trust") or {})),
+                "is_param_snapshot": True,
+                "note": f"纠偏调参前快照 ({norm_pain_tag})",
+                "timestamp": time.time(),
+            }
+        )
+        w["formula_history"] = hist[-16:]
+
     trust_map: Dict[str, float] = dict(w.get("node_trust") or {})
     idle_rounds: Dict[str, int] = dict(w.get("node_idle_rounds") or {})
     prev_lam = float(bucket["lambda"])
+    prev_alpha = float(bucket["alpha"])
     prev_beta = float(bucket["beta"])
+    prev_anchor = float(bucket.get("residual_anchor_weight", 1.0))
     lam = prev_lam
-    alpha = float(bucket["alpha"])
+    alpha = prev_alpha
     alpha_cross = float(bucket["alpha_cross_vendor"])
     alpha_same = float(bucket["alpha_same_model"])
     beta = prev_beta
+    anchor_w = prev_anchor
+    node_weight_deltas: Dict[str, float] = {}
+    unique_nodes = list(dict.fromkeys([str(n) for n in (nodes_used or []) if n]))
 
     if is_positive and not imp:
-        alpha = _clamp(alpha + 0.01, *ALPHA_BOUNDS)
-        alpha_cross = _clamp(alpha_cross + 0.01, *ALPHA_CROSS_BOUNDS)
-        alpha_same = _clamp(min(alpha_same + 0.005, alpha_cross - 0.04), *ALPHA_SAME_BOUNDS)
+        rw_boost = 1.5 if (pacemaker_reward is not None and float(pacemaker_reward) >= 1.0) else 1.0
+        alpha = _clamp(alpha + 0.01 * rw_boost, *ALPHA_BOUNDS)
+        alpha_cross = _clamp(alpha_cross + 0.01 * rw_boost, *ALPHA_CROSS_BOUNDS)
+        alpha_same = _clamp(min(alpha_same + 0.005 * rw_boost, alpha_cross - 0.04), *ALPHA_SAME_BOUNDS)
         lam = _clamp(lam + 0.005, *LAMBDA_BOUNDS)
         beta = _clamp(beta - 0.005, *BETA_BOUNDS)
-        for nid in dict.fromkeys(nodes_used or []):
-            trust_map[nid] = _clamp(float(trust_map.get(nid, 0.80)) + 0.02, *TRUST_BOUNDS)
+        for nid in unique_nodes:
+            old_t = float(trust_map.get(nid, 0.80))
+            new_t = _clamp(old_t + 0.02 * rw_boost, *TRUST_BOUNDS)
+            trust_map[nid] = new_t
+            node_weight_deltas[nid] = round(new_t - old_t, 4)
     elif is_negative:
-        beta = _clamp(beta + 0.02, *BETA_BOUNDS)
-        alpha = _clamp(alpha - 0.01, *ALPHA_BOUNDS)
-        alpha_cross = _clamp(alpha_cross - 0.01, *ALPHA_CROSS_BOUNDS)
-        alpha_same = _clamp(min(alpha_same - 0.01, alpha_cross - 0.04), *ALPHA_SAME_BOUNDS)
-        if "implicit_budget_overrun" in imp or "implicit_node_error" in imp:
-            lam = _clamp(lam - 0.02, *LAMBDA_BOUNDS)
-        for nid in dict.fromkeys(nodes_used or []):
-            trust_map[nid] = _clamp(float(trust_map.get(nid, 0.80)) - 0.03, *TRUST_BOUNDS)
+        if norm_pain_tag == "overkill_cost":
+            # 杀鸡用牛刀（太贵太慢）: raise metabolic/latency penalty λ (+0.08), lower expansion α (-0.06),
+            # penalize slowest/redundant non-essential node (-0.12)
+            lam = _clamp(lam + 0.08, *LAMBDA_BOUNDS)
+            alpha = _clamp(alpha - 0.06, *ALPHA_BOUNDS)
+            alpha_cross = _clamp(alpha_cross - 0.05, *ALPHA_CROSS_BOUNDS)
+            alpha_same = _clamp(min(alpha_same - 0.05, alpha_cross - 0.04), *ALPHA_SAME_BOUNDS)
+            targets = list(dict.fromkeys([str(n) for n in (redundant_nodes or []) if n]))
+            if not targets and unique_nodes:
+                targets = [unique_nodes[-1]]
+            for nid in targets:
+                old_t = float(trust_map.get(nid, 0.80))
+                new_t = _clamp(old_t - 0.12, *TRUST_BOUNDS)
+                trust_map[nid] = new_t
+                node_weight_deltas[nid] = round(new_t - old_t, 4)
+        elif norm_pain_tag == "missed_hallucination":
+            # 漏幻觉了（应加盲跑/挑刺）: raise critique/veto intensity β (+0.10), slightly lower λ (-0.03),
+            # penalize offending primary node(s) (-0.15)
+            beta = _clamp(beta + 0.10, *BETA_BOUNDS)
+            lam = _clamp(lam - 0.03, *LAMBDA_BOUNDS)
+            targets = unique_nodes[:2] if unique_nodes else []
+            for nid in targets:
+                old_t = float(trust_map.get(nid, 0.80))
+                new_t = _clamp(old_t - 0.15, *TRUST_BOUNDS)
+                trust_map[nid] = new_t
+                node_weight_deltas[nid] = round(new_t - old_t, 4)
+        elif norm_pain_tag == "context_drift":
+            # 上下文跑偏: boost residual intent anchor weight (+0.15) + modestly tighten veto β (+0.03)
+            anchor_w = _clamp(anchor_w + 0.15, *RESIDUAL_ANCHOR_BOUNDS)
+            beta = _clamp(beta + 0.03, *BETA_BOUNDS)
+            for nid in unique_nodes:
+                old_t = float(trust_map.get(nid, 0.80))
+                new_t = _clamp(old_t - 0.03, *TRUST_BOUNDS)
+                trust_map[nid] = new_t
+                node_weight_deltas[nid] = round(new_t - old_t, 4)
+        else:
+            beta = _clamp(beta + 0.02, *BETA_BOUNDS)
+            alpha = _clamp(alpha - 0.01, *ALPHA_BOUNDS)
+            alpha_cross = _clamp(alpha_cross - 0.01, *ALPHA_CROSS_BOUNDS)
+            alpha_same = _clamp(min(alpha_same - 0.01, alpha_cross - 0.04), *ALPHA_SAME_BOUNDS)
+            if "implicit_budget_overrun" in imp or "implicit_node_error" in imp:
+                lam = _clamp(lam - 0.02, *LAMBDA_BOUNDS)
+            for nid in unique_nodes:
+                old_t = float(trust_map.get(nid, 0.80))
+                new_t = _clamp(old_t - 0.03, *TRUST_BOUNDS)
+                trust_map[nid] = new_t
+                node_weight_deltas[nid] = round(new_t - old_t, 4)
 
     delta_lam = round(lam - prev_lam, 4)
+    delta_alpha = round(alpha - prev_alpha, 4)
     delta_beta = round(beta - prev_beta, 4)
+    delta_anchor = round(anchor_w - prev_anchor, 4)
 
     # Apply homeostatic trust rebound for idle low-trust nodes (anti-Dead-ReLU)
     trust_map, idle_rounds, rebounded_nodes = apply_homeostatic_trust_rebound(
         trust_map,
         idle_rounds,
-        called_nodes=list(nodes_used or []),
+        called_nodes=unique_nodes,
         rebound_interval=rebound_interval,
     )
 
@@ -697,6 +789,7 @@ def run_fast_loop_tuning(
     bucket["alpha_cross_vendor"] = alpha_cross
     bucket["alpha_same_model"] = alpha_same
     bucket["beta"] = beta
+    bucket["residual_anchor_weight"] = anchor_w
     pools[active_pool] = bucket
     w["neuromodulator_pools"] = pools
     w["node_trust"] = trust_map
@@ -714,8 +807,8 @@ def run_fast_loop_tuning(
         entry = dict(reflex_cache.get(sig) or {"streak": 0, "node_id": "", "hits": 0})
         if is_positive and not imp:
             entry["streak"] = int(entry.get("streak", 0)) + 1
-            if nodes_used:
-                entry["node_id"] = nodes_used[0]
+            if unique_nodes:
+                entry["node_id"] = unique_nodes[0]
             entry["updated_at"] = time.time()
             reflex_cache[sig] = entry
         elif is_negative:
@@ -746,10 +839,31 @@ def run_fast_loop_tuning(
 
     save_synaptic_weights(w)
     needs_slow = int(streaks.get(sig, 0)) >= SLOW_LOOP_PAIN_STREAK_REQUIRED and not w.get("frozen")
+    pool_label = str(bucket.get("label") or active_pool)
+    diff_parts = []
+    if delta_lam:
+        diff_parts.append(f"λ {prev_lam:.2f} → {lam:.2f}")
+    if delta_alpha:
+        diff_parts.append(f"α {prev_alpha:.2f} → {alpha:.2f}")
+    if delta_beta:
+        diff_parts.append(f"β {prev_beta:.2f} → {beta:.2f}")
+    if delta_anchor:
+        diff_parts.append(f"残差锚点 {prev_anchor:.2f} → {anchor_w:.2f}")
+    if node_weight_deltas:
+        first_nid, first_d = next(iter(node_weight_deltas.items()))
+        if first_d < 0:
+            role_txt = "冗余节点权重" if norm_pain_tag == "overkill_cost" else f"节点 {first_nid} 信任"
+            diff_parts.append(f"{role_txt} {first_d:+.2f}")
+    param_summary = (
+        f"{pool_label}已微调：" + " · ".join(diff_parts)
+        if diff_parts
+        else f"{pool_label}保持稳态（λ={lam:.2f} · α={alpha:.2f} · β={beta:.2f}）"
+    )
     return {
         "tuned": True,
         "frozen": False,
         "active_pool": active_pool,
+        "pool_label": pool_label,
         "task_sig": sig,
         "generation": w["generation"],
         "lambda": w["lambda"],
@@ -757,8 +871,15 @@ def run_fast_loop_tuning(
         "alpha_cross_vendor": w["alpha_cross_vendor"],
         "alpha_same_model": w["alpha_same_model"],
         "beta": w["beta"],
+        "residual_anchor_weight": anchor_w,
         "delta_lambda": delta_lam,
+        "delta_alpha": delta_alpha,
         "delta_beta": delta_beta,
+        "delta_residual_anchor": delta_anchor,
+        "node_weight_deltas": node_weight_deltas,
+        "param_summary": param_summary,
+        "pain_tag": norm_pain_tag or None,
+        "pacemaker_reward": round(float(pacemaker_reward), 3) if pacemaker_reward is not None else None,
         "pain_streak": int(streaks.get(sig, 0)),
         "needs_slow_loop": needs_slow,
         "rollback_event": rollback_event,
@@ -972,31 +1093,39 @@ def rollback_synaptic_generation(target_generation: Optional[int] = None) -> Dic
 
     cur_gen = int(w.get("generation", 1))
     chosen = None
+    popped_param_snap = False
     if target_generation is not None:
         for snap in reversed(history):
             if int(snap.get("generation", 0)) == int(target_generation):
                 chosen = snap
                 break
     else:
-        for snap in reversed(history):
-            if int(snap.get("generation", 0)) < cur_gen:
-                chosen = snap
-                break
-        if chosen is None:
-            chosen = history[0]
+        if history and history[-1].get("is_param_snapshot"):
+            chosen = history.pop()
+            popped_param_snap = True
+            w["formula_history"] = history
+        else:
+            for snap in reversed(history):
+                if int(snap.get("generation", 0)) < cur_gen:
+                    chosen = snap
+                    break
+            if chosen is None:
+                chosen = history[0]
 
     if chosen is None:
         raise KeyError(f"未找到目标版本 Gen {target_generation}")
 
     w["generation"] = int(chosen.get("generation", 1))
     w["formula_expr"] = str(chosen.get("formula_expr") or DEFAULT_FORMULA_EXPR)
-    ap = str(w.get("active_pool") or "engineering_build")
+    ap = str(chosen.get("active_pool") or w.get("active_pool") or "engineering_build")
     if isinstance(chosen.get("neuromodulator_pools"), dict):
         w["neuromodulator_pools"] = copy.deepcopy(chosen["neuromodulator_pools"])
     elif ap in (w.get("neuromodulator_pools") or {}):
         w["neuromodulator_pools"][ap]["lambda"] = _clamp(chosen.get("lambda", 0.80), *LAMBDA_BOUNDS)
         w["neuromodulator_pools"][ap]["alpha"] = _clamp(chosen.get("alpha", 0.35), *ALPHA_BOUNDS)
         w["neuromodulator_pools"][ap]["beta"] = _clamp(chosen.get("beta", 0.60), *BETA_BOUNDS)
+    if isinstance(chosen.get("node_trust"), dict):
+        w["node_trust"] = copy.deepcopy(chosen["node_trust"])
     w["lambda"] = _clamp(chosen.get("lambda", 0.80), *LAMBDA_BOUNDS)
     w["alpha"] = _clamp(chosen.get("alpha", 0.35), *ALPHA_BOUNDS)
     w["beta"] = _clamp(chosen.get("beta", 0.60), *BETA_BOUNDS)
@@ -1012,7 +1141,8 @@ def rollback_synaptic_generation(target_generation: Optional[int] = None) -> Dic
         "rolled_back": True,
         "from_generation": cur_gen,
         "to_generation": w["generation"],
-        "reason": "人类主权一键回滚",
+        "restored_param_snapshot": popped_param_snap,
+        "reason": "人类主权一键回滚（已恢复调参前快照）" if popped_param_snap else "人类主权一键回滚",
         "timestamp": time.time(),
     }
     return save_synaptic_weights(w)

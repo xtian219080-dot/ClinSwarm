@@ -313,15 +313,15 @@
     box-shadow: 0 0 8px var(--sky);
   }
 
-  /* Center Vital Pill (Dock target for ECG — floats cleanly without squeezing sides) */
+  /* Center Vital Pill (Dock target for ECG + inline Rhythm + ATP — unified frosted glass) */
   .vital-pill {
     position: absolute;
     left: 50%;
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     height: 36px;
-    padding: 4px 13px 4px 9px;
+    padding: 4px 12px 4px 9px;
     border-radius: 999px;
     background: var(--bg-pill);
     border: 1px solid var(--border);
@@ -345,22 +345,23 @@
   }
 
   .vital-ecg-slot {
-    width: 104px;
+    width: 96px;
     height: 26px;
     position: relative;
     flex-shrink: 0;
   }
   .vital-divider {
     width: 1px;
-    height: 15px;
+    height: 14px;
     background: var(--border-strong);
+    opacity: 0.65;
     flex-shrink: 0;
   }
   .atp-meter {
     display: flex;
     flex-direction: column;
     gap: 3px;
-    min-width: 96px;
+    min-width: 92px;
   }
   .atp-text {
     font-size: 10.5px;
@@ -416,19 +417,20 @@
   }
 
   /* Responsive Topbar Graceful Compaction (never wraps, never squishes dots) */
-  @media (max-width: 1140px) {
+  @media (max-width: 1200px) {
     .topbar { padding: 0 14px; }
     .brand-sep, .brand-kanji { display: none; }
-    .vital-ecg-slot { width: 82px; }
+    .vital-pill { gap: 6px; padding: 4px 10px 4px 8px; }
+    .vital-ecg-slot { width: 76px; }
     .atp-meter { min-width: 78px; }
   }
-  @media (max-width: 940px) {
+  @media (max-width: 980px) {
     #topNewChatBtn .btn-label,
     #liveCanvasToggleBtn .btn-label { display: none; }
     #topNewChatBtn { width: 34px; padding: 0; }
     .topbar-divider { display: none; }
     .bbb-shield { padding: 0 10px; }
-    body.state-active .vital-pill { top: 54px; height: 30px; padding: 3px 11px 3px 8px; }
+    body.state-active .vital-pill { top: 54px; height: 32px; padding: 3px 11px 3px 8px; }
   }
   @media (max-width: 720px) {
     #brainTopoBtn .btn-label,
@@ -652,29 +654,88 @@
     white-space: nowrap;
     flex-shrink: 0;
   }
-  .slide-actions {
+  /* Quiet editorial eyebrow for legacy explanatory process labels (never a giant H3 body title) */
+  .slide-meta-eyebrow {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    flex-wrap: nowrap;
+    margin: 4px 0 10px 0;
+    padding: 3px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--bg-pill);
+    color: var(--text-muted);
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.03em;
+    line-height: 1.4;
+  }
+  .slide-meta-eyebrow::before {
+    content: "";
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--emerald);
+    opacity: 0.72;
     flex-shrink: 0;
+  }
+  .slide-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 12px;
+    flex-wrap: wrap;
+    margin-top: 22px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+    transition: opacity 260ms ease, transform 260ms ease;
+  }
+  .slide-footer.is-pending {
+    opacity: 0;
+    pointer-events: none;
+    max-height: 0;
+    margin-top: 0;
+    padding-top: 0;
+    border-top-color: transparent;
+    overflow: hidden;
+    transform: translateY(4px);
+  }
+  .slide-footer-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .slide-footer-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
     margin-left: auto;
+  }
+  .slide-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    gap: 8px 10px;
+    flex-wrap: wrap;
   }
   .slide-seg-group {
     display: inline-flex;
     align-items: center;
     height: 30px;
     padding: 2px;
-    border-radius: 10px;
+    border-radius: 999px;
     background: var(--bg-pill);
     border: 1px solid var(--border);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   }
   .slide-seg-sep {
     width: 1px;
-    height: 14px;
+    height: 13px;
     background: var(--border);
-    margin: 0 1px;
+    margin: 0 2px;
     flex-shrink: 0;
   }
   .slide-tool-btn {
@@ -683,8 +744,8 @@
     justify-content: center;
     gap: 5px;
     height: 24px;
-    padding: 0 9px;
-    border-radius: 7px;
+    padding: 0 10px;
+    border-radius: 999px;
     border: none;
     background: transparent;
     color: var(--text-soft);
@@ -721,8 +782,8 @@
   }
   .slide-tool-btn.synapse-pill {
     height: 30px;
-    padding: 0 11px;
-    border-radius: 10px;
+    padding: 0 12px;
+    border-radius: 999px;
     border: 1px solid rgba(52, 211, 153, 0.28);
     background: var(--emerald-dim);
     color: var(--emerald);
@@ -1563,18 +1624,132 @@
   .pop-item.active { background: var(--emerald-dim); color: var(--emerald); }
   .pop-item small { font-size: 10.5px; color: var(--text-muted); }
   .pain-chip {
-    padding: 5px 10px;
+    padding: 6px 12px;
     border-radius: 999px;
     border: 1px solid var(--border);
     background: var(--bg-card);
     color: var(--text-soft);
     font-size: 12px;
+    font-weight: 500;
     cursor: pointer;
+    transition: all 0.18s ease;
   }
   .pain-chip:hover, .pain-chip.active {
     border-color: rgba(251, 113, 133, 0.45);
     background: var(--coral-dim);
     color: var(--coral);
+  }
+  .modal-close-x {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 17px;
+    line-height: 1;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.16s ease, color 0.16s ease;
+  }
+  .modal-close-x:hover {
+    background: rgba(148, 163, 184, 0.16);
+    color: var(--text);
+  }
+  .pain-param-preview {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--bg-pill);
+    color: var(--text-soft);
+    font-size: 11.5px;
+    line-height: 1.5;
+  }
+  .pain-param-preview::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--emerald);
+    flex-shrink: 0;
+  }
+  .pain-submit-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    height: 36px;
+    padding: 0 18px;
+    border-radius: 999px;
+    border: 1px solid rgba(16, 185, 129, 0.45);
+    background: linear-gradient(135deg, #10b981 0%, #0d9488 100%);
+    color: #ffffff;
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    cursor: pointer;
+    box-shadow: 0 6px 18px rgba(16, 185, 129, 0.28);
+    transition: transform 0.16s ease, box-shadow 0.2s ease, filter 0.18s ease, opacity 0.18s ease;
+  }
+  .pain-submit-btn:hover:not(:disabled) {
+    filter: brightness(1.06);
+    transform: translateY(-1px);
+    box-shadow: 0 8px 22px rgba(16, 185, 129, 0.36);
+  }
+  .pain-submit-btn:active:not(:disabled) {
+    transform: translateY(0) scale(0.98);
+  }
+  .pain-submit-btn:disabled {
+    opacity: 0.6;
+    cursor: wait;
+    transform: none;
+  }
+  .slide-tool-btn.reject.rejected {
+    background: var(--coral-dim);
+    color: var(--coral);
+  }
+  .pain-receipt-pill {
+    position: fixed;
+    left: 50%;
+    bottom: 84px;
+    transform: translateX(-50%) translateY(8px);
+    z-index: 1200;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 16px;
+    border-radius: 999px;
+    border: 1px solid rgba(62, 142, 126, 0.38);
+    background: var(--bg-card);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 500;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18), 0 0 18px rgba(62, 142, 126, 0.18);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 260ms ease, transform 260ms var(--spring);
+  }
+  .pain-receipt-pill.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+  .pain-receipt-pill::before {
+    content: "";
+    width: 6.5px;
+    height: 6.5px;
+    border-radius: 50%;
+    background: var(--emerald);
+    box-shadow: 0 0 8px var(--emerald);
+    flex-shrink: 0;
   }
   .tab-pills {
     display: inline-flex;
@@ -1804,42 +1979,57 @@
   .synaptic-kv .k { font-size: 10.5px; color: var(--text-muted); }
   .synaptic-kv .v { font-size: 13px; font-weight: 700; color: var(--emerald); margin-top: 2px; }
 
-  /* Rhythm Architect: Quiet like breathing, subtle shimmer on modulation */
-  .vital-rhythm-cluster {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    position: relative;
-  }
+  /* Rhythm Architect: Quiet like breathing, subtle shimmer on modulation (inline inside .vital-pill) */
   .rhythm-dot {
-    width: 7px;
-    height: 7px;
+    width: 6.5px;
+    height: 6.5px;
     border-radius: 50%;
     flex-shrink: 0;
     background-color: #3E8E7E;
-    transition: background-color 300ms ease, box-shadow 300ms ease;
+    transition: background-color 300ms ease, box-shadow 300ms ease, transform 220ms ease;
     box-shadow: 0 0 6px rgba(62, 142, 126, 0.35);
   }
   .rhythm-micro-capsule {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    height: 30px;
-    padding: 0 11px;
+    gap: 5.5px;
+    height: 24px;
+    padding: 0 7px 0 8px;
     border-radius: 999px;
-    border: 1px solid var(--border);
-    background: var(--bg-pill);
+    border: 1px solid transparent;
+    background: transparent;
     color: var(--text-soft);
+    font-family: inherit;
     font-size: 11.5px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    line-height: 1;
     cursor: pointer;
     user-select: none;
-    transition: border-color 300ms ease, box-shadow 300ms ease, background 220ms ease;
+    transition: border-color 280ms ease, box-shadow 280ms ease, background 200ms ease, color 200ms ease;
     position: relative;
     white-space: nowrap;
+    flex-shrink: 0;
   }
   .rhythm-micro-capsule:hover {
-    border-color: var(--border-strong);
+    background: rgba(148, 163, 184, 0.14);
     color: var(--text);
+  }
+  .rhythm-micro-capsule:hover .rhythm-dot {
+    transform: scale(1.12);
+  }
+  .rhythm-micro-capsule .rhythm-chevron {
+    width: 10px;
+    height: 10px;
+    opacity: 0.45;
+    flex-shrink: 0;
+    transition: opacity 200ms ease, transform 220ms ease;
+  }
+  .rhythm-micro-capsule:hover .rhythm-chevron {
+    opacity: 0.85;
+  }
+  .rhythm-micro-capsule.is-cross {
+    background: rgba(148, 163, 184, 0.09);
   }
   .rhythm-cross-hint {
     display: inline-block;
@@ -1847,18 +2037,19 @@
     opacity: 0;
     overflow: hidden;
     color: var(--text-muted);
-    font-size: 11px;
+    font-size: 10.5px;
+    font-weight: 400;
     transition: max-width 300ms ease, opacity 300ms ease, margin 300ms ease;
     margin-left: 0;
   }
   .rhythm-micro-capsule.is-cross .rhythm-cross-hint {
-    max-width: 150px;
+    max-width: 110px;
     opacity: 0.82;
-    margin-left: 2px;
+    margin-left: 1px;
   }
   .rhythm-override-menu {
     position: fixed;
-    top: 56px;
+    top: 58px;
     left: 50%;
     transform: translateX(-50%) translateY(-6px);
     min-width: 224px;
@@ -1867,8 +2058,9 @@
     border-radius: 14px;
     border: 1px solid var(--border);
     background: var(--bg-card);
-    backdrop-filter: blur(20px);
-    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.34);
+    backdrop-filter: blur(22px);
+    -webkit-backdrop-filter: blur(22px);
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.30);
     z-index: 990;
     opacity: 0;
     pointer-events: none;
@@ -2059,27 +2251,28 @@
       </div>
     </div>
 
-    <!-- Vital Pill + Quiet Rhythm Micro-Capsule (平时如呼吸，变调有微光) -->
-    <div class="vital-rhythm-cluster">
-      <div class="vital-pill" id="vitalPill" title="点击展开/收起「突触心电图」（卡片浓度升降、侧抑制与 help/veto 轨迹）">
-        <div class="vital-ecg-slot">
-          <canvas id="ecgMiniCanvas" width="224" height="56"></canvas>
-        </div>
-        <div class="vital-divider"></div>
-        <div class="atp-meter">
-          <div class="atp-text">
-            <span id="atpSpentLabel">¥0.000</span>
-            <span id="atpLimitLabel">/ ¥0.50</span>
-          </div>
-          <div class="atp-track"><div class="atp-fill" id="atpFill"></div></div>
-        </div>
+    <!-- Unified Vital Pill: ECG | Quiet Rhythm Micro-Capsule | ATP Budget (平时如呼吸，变调有微光) -->
+    <div class="vital-pill" id="vitalPill" title="点击展开/收起「突触心电图」（卡片浓度升降、侧抑制与 help/veto 轨迹）">
+      <div class="vital-ecg-slot">
+        <canvas id="ecgMiniCanvas" width="224" height="56"></canvas>
       </div>
-
+      <div class="vital-divider"></div>
       <button class="rhythm-micro-capsule" id="rhythmMicroCapsule" type="button" title="当前节律（点击可一键切至其他节律并记入偏好）">
         <span class="rhythm-dot" id="rhythmCapsuleDot"></span>
         <span id="rhythmCapsuleLabel">工程节律</span>
         <span class="rhythm-cross-hint" id="rhythmCrossHint"></span>
+        <svg class="rhythm-chevron" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="3 4.5 6 7.5 9 4.5"></polyline>
+        </svg>
       </button>
+      <div class="vital-divider"></div>
+      <div class="atp-meter">
+        <div class="atp-text">
+          <span id="atpSpentLabel">¥0.000</span>
+          <span id="atpLimitLabel">/ ¥0.50</span>
+        </div>
+        <div class="atp-track"><div class="atp-fill" id="atpFill"></div></div>
+      </div>
     </div>
 
     <div class="topbar-right">
@@ -2716,15 +2909,15 @@
     </div>
   </div>
 
-  <!-- 10-Second Pain Micro-Correction Card Modal (v0.2.2 3-Tag RL Feedback) -->
+  <!-- 10-Second Pain Micro-Correction Card Modal (v0.3 Reward + Synaptic Rhythm Tuning) -->
   <div class="modal-backdrop" id="painCardModal">
     <div class="modal-panel narrow">
       <div class="drawer-head">
         <div>
-          <strong style="font-size:15px;">👎 痛觉反馈卡（Playbook + MLX 起搏器 RL/DPO）</strong>
-          <div style="font-size:12px;color:var(--text-muted);">一键 3 标签归因：纯本地 SOLO 漏幻觉将直接触发 -10.0 一票否决重罚</div>
+          <strong style="font-size:15px;">纠偏与节律调参（Reward + Synaptic Fast-Loop）</strong>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">提交后即时更新起搏器 Reward，并联动微调当前节律的 λ / α / β 与节点信任权</div>
         </div>
-        <button class="ghost-btn" id="closePainCardBtn">取消</button>
+        <button class="modal-close-x" id="closePainCardBtn" type="button" aria-label="关闭" title="关闭">×</button>
       </div>
       <div style="display:flex;flex-direction:column;gap:12px;margin-top:14px;">
         <div style="display:flex;gap:8px;flex-wrap:wrap;" id="painChipsRow">
@@ -2732,7 +2925,7 @@
           <button class="pain-chip" type="button" data-pain-tag="overkill_cost" data-pain="杀鸡用牛刀（太贵太慢）">💸 杀鸡用牛刀（太贵太慢）</button>
           <button class="pain-chip" type="button" data-pain-tag="context_drift" data-pain="上下文跑偏">🧭 上下文跑偏</button>
         </div>
-        <input class="text-input" id="painReasonInput" placeholder="可选：附带一句简短备注（如：漏掉了年龄混杂偏倚）…" />
+        <textarea class="text-input" id="painReasonInput" rows="2" style="resize:vertical;line-height:1.5;" placeholder="可选：附带一句具体备注（如：漏掉了年龄混杂偏倚，或某一步过慢）…"></textarea>
         <div class="field-group">
           <label style="font-size:12px;color:var(--text-muted);">可选 · 同步标记更优专家阵型（直接产出高纯度 DPO 改判样本）</label>
           <select class="text-input" id="painOverrideDagSelect">
@@ -2742,9 +2935,15 @@
             <option value="local_solo">本地免费单兵直出 (SOLO[local_mlx])</option>
           </select>
         </div>
-        <div style="display:flex;justify-content:flex-end;gap:8px;">
-          <button class="ghost-btn" id="cancelPainCardBtn">取消</button>
-          <button class="ghost-btn primary" id="submitPainCardBtn">🧬 提交纠偏并更新起搏器 Reward</button>
+        <div class="pain-param-preview" id="painParamPreview">
+          <span>选择上方归因标签后，将即时联动更新起搏器 Reward 并微调当前节律参数</span>
+        </div>
+        <div style="display:flex;justify-content:flex-end;align-items:center;gap:10px;margin-top:2px;">
+          <button class="ghost-btn" id="cancelPainCardBtn" type="button" style="border-radius:999px;padding:0 14px;height:34px;">取消</button>
+          <button class="pain-submit-btn" id="submitPainCardBtn" type="button">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+            <span>提交纠偏并生效 Reward</span>
+          </button>
         </div>
       </div>
     </div>
@@ -3117,7 +3316,13 @@
             <div>
               <label style="font-size:11.5px;color:var(--text-muted);display:block;margin-bottom:5px;">🧠 本地丘脑节点（关联中枢）</label>
               <select class="text-input" id="thalamusNodeSelect" style="width:100%;font-size:12px;"></select>
-              <div style="font-size:10.5px;color:var(--text-muted);margin-top:4px;">负责排兵布阵、同模型分身与赛道拆解；JSON 连续异常自动交由外脑兜底</div>
+              <div style="font-size:10.5px;color:var(--text-muted);margin-top:4px;">负责快速初筛与简单任务放行（¥0 云端调度费）</div>
+              <label style="font-size:11.5px;color:var(--text-muted);display:block;margin-top:10px;margin-bottom:5px;">☁️ 云端协作皮层（复杂拆题参谋）</label>
+              <select class="text-input" id="cloudCortexNodeSelect" style="width:100%;font-size:12px;">
+                <option value="auto">✨ 自动选取轻量云端节点（推荐）</option>
+                <option value="local_only">🔒 仅本地（停用云端皮层）</option>
+              </select>
+              <div style="font-size:10.5px;color:var(--text-muted);margin-top:4px;">复杂跨学科/低置信/单次解析异常时自动上行排兵（仅输出纯 JSON 蓝图，离线模式物理阻断）</div>
             </div>
             <div>
               <label style="font-size:11.5px;color:var(--text-muted);display:block;margin-bottom:5px;">🌌 慢思考外脑池（多选云端旗舰）</label>
@@ -4104,6 +4309,11 @@
     });
     // Inline code
     html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
+    // Legacy system-explanatory headings -> quiet editorial eyebrow tags (never giant body titles)
+    html = html.replace(
+      /^#{1,4} (?:⚗️\s*|💬\s*|🔬\s*)?(提纯交付方案|本地蒸馏提纯交付|本地蒸馏提纯|本地确定性降级交付|蜂群交叉验证要点|共享黑板讨论汇总(?:（[^）]*）)?|对抗挑刺文本梯度)\s*$/gm,
+      '<div class="slide-meta-eyebrow">$1</div>'
+    );
     // Headings
     html = html.replace(/^#### (.+)$/gm, '<h4>$1</h4>');
     html = html.replace(/^### (.+)$/gm, '<h3>$1</h3>');
@@ -4118,7 +4328,7 @@
     html = html.replace(/(<li>[\s\S]*?<\/li>)/g, '<ul>$1</ul>').replace(/<\/ul>\s*<ul>/g, '');
     // Paragraphs
     html = html.split('\n\n').map(block => {
-      if (/^<(h3|h4|ul|pre|blockquote|hr|div class="code-canvas-bar")/.test(block.trim())) return block;
+      if (/^<(h3|h4|ul|pre|blockquote|hr|div class="(code-canvas-bar|slide-meta-eyebrow)")/.test(block.trim())) return block;
       return `<p>${block.replace(/\n/g, '<br />')}</p>`;
     }).join('');
     return html;
@@ -4377,13 +4587,15 @@
         <div class="glass-slide" id="activeSlide">
           <div class="slide-header">
             <div class="slide-meta">
-              <span class="slide-badge">${latestRun.mode === 'local_only' ? '本地闭环' : (latestRun.mode === 'chat' ? '极简直出' : '蜂群终审')}</span>
+              <span class="slide-badge">${escapeHtml(latestRun.delivery_label || (latestRun.mode === 'local_only' ? '本地闭环' : (latestRun.mode === 'chat' ? '极简直出' : '蜂群终审')))}</span>
               <span id="slideSubMeta">${escapeHtml(latestRun.subMeta || '')}</span>
             </div>
-            <div class="slide-actions">${renderSlideActionsHtml(true)}</div>
           </div>
           <div id="disagreementSlot"></div>
           <div class="slide-body" id="slideBody">${renderMarkdown(latestRun.markdown)}${renderUpstreamSourcesHtml(latestRun.upstream_sources)}</div>
+          <div class="slide-footer" id="activeSlideFooter">
+            <div class="slide-actions">${renderSlideActionsHtml(true)}</div>
+          </div>
         </div>
       `;
       bindSlideActionButtons(latestRun.markdown, chat.title);
@@ -4398,12 +4610,14 @@
         <div class="glass-slide" id="activeSlide">
           <div class="slide-header">
             <div class="slide-meta">
-              <span class="slide-badge">${chat.lastRun.mode === 'chat' ? '极简直出' : '蜂群终审'}</span>
+              <span class="slide-badge">${escapeHtml(chat.lastRun.delivery_label || (chat.lastRun.mode === 'chat' ? '极简直出' : '蜂群终审'))}</span>
               <span id="slideSubMeta">${escapeHtml(chat.lastRun.subMeta || '')}</span>
             </div>
-            <div class="slide-actions">${renderSlideActionsHtml(true)}</div>
           </div>
           <div class="slide-body" id="slideBody">${renderMarkdown(chat.lastRun.markdown)}${renderUpstreamSourcesHtml(chat.lastRun.upstream_sources)}</div>
+          <div class="slide-footer" id="activeSlideFooter">
+            <div class="slide-actions">${renderSlideActionsHtml(true)}</div>
+          </div>
         </div>
       `;
       bindSlideActionButtons(chat.lastRun.markdown, chat.title);
@@ -4426,39 +4640,43 @@
 
   function renderSlideActionsHtml(includeFeedback = true) {
     const fbGroup = includeFeedback ? `
-      <div class="slide-seg-group" role="group" aria-label="质量反馈">
-        <button class="slide-tool-btn adopt" id="thumbUpBtn" type="button" title="采纳进进化池 (evolution_dataset.jsonl)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
-          <span>采纳</span>
-        </button>
-        <span class="slide-seg-sep" aria-hidden="true"></span>
-        <button class="slide-tool-btn reject" id="thumbDownBtn" type="button" title="标记问题/纠偏 (error_kb.jsonl)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
-          <span>纠偏</span>
-        </button>
+      <div class="slide-footer-left">
+        <div class="slide-seg-group" role="group" aria-label="质量反馈">
+          <button class="slide-tool-btn adopt" id="thumbUpBtn" type="button" title="采纳进进化池 (evolution_dataset.jsonl)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+            <span>采纳</span>
+          </button>
+          <span class="slide-seg-sep" aria-hidden="true"></span>
+          <button class="slide-tool-btn reject" id="thumbDownBtn" type="button" title="标记问题/纠偏 (error_kb.jsonl)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+            <span>纠偏</span>
+          </button>
+        </div>
       </div>` : '';
     return `
       ${fbGroup}
-      <div class="slide-seg-group" role="group" aria-label="交付操作">
-        <button class="slide-tool-btn" id="copySlideBtn" type="button" title="复制最终成品">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-          <span>复制</span>
-        </button>
-        <span class="slide-seg-sep" aria-hidden="true"></span>
-        <button class="slide-tool-btn" id="saveSlideNoteBtn" type="button" title="沉淀为当前项目 Notebook 笔记">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>
-          <span>存笔记</span>
-        </button>
-        <span class="slide-seg-sep" aria-hidden="true"></span>
-        <button class="slide-tool-btn" id="exportSlideBtn" type="button" title="导出 Markdown 文件">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-          <span>导出</span>
+      <div class="slide-footer-right">
+        <div class="slide-seg-group" role="group" aria-label="交付操作">
+          <button class="slide-tool-btn" id="copySlideBtn" type="button" title="复制最终成品">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+            <span>复制</span>
+          </button>
+          <span class="slide-seg-sep" aria-hidden="true"></span>
+          <button class="slide-tool-btn" id="saveSlideNoteBtn" type="button" title="沉淀为当前项目 Notebook 笔记">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>
+            <span>存笔记</span>
+          </button>
+          <span class="slide-seg-sep" aria-hidden="true"></span>
+          <button class="slide-tool-btn" id="exportSlideBtn" type="button" title="导出 Markdown 文件">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            <span>导出</span>
+          </button>
+        </div>
+        <button class="slide-tool-btn synapse-pill" id="openSynapseFromSlideBtn" type="button" title="查看活体突触 DAG 与体检单">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.2"></circle><circle cx="5.5" cy="18" r="2.2"></circle><circle cx="18.5" cy="18" r="2.2"></circle><line x1="10.9" y1="7" x2="6.6" y2="16"></line><line x1="13.1" y1="7" x2="17.4" y2="16"></line></svg>
+          <span>突触</span>
         </button>
       </div>
-      <button class="slide-tool-btn synapse-pill" id="openSynapseFromSlideBtn" type="button" title="查看活体突触 DAG 与体检单">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.2"></circle><circle cx="5.5" cy="18" r="2.2"></circle><circle cx="18.5" cy="18" r="2.2"></circle><line x1="10.9" y1="7" x2="6.6" y2="16"></line><line x1="13.1" y1="7" x2="17.4" y2="16"></line></svg>
-        <span>突触</span>
-      </button>
     `;
   }
 
@@ -5477,7 +5695,6 @@
             <span class="slide-badge">${state.mode === 'swarm' ? '蜂群终审' : '极简直出'}</span>
             <span id="slideSubMeta">本轮计时中 · ¥0.0000</span>
           </div>
-          <div class="slide-actions">${renderSlideActionsHtml(true)}</div>
         </div>
         <div id="disagreementSlot"></div>
         <div class="slide-body" id="slideBody">
@@ -5485,6 +5702,9 @@
             <span class="spinner-dot"></span>
             <span id="liveStepText">正在调度算力节点并校验工作记忆与 BBB 脱敏…</span>
           </div>
+        </div>
+        <div class="slide-footer is-pending" id="activeSlideFooter">
+          <div class="slide-actions">${renderSlideActionsHtml(true)}</div>
         </div>
       </div>
     `;
@@ -5657,8 +5877,16 @@
       if (poolEl) poolEl.textContent = `节律: ${poolLbl}`;
       if (genEl) genEl.textContent = `Gen ${genNum}`;
       if (listEl) {
-        listEl.innerHTML = lines.length
-          ? lines.map(ln => `<div class="synaptic-ecg-line">${escapeHtml(ln)}</div>`).join('')
+        const tcHdr = data.thalamocortical?.ecg_header || '';
+        const mergedLines = tcHdr
+          ? [tcHdr, ...lines.filter(ln => ln !== tcHdr)].slice(0, 5)
+          : lines;
+        listEl.innerHTML = mergedLines.length
+          ? mergedLines.map((ln, idx) => {
+              const isTc = idx === 0 && ln.includes('云端皮层联合排兵');
+              const styleAttr = isTc ? ' style="border-color:rgba(62,142,126,0.45);color:var(--text);"' : '';
+              return `<div class="synaptic-ecg-line"${styleAttr}>${escapeHtml(ln)}</div>`;
+            }).join('')
           : `<div class="synaptic-ecg-line">⚡ 节律 [${escapeHtml(poolLbl)}] · Gen ${genNum} 收口完成</div>`;
       }
       if (typeof updateRhythmMicroCapsule === 'function') {
@@ -5740,6 +5968,7 @@
         pacemaker_reward: data.pacemaker_reward,
         session_id: data.session_id || state.activeChatId,
         mode: effMode,
+        delivery_label: data.delivery_label || '',
         markdown: data.markdown,
         contract: data.contract,
         disagreements: data.disagreements || [],
@@ -5771,10 +6000,11 @@
       }
       renderBudget(sessSpent, state.settings?.budget_limit_cny || 5.0, turnSpent);
       const badgeEl = document.querySelector('#activeSlide .slide-badge');
-      if (badgeEl) badgeEl.textContent = effMode === 'local_only' ? '本地闭环' : (effMode === 'chat' ? '极简直出' : '蜂群终审');
+      if (badgeEl) badgeEl.textContent = data.delivery_label || (effMode === 'local_only' ? '本地闭环' : (effMode === 'chat' ? '极简直出' : '蜂群终审'));
       renderDisagreementBanner(data.disagreements || []);
       document.getElementById('slideBody').innerHTML = renderMarkdown(data.markdown) + renderUpstreamSourcesHtml(data.upstream_sources || []);
       document.getElementById('slideSubMeta').textContent = subMeta;
+      document.getElementById('activeSlideFooter')?.classList.remove('is-pending');
       bindSlideActionButtons(data.markdown, activeChat?.title || 'helix-luma-slide');
       bindFeedbackButtons();
       const mainStage = document.getElementById('mainStage');
@@ -5789,6 +6019,7 @@
     if (up) {
       up.onclick = async () => {
         if (!state.lastRun) return;
+        up.disabled = true;
         try {
           const r = await api('/api/evolution/feedback/positive', {
             method: 'POST',
@@ -5798,16 +6029,23 @@
               contract: state.lastRun.contract || '',
               project_id: state.projectId,
               skill_ids: state.lastRun.active_skill_ids || [],
+              nodes_used: state.lastRun.nodes_used || [],
               edges: state.lastRun.edges_used || [],
-              episode_id: state.lastRun.episode_id || null
+              episode_id: state.lastRun.episode_id || null,
+              rhythm_id: _activeRhythmMeta?.rhythm_id || null
             })
           });
           up.classList.add('adopted');
           up.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg><span>已采纳</span>';
-          up.disabled = true;
           if (typeof refreshPacemakerStats === 'function') refreshPacemakerStats();
-          showToast(`已采纳入池（累计 ${r.total} 条）并更新起搏器 Reward`);
-        } catch (e) { showToast(e.message); }
+          if (typeof refreshBrainTopoModal === 'function') refreshBrainTopoModal();
+          const rw = typeof r.pacemaker_reward === 'number' ? `Reward=${r.pacemaker_reward.toFixed(1)}` : 'Reward 已更新';
+          const ps = r.param_summary ? ` · ${r.param_summary}` : '';
+          showToast(`已采纳（累计 ${r.total} 条）· ${rw}${ps}`);
+        } catch (e) {
+          up.disabled = false;
+          showToast(e.message);
+        }
       };
     }
     if (down) {
@@ -5817,6 +6055,8 @@
         const ovSel = document.getElementById('painOverrideDagSelect');
         if (ovSel) ovSel.value = '';
         document.querySelectorAll('#painChipsRow .pain-chip').forEach(c => c.classList.remove('active'));
+        const pv = document.getElementById('painParamPreview');
+        if (pv) pv.innerHTML = '<span>选择上方归因标签后，将即时联动更新起搏器 Reward 并微调当前节律参数</span>';
         document.getElementById('painCardModal').classList.add('open');
       };
     }
@@ -6703,10 +6943,37 @@
   const closePainCard = () => document.getElementById('painCardModal').classList.remove('open');
   document.getElementById('closePainCardBtn').onclick = closePainCard;
   document.getElementById('cancelPainCardBtn').onclick = closePainCard;
+  const PAIN_PARAM_HINTS = {
+    missed_hallucination: '将联动调参：当前节律核验强度 β +0.10 · λ -0.03 · 出错主节点信任 -0.15（支持一键回滚）',
+    overkill_cost: '将联动调参：当前节律代谢惩罚 λ +0.08 · 扩张冲动 α -0.06 · 冗余慢节点权重 -0.12（支持一键回滚）',
+    context_drift: '将联动调参：当前节律残差锚点权重 +0.15 · β +0.03 · 同步透传节律调谐器优化分诊',
+  };
+  let _painReceiptTimer = null;
+  function showPainReceipt(text) {
+    if (!text) return;
+    let el = document.getElementById('painReceiptPill');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'painReceiptPill';
+      el.className = 'pain-receipt-pill';
+      document.body.appendChild(el);
+    }
+    el.textContent = text;
+    requestAnimationFrame(() => el.classList.add('show'));
+    clearTimeout(_painReceiptTimer);
+    _painReceiptTimer = setTimeout(() => {
+      el.classList.remove('show');
+    }, 3000);
+  }
   document.querySelectorAll('#painChipsRow .pain-chip').forEach(chip => {
     chip.onclick = () => {
       document.querySelectorAll('#painChipsRow .pain-chip').forEach(c => c.classList.remove('active'));
       chip.classList.add('active');
+      const tag = chip.getAttribute('data-pain-tag') || '';
+      const pv = document.getElementById('painParamPreview');
+      if (pv) {
+        pv.innerHTML = `<span>${escapeHtml(PAIN_PARAM_HINTS[tag] || '提交后将即时更新起搏器 Reward 并微调当前节律参数')}</span>`;
+      }
     };
   });
   document.getElementById('submitPainCardBtn').onclick = async () => {
@@ -6717,13 +6984,15 @@
     const customNote = document.getElementById('painReasonInput').value.trim();
     const painReason = [chipLabel, customNote].filter(Boolean).join(' — ');
     if (!painReason) {
-      showToast('请点击上方 3 个痛觉标签之一或输入一句简短备注');
+      showToast('请点击上方 3 个归因标签之一或输入一句简短备注');
       return;
     }
     const ovKey = document.getElementById('painOverrideDagSelect')?.value || '';
     const expertOverrideDag = ovKey && EXPERT_DAG_PRESETS[ovKey] ? EXPERT_DAG_PRESETS[ovKey] : null;
     const btn = document.getElementById('submitPainCardBtn');
+    const origHtml = btn.innerHTML;
     btn.disabled = true;
+    btn.innerHTML = '<span>正在更新 Reward 与参数…</span>';
     try {
       const r = await api('/api/evolution/pain-feedback', {
         method: 'POST',
@@ -6737,19 +7006,31 @@
           formation: state.lastRun.formation || [],
           project_id: state.projectId,
           skill_ids: state.lastRun.active_skill_ids || [],
-          edges: state.lastRun.edges_used || []
+          nodes_used: state.lastRun.nodes_used || [],
+          edges: state.lastRun.edges_used || [],
+          rhythm_id: _activeRhythmMeta?.rhythm_id || null
         })
       });
       closePainCard();
       const downBtn = document.getElementById('thumbDownBtn');
-      if (downBtn) { downBtn.textContent = '👎 已纠偏'; downBtn.disabled = true; }
+      if (downBtn) {
+        downBtn.classList.add('rejected');
+        downBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg><span>已纠偏</span>';
+        downBtn.disabled = true;
+      }
       await refreshEvolution();
       await refreshPacemakerStats();
+      if (typeof refreshBrainTopoModal === 'function') refreshBrainTopoModal();
       const rw = typeof r.pacemaker_reward === 'number' ? r.pacemaker_reward.toFixed(1) : '0.0';
-      showToast(`已写入双轨进化池 · 起搏器 Reward=${rw}${r.pacemaker_reward <= -10 ? '（触发 -10.0 一票否决！）' : ''}`);
+      const vetoNote = r.pacemaker_reward <= -10 ? '（-10.0 一票否决）' : '';
+      const receiptText = r.param_summary
+        ? `${r.param_summary} · Reward ${rw}${vetoNote}`
+        : `Reward=${rw}${vetoNote} 已生效`;
+      showPainReceipt(receiptText);
     } catch (e) {
       showToast('纠偏提交失败: ' + e.message);
     } finally {
+      btn.innerHTML = origHtml;
       btn.disabled = false;
     }
   };
@@ -7669,9 +7950,9 @@
     if (lbl) lbl.textContent = meta.label;
     if (cap && hint) {
       if (_activeRhythmMeta.is_cross_rhythm) {
-        hint.textContent = `· 临时切至 · ${meta.label}`;
+        hint.textContent = '· 临时切换';
         cap.classList.add('is-cross');
-        cap.style.borderColor = `${meta.color_hex}66`;
+        cap.style.borderColor = `${meta.color_hex}55`;
         cap.title = _activeRhythmMeta.reason
           ? `${_activeRhythmMeta.reason}（点击可一键改选本轮节律）`
           : `本轮临时切至「${meta.label}」（点击可一键改选）`;
@@ -7988,10 +8269,25 @@
         thSel.value = cfg.thalamus_node || cfg.conductor_node || 'local_mlx';
       }
 
+      const cloudNodes = topoData.cloud_nodes || [];
+      const ccSel = document.getElementById('cloudCortexNodeSelect');
+      if (ccSel) {
+        const baseOpts = [
+          `<option value="auto">✨ 自动选取轻量云端节点（推荐）</option>`,
+          `<option value="local_only">🔒 仅本地（停用云端皮层）</option>`,
+        ];
+        const nodeOpts = cloudNodes.map(n =>
+          `<option value="${escapeHtml(n.id)}">${escapeHtml(n.display_name || n.id)} (${escapeHtml(n.model_id || n.id)})</option>`
+        );
+        ccSel.innerHTML = [...baseOpts, ...nodeOpts].join('');
+        ccSel.value = cfg.cloud_cortex_node || 'auto';
+        if (!ccSel.value) ccSel.value = 'auto';
+      }
+
       _selectedSlowPool = Array.isArray(cfg.slow_brain_pool) && cfg.slow_brain_pool.length
         ? [...cfg.slow_brain_pool]
         : ['cf_opus', 'cf_astra', 'deepseek'];
-      renderSlowBrainPoolChips(topoData.cloud_nodes || []);
+      renderSlowBrainPoolChips(cloudNodes);
 
       const health = topoData.health || {};
       const cooled = Object.entries(health).filter(([, v]) => v.in_cooldown);
@@ -8177,11 +8473,13 @@
   const saveBrainTopoBtn = document.getElementById('saveBrainTopoBtn');
   if (saveBrainTopoBtn) saveBrainTopoBtn.onclick = async () => {
     const thNode = document.getElementById('thalamusNodeSelect')?.value || 'local_mlx';
+    const ccNode = document.getElementById('cloudCortexNodeSelect')?.value || 'auto';
     await api('/api/brain/topology', {
       method: 'PUT',
       body: JSON.stringify({
         mode: _selectedBrainMode,
         thalamus_node: thNode,
+        cloud_cortex_node: ccNode,
         conductor_node: thNode,
         hands_node: thNode,
         slow_brain_pool: _selectedSlowPool,

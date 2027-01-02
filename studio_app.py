@@ -284,8 +284,10 @@ class PositiveFeedbackRequest(BaseModel):
     note: str = Field(default="人类主治医师采纳")
     project_id: str = Field(default="global")
     skill_ids: List[str] = Field(default_factory=list)
+    nodes_used: List[str] = Field(default_factory=list)
     edges: List[Dict[str, Any]] = Field(default_factory=list)
     episode_id: Optional[str] = None
+    rhythm_id: Optional[str] = None
 
 
 class NegativeFeedbackRequest(BaseModel):
@@ -704,11 +706,20 @@ async def api_feedback_positive(req: PositiveFeedbackRequest) -> Dict[str, Any]:
     metabolic = str(topo_cfg.get("mode") or "emergent")
     if metabolic in ("auto", "hybrid_dual", "council"):
         metabolic = "emergent"
+    used_nodes = list(
+        dict.fromkeys(
+            list(req.nodes_used or [])
+            + [str(e.get("to") or e.get("from")) for e in (req.edges or []) if isinstance(e, dict) and (e.get("to") or e.get("from"))]
+        )
+    )
+    pm_reward = float(ep.get("reward", 1.0)) if isinstance(ep, dict) else 1.0
     syn_tune = run_fast_loop_tuning(
         prompt=req.prompt,
-        nodes_used=[e.get("to") or e.get("from") for e in (req.edges or []) if isinstance(e, dict) and (e.get("to") or e.get("from"))],
+        nodes_used=used_nodes,
         metabolic_mode=metabolic,
+        pool_name=req.rhythm_id or None,
         explicit_rating="positive",
+        pacemaker_reward=pm_reward,
         complete_delivery=True,
     )
     plugins.dispatch_after_turn_feedback(
@@ -727,7 +738,9 @@ async def api_feedback_positive(req: PositiveFeedbackRequest) -> Dict[str, Any]:
         "saved": True,
         "record": rec,
         "episode": ep,
+        "pacemaker_reward": pm_reward,
         "synaptic": syn_tune,
+        "param_summary": syn_tune.get("param_summary", ""),
         "total": len(list_evolution_dataset(limit=500)),
     }
 
@@ -914,7 +927,9 @@ class PainFeedbackRequest(BaseModel):
     formation: List[Dict[str, Any]] = Field(default_factory=list)
     project_id: str = Field(default="global")
     skill_ids: List[str] = Field(default_factory=list)
+    nodes_used: List[str] = Field(default_factory=list)
     edges: List[Dict[str, Any]] = Field(default_factory=list)
+    rhythm_id: Optional[str] = None
 
 
 class PacemakerOverrideRequest(BaseModel):
@@ -933,25 +948,35 @@ class PacemakerRuleApplyRequest(BaseModel):
 
 @app.post("/api/evolution/pain-feedback")
 async def api_pain_feedback(req: PainFeedbackRequest) -> Dict[str, Any]:
-    """10-second micro-correction card: propagator distills -> Playbook (fast) + DPO (slow) + Pacemaker RL Reward."""
+    """10-second micro-correction card: Playbook (fast) + DPO (slow) + Pacemaker RL Reward
+    + real-time Synaptic Rhythm λ/α/β & node_trust parameter adjustment."""
     settings = load_settings()
     prop_nodes = find_nodes_by_role("propagator", enabled_only=True)
     prop_id = prop_nodes[0].id if prop_nodes else "local_mlx"
 
     distilled_strategy = ""
-    prop_res = await adapter.call_local_mlx(
-        prompt=(
-            f"用户问题：{req.prompt[:300]}\n"
-            f"用户不满意原因：{req.pain_reason}\n"
-            "请用一句话（60字内）提炼下次同类任务的「改进策略」，防止再犯同样错误："
-        ),
-        system_prompt="你是偏好蒸馏传播子，输出精炼的一句话改进策略。",
-        settings=settings,
-        max_tokens=160,
-        node_id=prop_id,
-    )
-    if prop_res.ok and prop_res.content:
-        distilled_strategy = prop_res.content.strip()
+    distilled_by = "deterministic_fallback"
+    try:
+        prop_res = await asyncio.wait_for(
+            adapter.call_local_mlx(
+                prompt=(
+                    f"用户问题：{req.prompt[:300]}\n"
+                    f"用户不满意原因：{req.pain_reason}\n"
+                    "请用一句话（60字内）提炼下次同类任务的「改进策略」，防止再犯同样错误："
+                ),
+                system_prompt="你是偏好蒸馏传播子，输出精炼的一句话改进策略。",
+                settings=settings,
+                max_tokens=160,
+                node_id=prop_id,
+            ),
+            timeout=5.0,
+        )
+        if prop_res.ok and prop_res.content:
+            distilled_strategy = prop_res.content.strip()
+            distilled_by = prop_res.model_used
+    except Exception:
+        distilled_strategy = ""
+        distilled_by = "deterministic_fallback"
 
     saved = record_pain_feedback(
         prompt=req.prompt,
@@ -965,7 +990,7 @@ async def api_pain_feedback(req: PainFeedbackRequest) -> Dict[str, Any]:
     if req.skill_ids:
         skills_workshop.record_outcome(req.skill_ids, "rejected")
 
-    # Update Pacemaker RL episode & compute anti-reward-hacking conditional reward (incl. -10.0 local-SOLO veto)
+    # 1. Update Pacemaker RL episode & compute anti-reward-hacking conditional reward (incl. -10.0 local-SOLO veto)
     episode = update_episode_feedback(
         episode_id=req.episode_id,
         prompt=req.prompt,
@@ -976,13 +1001,91 @@ async def api_pain_feedback(req: PainFeedbackRequest) -> Dict[str, Any]:
         fallback_formation=req.formation,
         project_id=req.project_id,
     )
+    pm_reward = float(episode.get("reward", -1.0)) if isinstance(episode, dict) else -1.0
+
+    # 2. Collect involved nodes & identify slowest / duplicate redundant node(s)
+    used_nodes: List[str] = list(req.nodes_used or [])
+    node_latencies: Dict[str, int] = {}
+    node_counts: Dict[str, int] = {}
+    for step in (req.formation or []):
+        if isinstance(step, dict):
+            step_nodes_list = list(step.get("nodes") or [])
+            if step.get("node_id"):
+                step_nodes_list.append(step["node_id"])
+            timings = step.get("node_timings") or {}
+            for n in step_nodes_list:
+                if not n:
+                    continue
+                nid = str(n)
+                used_nodes.append(nid)
+                node_counts[nid] = node_counts.get(nid, 0) + 1
+                if isinstance(timings, dict) and nid in timings and isinstance(timings[nid], dict):
+                    ms = int(timings[nid].get("latency_ms") or 0)
+                    node_latencies[nid] = max(node_latencies.get(nid, 0), ms)
+                elif step.get("latency_ms"):
+                    node_latencies[nid] = max(node_latencies.get(nid, 0), int(step.get("latency_ms") or 0))
+    for e in (req.edges or []):
+        if isinstance(e, dict):
+            if e.get("to"):
+                used_nodes.append(str(e["to"]))
+            elif e.get("from"):
+                used_nodes.append(str(e["from"]))
+    used_nodes = list(dict.fromkeys(used_nodes))
+
+    redundant_nodes: List[str] = [nid for nid, cnt in node_counts.items() if cnt > 1]
+    if not redundant_nodes and node_latencies:
+        slowest_nid = max(node_latencies.items(), key=lambda kv: kv[1])[0]
+        redundant_nodes = [slowest_nid]
+    elif not redundant_nodes and len(used_nodes) > 1:
+        redundant_nodes = [used_nodes[-1]]
+
+    # 3. Apply REAL deterministic Synaptic Rhythm parameter adjustment (λ / α / β / residual_anchor & node_trust)
+    topo_cfg = load_brain_topology_config()
+    metabolic = str(topo_cfg.get("mode") or "emergent")
+    if metabolic in ("auto", "hybrid_dual", "council"):
+        metabolic = "emergent"
+    implicit_sigs = ["implicit_budget_overrun"] if req.pain_tag == "overkill_cost" else []
+    syn_tune = run_fast_loop_tuning(
+        prompt=req.prompt,
+        nodes_used=used_nodes,
+        metabolic_mode=metabolic,
+        pool_name=req.rhythm_id or None,
+        explicit_rating="negative",
+        implicit_signals=implicit_sigs,
+        pain_tag=req.pain_tag,
+        pacemaker_reward=pm_reward,
+        redundant_nodes=redundant_nodes,
+        complete_delivery=(req.pain_tag == "overkill_cost"),
+    )
+
+    # 4. Notify Rhythm Architect sentinel of pain + parameter shifts (context_drift forwarded as triage signal)
+    pain_score_map = {
+        "missed_hallucination": 1.0,
+        "context_drift": 0.90,
+        "overkill_cost": 0.75,
+    }
+    plugins.dispatch_after_turn_feedback(
+        {
+            "turn_id": req.episode_id or f"pain-{uuid.uuid4().hex[:8]}",
+            "rhythm_id": syn_tune.get("active_pool", "engineering_build"),
+            "project_id": req.project_id,
+            "routing_confidence": 0.45 if req.pain_tag == "context_drift" else 0.65,
+            "pain_score": pain_score_map.get(str(req.pain_tag or ""), 0.85),
+            "delta_beta": float(syn_tune.get("delta_beta", 0.0)),
+            "delta_lambda": float(syn_tune.get("delta_lambda", 0.0)),
+            "triage_correction": req.pain_tag == "context_drift",
+            "task_tags": [str(syn_tune.get("task_sig") or "general"), str(req.pain_tag or "pain")],
+        }
+    )
 
     return {
         "saved": True,
-        "distilled_by": prop_res.model_used if prop_res.ok else "deterministic_fallback",
+        "distilled_by": distilled_by,
         **saved,
         "episode": episode,
-        "pacemaker_reward": episode["reward"],
+        "pacemaker_reward": pm_reward,
+        "synaptic": syn_tune,
+        "param_summary": syn_tune.get("param_summary", ""),
         "playbook_count": len(list_playbook(limit=500)),
         "dpo_count": len(list_dpo_preferences(limit=500)),
     }
@@ -1614,6 +1717,7 @@ class BrainTopologyUpdateRequest(BaseModel):
     mode: Optional[Literal["auto", "emergent", "reflex", "hybrid_dual", "council", "local_offline"]] = None
     conductor_node: Optional[str] = None
     thalamus_node: Optional[str] = None
+    cloud_cortex_node: Optional[str] = None
     hands_node: Optional[str] = None
     slow_brain_pool: Optional[List[str]] = None
     auto_failover_on_timeout: Optional[bool] = None

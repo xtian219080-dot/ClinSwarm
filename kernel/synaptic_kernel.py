@@ -340,6 +340,279 @@ async def decompose_tracks_with_slow_brain(
     return parse_track_decomposition_json(res.content)
 
 
+# ---------------------------------------------------------------------------
+# Thalamocortical Loop (混合丘脑：本地 4B 丘脑 + 云端轻量皮层联合调度)
+# ---------------------------------------------------------------------------
+
+THALAMUS_CONFIDENCE_THRESHOLD = 0.65
+LONG_CONTEXT_ESCALATION_CHARS = 1800
+
+# Low-cost high-IQ lightweight cloud cortex preference order (auto mode)
+LIGHTWEIGHT_CORTEX_PRIORITY: Tuple[str, ...] = (
+    "deepseek",
+    "vertex_gemini",
+    "kimi",
+    "mimo",
+    "mistral",
+    "minimax",
+    "cf_astra",
+    "cf_opus",
+)
+
+_CLINICAL_DOMAIN_CUES = (
+    "临床", "休克", "禁忌", "处方", "剂量", "病例", "病理", "分子机制", "审稿",
+    "统计", "假阳性", "ppv", "fpr", "校准", "rct", "meta", "循证", "综述", "论文", "文献",
+)
+_ENGINEERING_DOMAIN_CUES = (
+    "html", "css", "canvas", "单文件", "网页", "前端", "仪表盘", "dashboard", "代码",
+    "python", "javascript", "typescript", "架构", "重构", "api", "算法", "脚本", "sql", "交互",
+)
+_CREATIVE_DOMAIN_CUES = (
+    "脑暴", "创意", "故事", "策划", "世界观", "新课题", "发散", "商业计划",
+)
+_MULTI_PART_CONNECTORS = (
+    "同时输出", "并生成", "以及附带", "分为两部分", "分为三部分", "第一步", "第二步",
+    "第一部分", "第二部分", "并且写出", "再顺便写", "一方面", "另一方面",
+)
+
+
+def _strip_json_fences(raw_text: str) -> str:
+    text = str(raw_text or "").strip()
+    fence_m = re.search(r"```(?:json)?\s*([\s\S]*?)```", text, flags=re.IGNORECASE)
+    if fence_m:
+        text = fence_m.group(1).strip()
+    return text
+
+
+def _loads_tolerant_json(raw_text: str) -> Tuple[bool, Any, str]:
+    text = _strip_json_fences(raw_text)
+    if not text:
+        return False, None, "空响应"
+    start = min([i for i in (text.find("{"), text.find("[")) if i >= 0], default=-1)
+    if start < 0:
+        return False, None, "未检测到 JSON 起始符"
+    end = max(text.rfind("}"), text.rfind("]"))
+    cand = text[start : end + 1] if end > start else text[start:]
+    attempts = [cand, re.sub(r",\s*([}\]])", r"\1", cand)]
+    # Auto-close truncated braces/brackets
+    repaired = attempts[-1]
+    ob = repaired.count("{") - repaired.count("}")
+    osq = repaired.count("[") - repaired.count("]")
+    if ob > 0 or osq > 0:
+        attempts.append(repaired + ("]" * max(0, osq)) + ("}" * max(0, ob)))
+    last_err = ""
+    for a in attempts:
+        try:
+            return True, json.loads(a), ""
+        except Exception as exc:
+            last_err = str(exc)
+    return False, None, f"JSON 解析失败: {last_err}"
+
+
+def assess_objective_complexity(prompt: str, *, context_chars: int = 0) -> Dict[str, Any]:
+    """Pure-Python 0-token objective complexity assessment for Thalamocortical escalation.
+
+    Detects:
+    1. Multiple distinct sub-deliverables (numbered list items or explicit multi-part phrasing).
+    2. Cross-domain / cross-modality overlap (e.g., clinical reasoning + interactive HTML/code).
+    3. Long prompt/context exceeding `LONG_CONTEXT_ESCALATION_CHARS`.
+    """
+    raw = str(prompt or "").strip()
+    low = raw.lower()
+    reasons: List[str] = []
+
+    # 1) Multi-deliverable numbered items (e.g. 1. / 2. / ① / ② / (1) / (2))
+    numbered_lines = re.findall(r"(?:^|\n)\s*(?:\d+[\.\)、]|[①②③④⑤⑥⑦⑧⑨⑩]|\(\d+\)|（\d+）)", raw)
+    inline_circled = re.findall(r"[①②③④⑤⑥⑦⑧⑨⑩]", raw)
+    has_connectors = any(c in raw for c in _MULTI_PART_CONNECTORS)
+    multi_deliverable = (len(numbered_lines) >= 2) or (len(set(inline_circled)) >= 2) or has_connectors
+    if multi_deliverable:
+        reasons.append("检测到多编号/多子交付物任务")
+
+    # 2) Cross-domain / cross-modality detection
+    domains_hit: List[str] = []
+    if any(k in low for k in _CLINICAL_DOMAIN_CUES):
+        domains_hit.append("clinical_research")
+    if any(k in low for k in _ENGINEERING_DOMAIN_CUES):
+        domains_hit.append("engineering_code")
+    if any(k in low for k in _CREATIVE_DOMAIN_CUES):
+        domains_hit.append("creative_explore")
+    cross_domain = len(domains_hit) >= 2
+    if cross_domain:
+        reasons.append(f"检测到跨学科/跨模态融合需求（{'+'.join(domains_hit)}）")
+
+    # 3) Long context check
+    total_chars = len(raw) + max(0, int(context_chars or 0))
+    long_context = total_chars >= LONG_CONTEXT_ESCALATION_CHARS
+    if long_context:
+        reasons.append(f"上下文较长（{total_chars} 字符）")
+
+    return {
+        "is_complex": bool(reasons),
+        "reasons": reasons,
+        "signals": {
+            "multi_deliverable": multi_deliverable,
+            "cross_domain": cross_domain,
+            "domains_hit": domains_hit,
+            "long_context": long_context,
+            "total_chars": total_chars,
+        },
+    }
+
+
+def select_lightweight_cloud_cortex(
+    available_cloud_nodes: List[str],
+    *,
+    cloud_cortex_node: str = "auto",
+    slow_brain_pool: Optional[List[str]] = None,
+) -> Optional[str]:
+    """Select the configured lightweight cloud cortex advisor node.
+
+    - `"local_only"` -> returns `None` (cloud cortex explicitly disabled by user).
+    - Specific node ID -> returns it if non-local and enabled/available.
+    - `"auto"` -> chooses the best enabled low-cost high-IQ node (DeepSeek / Vertex Flash / etc.).
+    """
+    cfg = str(cloud_cortex_node or "auto").strip() or "auto"
+    if cfg == "local_only":
+        return None
+    cloud_pool = [n for n in dict.fromkeys(available_cloud_nodes or []) if n and not is_local_mlx_node(n)]
+    if not cloud_pool:
+        return None
+    if cfg != "auto":
+        if cfg in cloud_pool:
+            return cfg
+        if not is_local_mlx_node(cfg):
+            return cfg
+    for cand in LIGHTWEIGHT_CORTEX_PRIORITY:
+        if cand in cloud_pool:
+            return cand
+    for cand in (slow_brain_pool or []):
+        if cand in cloud_pool:
+            return cand
+    return cloud_pool[0]
+
+
+def parse_thalamus_triage_json(raw_text: str) -> Tuple[bool, Dict[str, Any], str]:
+    """Parse local 4B thalamus fast-path screening output JSON.
+
+    Expected keys: `rhythm`, `complexity`, `thalamus_confidence` (0..1),
+    `needs_cortex_help` (bool), optional `tracks` and `actions`/`spawn_bees`.
+    """
+    ok, parsed, err = _loads_tolerant_json(raw_text)
+    if not ok or not isinstance(parsed, dict):
+        return False, {}, err or "本地丘脑未输出 JSON 对象"
+
+    raw_conf = parsed.get("thalamus_confidence", parsed.get("confidence", None))
+    if raw_conf is None:
+        # Must explicitly provide either confidence or valid actions/complexity
+        if not any(k in parsed for k in ("rhythm", "complexity", "actions", "spawn_bees", "tracks")):
+            return False, {}, "本地丘脑 JSON 缺少置信度或调度字段"
+        conf = 0.50
+    else:
+        try:
+            conf = max(0.0, min(1.0, float(raw_conf)))
+        except Exception:
+            conf = 0.50
+
+    complexity = str(parsed.get("complexity") or "simple").strip().lower()
+    if complexity not in ("simple", "medium", "complex"):
+        complexity = "complex" if conf < THALAMUS_CONFIDENCE_THRESHOLD else "simple"
+
+    raw_tracks = parsed.get("tracks") if isinstance(parsed.get("tracks"), list) else []
+    tracks: List[Dict[str, Any]] = []
+    for item in raw_tracks:
+        if isinstance(item, dict) and str(item.get("track") or item.get("id") or "").strip():
+            tid = str(item.get("track") or item.get("id")).strip()
+            deps = [str(d).strip() for d in (item.get("depends_on") or []) if str(d).strip() and str(d).strip() != tid]
+            tracks.append(
+                {
+                    "track": tid,
+                    "goal": str(item.get("goal") or tid).strip(),
+                    "depends_on": list(dict.fromkeys(deps)),
+                    "required": bool(item.get("required", True)),
+                }
+            )
+    if not tracks:
+        tracks = [{"track": "main", "goal": "主交付赛道", "depends_on": [], "required": True}]
+
+    raw_bees = parsed.get("spawn_bees") if isinstance(parsed.get("spawn_bees"), list) else (
+        parsed.get("actions") if isinstance(parsed.get("actions"), list) else []
+    )
+    return True, {
+        "rhythm": str(parsed.get("rhythm") or "").strip(),
+        "complexity": complexity,
+        "thalamus_confidence": round(conf, 4),
+        "needs_cortex_help": bool(parsed.get("needs_cortex_help", False)),
+        "reason": str(parsed.get("reason") or "").strip(),
+        "tracks": tracks,
+        "spawn_bees": [b for b in raw_bees if isinstance(b, dict)],
+    }, ""
+
+
+def parse_cortex_blueprint_json(raw_text: str) -> Tuple[bool, Dict[str, Any], str]:
+    """Parse advisor-only pure-JSON scheduling blueprint from lightweight cloud cortex.
+
+    Expected keys: `rhythm`, `tracks` (with `depends_on`), and initial `spawn_bees`
+    (with `model_id`, `track`, `role_slice`, `info_slice`, `stance`, optional `bee_id`/`temperature`).
+    """
+    ok, parsed, err = _loads_tolerant_json(raw_text)
+    if not ok or not isinstance(parsed, dict):
+        return False, {}, err or "云端皮层未输出合法 JSON 蓝图"
+
+    raw_tracks = parsed.get("tracks") if isinstance(parsed.get("tracks"), list) else []
+    tracks: List[Dict[str, Any]] = []
+    seen_tracks: Set[str] = set()
+    for item in raw_tracks:
+        if not isinstance(item, dict):
+            continue
+        tid = str(item.get("track") or item.get("id") or "").strip()
+        if not tid or tid in seen_tracks:
+            continue
+        seen_tracks.add(tid)
+        deps_raw = item.get("depends_on") if isinstance(item.get("depends_on"), list) else []
+        deps = [str(d).strip() for d in deps_raw if str(d).strip() and str(d).strip() != tid]
+        tracks.append(
+            {
+                "track": tid,
+                "goal": str(item.get("goal") or item.get("title") or tid).strip(),
+                "depends_on": list(dict.fromkeys(deps)),
+                "required": bool(item.get("required", True)),
+            }
+        )
+    if not tracks:
+        tracks = [{"track": "main", "goal": "主交付赛道", "depends_on": [], "required": True}]
+
+    raw_bees = parsed.get("spawn_bees") if isinstance(parsed.get("spawn_bees"), list) else (
+        parsed.get("bees") if isinstance(parsed.get("bees"), list) else []
+    )
+    bees: List[Dict[str, Any]] = []
+    for idx, b in enumerate(raw_bees):
+        if not isinstance(b, dict):
+            continue
+        mid = str(b.get("model_id") or "").strip()
+        trk = str(b.get("track") or tracks[0]["track"]).strip() or "main"
+        stance = str(b.get("stance") or "explore").strip().lower()
+        if stance not in STANCE_DEFAULT_TEMPERATURE:
+            stance = "explore"
+        bees.append(
+            {
+                "bee_id": str(b.get("bee_id") or f"{mid or 'bee'}#{trk}_{idx + 1}").strip(),
+                "model_id": mid,
+                "track": trk,
+                "role_slice": str(b.get("role_slice") or "核心执行").strip(),
+                "info_slice": str(b.get("info_slice") or "").strip(),
+                "stance": stance,
+                "temperature": b.get("temperature"),
+            }
+        )
+
+    return True, {
+        "rhythm": str(parsed.get("rhythm") or "").strip(),
+        "tracks": tracks,
+        "spawn_bees": bees,
+    }, ""
+
+
 class SynapticSwarmKernel:
     """Synaptic Swarm Microkernel orchestrating equal local/cloud bees over a Concentration Dish.
 
@@ -361,6 +634,7 @@ class SynapticSwarmKernel:
         pool_name: Optional[str] = None,
         local_only_locked: bool = False,
         thalamus_node: str = "local_mlx",
+        cloud_cortex_node: str = "auto",
         slow_brain_pool: Optional[List[str]] = None,
         available_cloud_nodes: Optional[List[str]] = None,
         available_local_nodes: Optional[List[str]] = None,
@@ -378,6 +652,7 @@ class SynapticSwarmKernel:
         )
         self.local_only_locked = bool(local_only_locked)
         self.thalamus_node = str(thalamus_node or "local_mlx")
+        self.cloud_cortex_node = "local_only" if self.local_only_locked else (str(cloud_cortex_node or "auto").strip() or "auto")
         self.available_local_nodes = list(dict.fromkeys(available_local_nodes or ["local_mlx"]))
         self.available_cloud_nodes = [] if self.local_only_locked else list(dict.fromkeys(available_cloud_nodes or []))
         self.slow_brain_pool = [] if self.local_only_locked else list(dict.fromkeys(slow_brain_pool or self.available_cloud_nodes))
@@ -415,6 +690,7 @@ class SynapticSwarmKernel:
         self.rounds_executed: int = 0
         self.thalamus_parse_failures: int = 0
         self.cloud_takeover_used: bool = False
+        self.thalamocortical_trace: Optional[Dict[str, Any]] = None
         self.bee_records: List[Dict[str, Any]] = []
         self.local_serial_lock = asyncio.Lock()
 
@@ -893,6 +1169,278 @@ class SynapticSwarmKernel:
                 },
             }
         ], f"offline_fallback:{self.thalamus_node}"
+
+    async def run_thalamocortical_planning(
+        self,
+        *,
+        prompt: str,
+        context_chars: int = 0,
+        default_rhythm: Optional[str] = None,
+        available_rhythms: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """3-Tier Thalamocortical Loop (混合丘脑：本地 4B 丘脑 + 云端轻量皮层联合调度).
+
+        Tier 1 (BBB Privacy Redline — Absolute Priority):
+          - If `local_only_locked` or `cloud_cortex_node == "local_only"`, cloud cortex is
+            physically blocked; 100% handled by local 4B thalamus only.
+        Tier 2 (Local 4B Fast Path):
+          - Regular non-offline tasks undergo Python objective complexity check + local 4B
+            screening (`rhythm`, `complexity`, `thalamus_confidence`).
+          - If clear, single-track, and `thalamus_confidence >= 0.65`: fast-path release, ¥0 cloud cost.
+        Tier 3 (Upward Projection to Cloud Lightweight Cortex — Advisor-Only):
+          - Triggered immediately on ANY of:
+            * Objective complex vitals (multi-deliverable / cross-domain / long context);
+            * Local 4B returns `thalamus_confidence < 0.65` or `needs_cortex_help=True`;
+            * Single local 4B error / timeout / JSON parse failure (no waiting for 2 consecutive errors).
+          - Cloud cortex outputs ONLY pure-JSON blueprint (`rhythm`, `tracks`, `depends_on`,
+            initial `spawn_bees` + `info_slice`), strictly forbidden from writing task body.
+          - Blueprint MUST pass Brainstem DAG cycle breaker & budget fuse; planning cost is
+            counted into `self.spent_cny`, and ECG first line logs the joint planning trace.
+        """
+        rhythm_fallback = str(default_rhythm or self.active_pool or "engineering_build")
+        rhythms_hint = list(available_rhythms or ["clinical_rigor", "engineering_build", "open_explore", "quick_qa"])
+        enabled_pool = list(dict.fromkeys(self.available_cloud_nodes + self.available_local_nodes))
+
+        sys_parts: List[str] = []
+        if self.thalamus_orders_block:
+            sys_parts.append(self.thalamus_orders_block)
+        sys_parts.append(
+            "你是 Kanade 的本地 4B 丘脑初筛中枢。请快速评估任务并只输出合法 JSON：\n"
+            '{"rhythm":"节律ID","complexity":"simple|medium|complex","thalamus_confidence":0.0~1.0,'
+            '"needs_cortex_help":false,"reason":"简短理由","tracks":[{"track":"main","goal":"主目标","depends_on":[]}],'
+            '"spawn_bees":[{"model_id":"节点ID","track":"main","role_slice":"角色","info_slice":"聚焦切片","stance":"explore"}]}'
+        )
+        local_sys = "\n\n".join(sys_parts)
+        local_prompt = (
+            f"可选节律：{rhythms_hint}（当前默认：{rhythm_fallback}）\n"
+            f"可用节点：{enabled_pool}\n"
+            f"用户任务：{prompt[:1200]}\n"
+            "请只输出纯 JSON 初筛结果（严禁撰写正文回答）："
+        )
+
+        # --- Tier 1: BBB Offline / Local-Only Hard Block ---
+        if self.local_only_locked or self.cloud_cortex_node == "local_only":
+            async with self.local_serial_lock:
+                local_res = await self.adapter.call_local_mlx(
+                    prompt=local_prompt,
+                    system_prompt=local_sys,
+                    settings=self.settings,
+                    max_tokens=360,
+                    node_id=self.thalamus_node,
+                    temperature=0.1,
+                )
+            ok_local, parsed_local, err_local = (
+                parse_thalamus_triage_json(local_res.content) if local_res.ok else (False, {}, local_res.error or "local_error")
+            )
+            tracks = parsed_local.get("tracks") if ok_local else [{"track": "main", "goal": "本地主交付", "depends_on": [], "required": True}]
+            self.dish.register_tracks(tracks)
+            blueprint = {
+                "rhythm": (parsed_local.get("rhythm") or rhythm_fallback) if ok_local else rhythm_fallback,
+                "tracks": list(self.dish.tracks.values()),
+                "spawn_bees": (parsed_local.get("spawn_bees") if ok_local else []) or [
+                    {
+                        "bee_id": f"{self.thalamus_node}#main_1",
+                        "model_id": self.thalamus_node,
+                        "track": "main",
+                        "role_slice": "纯本地丘脑直出",
+                        "info_slice": prompt,
+                        "stance": "synthesize",
+                        "temperature": 0.3,
+                    }
+                ],
+            }
+            trace = {
+                "route": "local_only_bbb" if self.local_only_locked else "local_only_config",
+                "cortex_used": False,
+                "cortex_node": None,
+                "cortex_display": None,
+                "thalamus_confidence": float(parsed_local.get("thalamus_confidence", 0.7)) if ok_local else 0.0,
+                "escalation_reasons": [],
+                "planning_cost_cny": 0.0,
+                "planning_tokens": 0,
+                "blueprint": blueprint,
+                "broken_cycle_edges": list(self.dish.broken_cycle_edges),
+                "ecg_header": None,
+                "local_error": "" if ok_local else err_local,
+            }
+            self.thalamocortical_trace = trace
+            return trace
+
+        # --- Tier 2: Objective Complexity Check + Local 4B Fast Path ---
+        obj_cx = assess_objective_complexity(prompt, context_chars=context_chars)
+        escalation_reasons: List[str] = list(obj_cx.get("reasons") or [])
+        thalamus_conf = 0.0
+        local_parsed: Dict[str, Any] = {}
+
+        if not obj_cx["is_complex"]:
+            async with self.local_serial_lock:
+                local_res = await self.adapter.call_local_mlx(
+                    prompt=local_prompt,
+                    system_prompt=local_sys,
+                    settings=self.settings,
+                    max_tokens=360,
+                    node_id=self.thalamus_node,
+                    temperature=0.1,
+                )
+            if not local_res.ok:
+                escalation_reasons.append(f"本地丘脑调用异常/超时（{local_res.error or 'unreachable'}）")
+            else:
+                ok_parse, parsed, parse_err = parse_thalamus_triage_json(local_res.content)
+                if not ok_parse:
+                    escalation_reasons.append(f"本地丘脑单次 JSON 解析失败（{parse_err}）")
+                else:
+                    local_parsed = parsed
+                    thalamus_conf = float(parsed.get("thalamus_confidence", 0.0))
+                    if parsed.get("needs_cortex_help"):
+                        escalation_reasons.append("本地丘脑主动请求云端皮层协助")
+                    if thalamus_conf < THALAMUS_CONFIDENCE_THRESHOLD:
+                        escalation_reasons.append(
+                            f"本地丘脑置信度偏低（{thalamus_conf:.2f} < {THALAMUS_CONFIDENCE_THRESHOLD:.2f}）"
+                        )
+                    if parsed.get("complexity") == "complex" or len(parsed.get("tracks") or []) > 1:
+                        escalation_reasons.append("本地丘脑判定为多赛道复杂任务")
+
+            # Fast-Path Release: clear single-track & confidence >= 0.65 -> ¥0 cloud planning cost!
+            if not escalation_reasons:
+                tracks = local_parsed.get("tracks") or [{"track": "main", "goal": "主交付赛道", "depends_on": [], "required": True}]
+                self.dish.register_tracks(tracks)
+                blueprint = {
+                    "rhythm": local_parsed.get("rhythm") or rhythm_fallback,
+                    "tracks": list(self.dish.tracks.values()),
+                    "spawn_bees": local_parsed.get("spawn_bees") or [],
+                }
+                trace = {
+                    "route": "thalamus_fast_path",
+                    "cortex_used": False,
+                    "cortex_node": None,
+                    "cortex_display": None,
+                    "thalamus_confidence": thalamus_conf,
+                    "escalation_reasons": [],
+                    "planning_cost_cny": 0.0,
+                    "planning_tokens": 0,
+                    "blueprint": blueprint,
+                    "broken_cycle_edges": list(self.dish.broken_cycle_edges),
+                    "ecg_header": None,
+                }
+                self.thalamocortical_trace = trace
+                return trace
+
+        # --- Tier 3: Upward Projection to Cloud Lightweight Cortex (Advisor-Only) ---
+        cortex_node = select_lightweight_cloud_cortex(
+            self.available_cloud_nodes,
+            cloud_cortex_node=self.cloud_cortex_node,
+            slow_brain_pool=self.slow_brain_pool,
+        )
+        if not cortex_node:
+            # No cloud cortex available -> stay local safely
+            tracks = local_parsed.get("tracks") or [{"track": "main", "goal": "主交付赛道", "depends_on": [], "required": True}]
+            self.dish.register_tracks(tracks)
+            trace = {
+                "route": "thalamus_fallback_no_cortex",
+                "cortex_used": False,
+                "cortex_node": None,
+                "cortex_display": None,
+                "thalamus_confidence": thalamus_conf,
+                "escalation_reasons": escalation_reasons,
+                "planning_cost_cny": 0.0,
+                "planning_tokens": 0,
+                "blueprint": {
+                    "rhythm": local_parsed.get("rhythm") or rhythm_fallback,
+                    "tracks": list(self.dish.tracks.values()),
+                    "spawn_bees": local_parsed.get("spawn_bees") or [],
+                },
+                "broken_cycle_edges": list(self.dish.broken_cycle_edges),
+                "ecg_header": None,
+            }
+            self.thalamocortical_trace = trace
+            return trace
+
+        # Brainstem Constitution guards: BBB + Budget Fuse
+        self._assert_bbb_allowed(cortex_node)
+        self._assert_constitution_budget()
+
+        cortex_sys_parts: List[str] = []
+        if self.thalamus_orders_block:
+            cortex_sys_parts.append(self.thalamus_orders_block)
+        cortex_sys_parts.append(
+            "你是 Kanade 突触蜂群的「云端轻量协作皮层（复杂拆题参谋）」。\n"
+            "【铁律】你只能输出纯 JSON 结构化调度蓝图（rhythm、tracks、depends_on、各 track 初始 spawn_bees 分配与 info_slice），"
+            "**严禁顺带解题或生成任何任务正文内容**。"
+        )
+        cortex_prompt = (
+            f"上行投射原因：{'；'.join(escalation_reasons)}\n"
+            f"可选节律：{rhythms_hint}（当前默认：{rhythm_fallback}）\n"
+            f"可用蜂群节点（平等可选，支持同模型分身）：{enabled_pool}\n"
+            f"用户原始任务：\n{prompt[:2400]}\n\n"
+            "请严格输出纯 JSON 调度蓝图（禁止任何正文解答）：\n"
+            '{"rhythm":"节律ID","tracks":[{"track":"赛道ID","goal":"该赛道目标","depends_on":[]}],'
+            '"spawn_bees":[{"bee_id":"model#track_1","model_id":"可用节点ID","track":"赛道ID",'
+            '"role_slice":"角色分工","info_slice":"该蜂聚焦的子任务切片","stance":"explore|falsify|verify|synthesize"}]}'
+        )
+
+        cortex_res = await self.adapter.call_cloud_node(
+            node_id=cortex_node,
+            prompt=cortex_prompt,
+            system_prompt="\n\n".join(cortex_sys_parts),
+            settings=self.settings,
+            max_tokens=900,
+            temperature=0.1,
+        )
+        planning_cost = round(float(getattr(cortex_res, "cost_cny", 0.0) or 0.0), 6)
+        planning_tokens = int(getattr(cortex_res, "tokens_est", 0) or 0)
+        self.spent_cny = round(self.spent_cny + planning_cost, 6)
+        self.turn_tokens += planning_tokens
+
+        ok_bp, blueprint, bp_err = (
+            parse_cortex_blueprint_json(cortex_res.content)
+            if (cortex_res.ok and cortex_res.content.strip())
+            else (False, {}, cortex_res.error or "empty_cortex_response")
+        )
+        if not ok_bp:
+            blueprint = {
+                "rhythm": rhythm_fallback,
+                "tracks": [{"track": "main", "goal": "主交付赛道", "depends_on": [], "required": True}],
+                "spawn_bees": [],
+            }
+
+        # Brainstem DAG validation & cycle breaker MUST run on the cloud blueprint!
+        self.dish.register_tracks(blueprint["tracks"])
+        blueprint["tracks"] = list(self.dish.tracks.values())
+        if not blueprint.get("rhythm"):
+            blueprint["rhythm"] = rhythm_fallback
+
+        cortex_display = self.adapter.get_display_name(cortex_node)
+        ecg_header = f"丘脑初筛 → 云端皮层联合排兵（{cortex_display}）"
+        # Prepend to index 0 so Synaptic ECG ALWAYS displays this as its very first line
+        self.dish.ecg_trace.insert(
+            0,
+            {
+                "kind": "thalamocortical",
+                "card_id": "cortex",
+                "track": "main",
+                "text": ecg_header,
+                "concentration": 0.5,
+                "ts": round(time.time(), 3),
+            },
+        )
+
+        trace = {
+            "route": "thalamocortical_joint",
+            "cortex_used": True,
+            "cortex_node": cortex_node,
+            "cortex_display": cortex_display,
+            "thalamus_confidence": thalamus_conf,
+            "escalation_reasons": escalation_reasons,
+            "planning_cost_cny": planning_cost,
+            "planning_tokens": planning_tokens,
+            "blueprint": blueprint,
+            "blueprint_ok": ok_bp,
+            "blueprint_error": "" if ok_bp else bp_err,
+            "broken_cycle_edges": list(self.dish.broken_cycle_edges),
+            "ecg_header": ecg_header,
+        }
+        self.thalamocortical_trace = trace
+        return trace
 
     async def execute_tracks_with_dependencies(
         self,

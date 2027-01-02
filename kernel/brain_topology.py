@@ -34,6 +34,7 @@ VALID_BRAIN_MODES = frozenset({"auto", "emergent", "reflex", "hybrid_dual", "cou
 DEFAULT_BRAIN_TOPOLOGY_CONFIG: Dict[str, Any] = {
     "mode": "emergent",
     "thalamus_node": "local_mlx",
+    "cloud_cortex_node": "auto",
     "conductor_node": "local_mlx",
     "hands_node": "local_mlx",
     "slow_brain_pool": ["cf_opus", "cf_astra", "deepseek"],
@@ -60,6 +61,7 @@ def load_brain_topology_config() -> Dict[str, Any]:
     thalamus = str(cfg.get("thalamus_node") or cfg.get("conductor_node") or "local_mlx")
     cfg["thalamus_node"] = thalamus
     cfg["conductor_node"] = thalamus
+    cfg["cloud_cortex_node"] = str(cfg.get("cloud_cortex_node") or "auto").strip() or "auto"
     if not isinstance(cfg.get("slow_brain_pool"), list):
         cfg["slow_brain_pool"] = list(DEFAULT_BRAIN_TOPOLOGY_CONFIG["slow_brain_pool"])
     return cfg
@@ -75,6 +77,7 @@ def save_brain_topology_config(patch: Dict[str, Any]) -> Dict[str, Any]:
         cfg["hands_node"] = str(patch["thalamus_node"])
     elif "conductor_node" in patch and patch["conductor_node"]:
         cfg["thalamus_node"] = str(patch["conductor_node"])
+    cfg["cloud_cortex_node"] = str(cfg.get("cloud_cortex_node") or "auto").strip() or "auto"
     if cfg.get("mode") not in VALID_BRAIN_MODES:
         cfg["mode"] = "emergent"
     if isinstance(cfg.get("slow_brain_pool"), list):
@@ -289,8 +292,9 @@ def _rank_cloud_nodes(
     has_notebook_sources: bool = False,
     role: Literal["gen", "critic", "reflex"] = "gen",
     prefer_nodes: Optional[List[str]] = None,
+    node_trust_map: Optional[Dict[str, float]] = None,
 ) -> List[str]:
-    """Order cloud nodes by health (non-cooldown first) and role-specific flagship priority."""
+    """Order cloud nodes by health (non-cooldown first), synaptic trust weight, and flagship priority."""
     if not available_cloud_nodes:
         return []
     if role == "critic":
@@ -301,18 +305,22 @@ def _rank_cloud_nodes(
         table = PRIMARY_GEN_PRIORITY
     rank_map = {nid: idx for idx, nid in enumerate(table)}
     pref_set = set(prefer_nodes or [])
+    trust_map = dict(node_trust_map or {})
 
-    def _score(idx_nid: Tuple[int, str]) -> Tuple[int, int, int, int, int]:
+    def _score(idx_nid: Tuple[int, str]) -> Tuple[int, int, int, int, int, int]:
         idx, nid = idx_nid
         in_cd, _ = is_node_in_cooldown(nid)
         cd_pen = 1 if in_cd else 0
         pref_pen = 0 if nid in pref_set else 1
+        # Penalized / low-trust nodes from pain feedback drop behind healthy trusted peers
+        t_val = float(trust_map.get(nid, 0.85))
+        trust_pen = 2 if (t_val < 0.55 and nid not in pref_set) else (1 if (t_val < 0.72 and nid not in pref_set) else 0)
         alias = _classify_flagship_alias(nid)
         canonical = alias or nid
         # Demote backup solo nodes (vertex_gemini, minimax) during dual-brain gen/critic selection
         backup_pen = 1 if (role in ("gen", "critic") and canonical in BACKUP_SOLO_NODES and nid not in pref_set) else 0
         role_rank = rank_map.get(canonical, 50)
-        return (cd_pen, pref_pen, backup_pen, role_rank, idx)
+        return (cd_pen, pref_pen, trust_pen, backup_pen, role_rank, idx)
 
     return [nid for _, nid in sorted(enumerate(dict.fromkeys(available_cloud_nodes)), key=_score)]
 
@@ -323,12 +331,12 @@ def pick_dual_cloud_chain(
     prefer_nodes: Optional[List[str]] = None,
     has_attachments: bool = False,
     has_notebook_sources: bool = False,
+    node_trust_map: Optional[Dict[str, float]] = None,
 ) -> List[str]:
     """Pick strictly at most 2 cloud nodes in serial `[L1_gen, L2_critic]` order.
 
     Default flagship chain when available: `cf_opus` (draft/code) -> `cf_astra` (adversarial final review).
-    Backup/low-cost nodes (`vertex_gemini`, `minimax`) are only used if higher-priority nodes are unavailable
-    or explicitly requested.
+    Penalized/low-trust nodes drop behind healthy peers when `node_trust_map` reflects pain feedback.
     """
     gen_ranked = _rank_cloud_nodes(
         available_cloud_nodes,
@@ -336,6 +344,7 @@ def pick_dual_cloud_chain(
         has_notebook_sources=has_notebook_sources,
         role="gen",
         prefer_nodes=prefer_nodes,
+        node_trust_map=node_trust_map,
     )
     if not gen_ranked:
         return []
@@ -349,6 +358,7 @@ def pick_dual_cloud_chain(
         has_notebook_sources=has_notebook_sources,
         role="critic",
         prefer_nodes=prefer_nodes,
+        node_trust_map=node_trust_map,
     )
     l2_critic = next((n for n in critic_ranked if n != l1_gen), None)
     return [l1_gen, l2_critic] if l2_critic else [l1_gen]
@@ -368,18 +378,25 @@ def plan_brain_topology(
     has_semantic_memory: bool = False,
     sensory_notes: Optional[List[str]] = None,
     config_override: Optional[Dict[str, Any]] = None,
+    synaptic_pool_weights: Optional[Dict[str, Any]] = None,
+    node_trust_map: Optional[Dict[str, float]] = None,
 ) -> Dict[str, Any]:
     """Deterministic Brainstem Pacemaker: select active brain topology for this turn.
 
-    Default smart-mode (`auto`) triage:
-    - Ordinary Q&A / short rewrite / basic concept query -> `reflex` (strictly 1 node, e.g. DeepSeek / Vertex Gemini).
-    - Complex mechanism review / long literature / Live Canvas single-file code -> `hybrid_dual`
-      (strictly at most 2 serial cloud nodes: `cf_opus` -> `cf_astra`).
-    - `council` is STRICTLY forbidden in `auto` mode unless manually locked by the user in top panel.
+    Reads active Rhythm `synaptic_pool_weights` (λ/α/β) & `node_trust_map` so pain-card updates
+    immediately reshape node ordering and concurrency on the very next turn.
     """
     cfg = dict(load_brain_topology_config())
     if config_override:
         cfg.update(config_override)
+
+    spw = dict(synaptic_pool_weights or {})
+    syn_lam = float(spw.get("lambda", 0.80))
+    syn_alpha = float(spw.get("alpha", 0.36))
+    syn_beta = float(spw.get("beta", 0.60))
+    syn_anchor = float(spw.get("residual_anchor_weight", 1.0))
+    cost_tightened = bool(spw) and (syn_lam >= 0.86 or syn_alpha <= 0.30)
+    rigor_elevated = bool(spw) and (syn_beta >= 0.82)
 
     dirs = order_directives or {}
     prefer_nodes = list(dirs.get("prefer_nodes") or [])
@@ -401,6 +418,7 @@ def plan_brain_topology(
         has_notebook_sources=has_notebook_sources,
         role="gen",
         prefer_nodes=prefer_nodes,
+        node_trust_map=node_trust_map,
     )
     ranked_cloud_reflex = _rank_cloud_nodes(
         available_cloud_nodes,
@@ -408,12 +426,14 @@ def plan_brain_topology(
         has_notebook_sources=has_notebook_sources,
         role="reflex",
         prefer_nodes=prefer_nodes,
+        node_trust_map=node_trust_map,
     )
     dual_cloud_chain = pick_dual_cloud_chain(
         available_cloud_nodes,
         prefer_nodes=prefer_nodes,
         has_attachments=has_attachments,
         has_notebook_sources=has_notebook_sources,
+        node_trust_map=node_trust_map,
     )
 
     # Forced air-gapped local mode
@@ -439,6 +459,9 @@ def plan_brain_topology(
             # Only explicit top-panel lock can enter `council` (or force `reflex` / `hybrid_dual`)
             topo_mode = requested_brain_mode
         elif complexity == "light":
+            topo_mode = "hybrid_dual" if (rigor_elevated and effective_mode == "swarm") else "reflex"
+        elif complexity == "medium" and cost_tightened and not rigor_elevated and not has_attachments:
+            # High metabolic penalty λ / dampened expansion α from `overkill_cost` feedback trims medium tasks to lean reflex
             topo_mode = "reflex"
         else:
             # Smart / Emergent mode (`auto` / `emergent`) STRICTLY caps complex tasks to `hybrid_dual`;
@@ -455,24 +478,32 @@ def plan_brain_topology(
                 prefrontal_nodes = ranked_cloud_reflex[:1]
                 failover_used = True
                 reason = f"本地脑区处于冷静期（{cooldown_reason}），自动切云端单核轻拍"
+            elif cost_tightened and complexity == "medium":
+                prefrontal_nodes = ranked_cloud_reflex[:1] or [conductor_local]
+                reason = f"当前节律代谢惩罚偏高（λ={syn_lam:.2f} / α={syn_alpha:.2f}），自动精简为单核直出"
             else:
                 prefrontal_nodes = ranked_cloud_reflex[:1] or [conductor_local]
                 reason = "普通问答/短改写/基础概念查询：强制单核轻拍直出，最低延迟"
         elif topo_mode == "council":
             label = "深度协奏委员会（Brain Council）"
             prefrontal_nodes = []
-            if not local_cooldown and available_local_nodes:
-                prefrontal_nodes.append(conductor_local)
+            if cost_tightened:
+                # When user flagged overkill_cost, prune council down to lean 2-node cloud dual (drop redundant local tail)
+                prefrontal_nodes = list(dual_cloud_chain[:2])
+                reason = f"节律代谢惩罚生效（λ={syn_lam:.2f}），委员会已自动瘦身为精简云端双核（{' + '.join(prefrontal_nodes)}）"
             else:
-                failover_used = bool(local_cooldown)
-            for cn in ranked_cloud_gen[:3]:
-                if cn not in prefrontal_nodes:
-                    prefrontal_nodes.append(cn)
-            reason = (
-                f"用户已手动锁定委员会模式（本地冷静期已降权：{cooldown_reason}）"
-                if failover_used
-                else "用户已手动锁定顶部委员会模式，启用多脑区深度协奏"
-            )
+                if not local_cooldown and available_local_nodes and float((node_trust_map or {}).get(conductor_local, 0.80)) >= 0.70:
+                    prefrontal_nodes.append(conductor_local)
+                else:
+                    failover_used = bool(local_cooldown)
+                for cn in ranked_cloud_gen[:3]:
+                    if cn not in prefrontal_nodes:
+                        prefrontal_nodes.append(cn)
+                reason = (
+                    f"用户已手动锁定委员会模式（本地冷静期已降权：{cooldown_reason}）"
+                    if failover_used
+                    else "用户已手动锁定顶部委员会模式，启用多脑区深度协奏"
+                )
         else:
             topo_mode = "hybrid_dual"
             label = "异构双脑串联（Hybrid Dual）"
@@ -480,6 +511,8 @@ def plan_brain_topology(
             if local_cooldown:
                 failover_used = True
                 reason = f"本地脑区处于冷静期（{cooldown_reason}），云端双旗舰串联无缝接力（{' → '.join(prefrontal_nodes)}）"
+            elif rigor_elevated:
+                reason = f"当前节律核验强度提升（β={syn_beta:.2f}），启用云端双核对抗终审（{' → '.join(prefrontal_nodes)}）"
             else:
                 reason = f"复杂审稿/长文献/代码任务：异构双脑串联直出（{' → '.join(prefrontal_nodes)}），禁止过度会诊"
 
