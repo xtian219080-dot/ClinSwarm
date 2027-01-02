@@ -502,7 +502,147 @@ def promote_note_to_source(project_id: str, note_id: str, bbb_scope: BBBScope = 
     return src
 
 
-# --- Source-Grounded Cross-Document Retrieval ---
+# --- Document Skeleton (目录/页标题骨架常驻) & Session/Project Attachment Archiving ---
+
+_HEADING_OR_SLIDE_RE = re.compile(
+    r"^(?:#{1,4}\s+.+|\[(?:Slide|Page|幻灯片|第)\s*\d+[^\]]*\].*|---+\s*(?:Slide|Page|第\s*\d+\s*[页张])[^-\n]*---+|\s*(?:第[一二三四五六七八九十百\d]+[章节讲篇部分]|专题\s*[一二三四五六七八九十\d]+|[一二三四五六七八九十]+、).{1,60})$",
+    re.MULTILINE,
+)
+
+
+def extract_document_skeleton(full_text: str, *, title: str = "", max_entries: int = 36) -> str:
+    """Extract a compact permanent outline/slide-heading skeleton from PPT/PDF/doc text."""
+    raw = (full_text or "").strip()
+    if not raw:
+        return ""
+    lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+    entries: List[str] = []
+    seen: set[str] = set()
+
+    for idx, ln in enumerate(lines):
+        if _HEADING_OR_SLIDE_RE.match(ln):
+            # If it's a bare [Slide N] marker, attach the next non-empty line as title
+            entry = ln
+            if re.match(r"^(\[(?:Slide|Page|幻灯片|第)\s*\d+[^\]]*\]|---+\s*(?:Slide|Page|第\s*\d+\s*[页张])[^-]*---+)$", ln):
+                if idx + 1 < len(lines) and not _HEADING_OR_SLIDE_RE.match(lines[idx + 1]):
+                    entry = f"{ln} {lines[idx + 1][:60]}"
+            entry = re.sub(r"\s+", " ", entry)[:90]
+            if entry not in seen:
+                seen.add(entry)
+                entries.append(entry)
+                if len(entries) >= max_entries:
+                    break
+
+    # Fallback: sample evenly spaced first-lines if no explicit slide/heading markers
+    if len(entries) < 3 and len(lines) > 0:
+        step = max(1, len(lines) // min(12, len(lines)))
+        for i in range(0, len(lines), step):
+            cand = re.sub(r"\s+", " ", lines[i])[:80]
+            if len(cand) >= 6 and cand not in seen:
+                seen.add(cand)
+                entries.append(cand)
+                if len(entries) >= 12:
+                    break
+
+    if not entries:
+        return ""
+    prefix = f"《{title}》目录骨架：" if title else "文档目录骨架："
+    return prefix + " | ".join(entries)
+
+
+def _session_proj_id(session_id: str) -> str:
+    safe = re.sub(r"[^A-Za-z0-9._\-]+", "_", (session_id or "").strip())[:56]
+    return f"_session_{safe}" if safe else "_session_default"
+
+
+def list_session_attachments(session_id: str) -> List[Dict[str, Any]]:
+    if not (session_id or "").strip():
+        return []
+    return list_notebook_sources(_session_proj_id(session_id))
+
+
+def archive_attachment_for_context(
+    *,
+    filename: str,
+    extracted_text: str,
+    project_id: str = "global",
+    session_id: str = "",
+    bbb_scope: BBBScope = "cloud_sanitized",
+    attachment_id: str = "",
+) -> Optional[Dict[str, Any]]:
+    """Persist chat-uploaded PPT/PDF/doc so Kanade NEVER forgets it on subsequent turns.
+
+    - Inside a Project (`project_id != "global"`): auto-archives into that Project's Notebook.
+    - Inside Daily Chat (`project_id == "global"`): persists at session scope (`_session_<sid>`)
+      so all subsequent turns in this chat retain full access and can 1-click promote to a project.
+    """
+    text = (extracted_text or "").strip()
+    if not text:
+        return None
+    title = (filename or "附件文档").strip()[:120]
+    target_pid = project_id if (project_id and project_id != "global") else _session_proj_id(session_id)
+    existing = _read_json_list(_sources_index_path(target_pid))
+    skeleton = extract_document_skeleton(text, title=title)
+
+    # Deduplicate by filename or attachment_id within the same target store
+    for item in existing:
+        if (attachment_id and item.get("attachment_id") == attachment_id) or (item.get("title") == title):
+            _save_source_text(target_pid, str(item["id"]), text)
+            item["char_count"] = len(text)
+            item["skeleton"] = skeleton
+            item["enabled"] = True
+            item["updated_at"] = round(time.time(), 2)
+            _write_json_list(_sources_index_path(target_pid), existing)
+            return dict(item)
+
+    src_id = f"src-{uuid.uuid4().hex[:8]}"
+    text_path = _save_source_text(target_pid, src_id, text)
+    item = {
+        "id": src_id,
+        "project_id": target_pid,
+        "attachment_id": attachment_id,
+        "title": title,
+        "kind": "chat_attachment",
+        "bbb_scope": bbb_scope,
+        "enabled": True,
+        "char_count": len(text),
+        "skeleton": skeleton,
+        "preview": text[:280].replace("\n", " "),
+        "text_path": str(text_path),
+        "created_at": round(time.time(), 2),
+        "updated_at": round(time.time(), 2),
+    }
+    existing.insert(0, item)
+    _write_json_list(_sources_index_path(target_pid), existing)
+    return item
+
+
+def promote_session_attachment_to_project(
+    session_id: str,
+    source_id: str,
+    target_project_id: str,
+) -> Dict[str, Any]:
+    """Promote a daily-chat session attachment into a permanent Project Notebook."""
+    spid = _session_proj_id(session_id)
+    items = _read_json_list(_sources_index_path(spid))
+    found = next((s for s in items if s.get("id") == source_id), None)
+    if not found:
+        raise ValueError(f"Session attachment not found: {source_id}")
+    full_text = get_source_full_text(found)
+    if not full_text:
+        raise ValueError("Attachment has no extracted text to promote")
+    promoted = archive_attachment_for_context(
+        filename=str(found.get("title") or "会话文档"),
+        extracted_text=full_text,
+        project_id=target_project_id,
+        session_id="",
+        bbb_scope=found.get("bbb_scope") or "cloud_sanitized",
+        attachment_id=str(found.get("attachment_id") or ""),
+    )
+    return promoted or found
+
+
+# --- Source-Grounded Cross-Document Retrieval (Skeleton + Dynamic Chunks) ---
 
 def build_notebook_grounded_context(
     *,
@@ -510,9 +650,32 @@ def build_notebook_grounded_context(
     query: str,
     max_chars: int = 9000,
     source_ids_override: Optional[List[str]] = None,
+    session_id: Optional[str] = None,
+    mounted_project_ids: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
-    """Retrieve grounded excerpts across all enabled Notebook Sources with explicit citations."""
-    all_sources = _read_json_list(_sources_index_path(project_id))
+    """Retrieve grounded excerpts + permanent document skeletons across enabled Notebook Sources,
+    session-persistent attachments, and cross-project `@notebook` mounts."""
+    target_pids: List[str] = []
+    if project_id:
+        target_pids.append(project_id)
+    if session_id:
+        spid = _session_proj_id(session_id)
+        if spid not in target_pids:
+            target_pids.append(spid)
+    for mpid in (mounted_project_ids or []):
+        clean_mp = str(mpid or "").strip()
+        if clean_mp and clean_mp not in target_pids:
+            target_pids.append(clean_mp)
+
+    all_sources: List[Dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for pid in target_pids:
+        for s in _read_json_list(_sources_index_path(pid)):
+            sid = str(s.get("id") or "")
+            if sid and sid not in seen_ids:
+                seen_ids.add(sid)
+                all_sources.append(s)
+
     if source_ids_override is not None:
         allow = set(source_ids_override)
         enabled_sources = [s for s in all_sources if s.get("id") in allow]
@@ -530,6 +693,7 @@ def build_notebook_grounded_context(
     requires_local_only = any(s.get("bbb_scope") == "local_only" for s in enabled_sources)
     q_tokens = set(_tokenize_cjk_and_words(query))
 
+    skeleton_lines: List[str] = []
     candidates: List[Tuple[float, str, str, str, str]] = []
     # (score, source_id, source_title, locator, chunk_text)
     for src in enabled_sources:
@@ -538,6 +702,9 @@ def build_notebook_grounded_context(
         full_text = get_source_full_text(src).strip()
         if not full_text:
             continue
+        skel = str(src.get("skeleton") or "").strip() or extract_document_skeleton(full_text, title=stitle)
+        if skel:
+            skeleton_lines.append(f"- {skel[:520]}")
         chunks = chunk_text_for_retrieval(full_text, chunk_size=850, overlap=100)
         for idx, ch in enumerate(chunks):
             c_tokens = _tokenize_cjk_and_words(ch["text"])
@@ -559,6 +726,11 @@ def build_notebook_grounded_context(
             "requires_local_only": requires_local_only,
         }
 
+    skeleton_block = ""
+    if skeleton_lines:
+        skeleton_block = "【常驻资料目录骨架（全览每份文档/PPT章节与页标题，永不遗忘）】\n" + "\n".join(skeleton_lines[:8]) + "\n\n"
+    chunk_budget = max(2000, max_chars - len(skeleton_block))
+
     candidates.sort(key=lambda x: -x[0])
     chosen: List[Tuple[str, str, str, str]] = []
     used_chars = 0
@@ -567,7 +739,7 @@ def build_notebook_grounded_context(
     # Ensure every enabled source gets at least its top-1 chunk if space permits
     seen_first: set[str] = set()
     for _sc, sid, stitle, loc, txt in candidates:
-        if sid not in seen_first and used_chars + len(txt) + 40 <= max_chars:
+        if sid not in seen_first and used_chars + len(txt) + 40 <= chunk_budget:
             seen_first.add(sid)
             chosen.append((sid, stitle, loc, txt))
             used_chars += len(txt) + 40
@@ -577,24 +749,24 @@ def build_notebook_grounded_context(
     for _sc, sid, stitle, loc, txt in candidates:
         if (sid, stitle, loc, txt) in chosen:
             continue
-        if used_chars + len(txt) + 40 > max_chars:
+        if used_chars + len(txt) + 40 > chunk_budget:
             continue
         chosen.append((sid, stitle, loc, txt))
         used_chars += len(txt) + 40
         if sid not in used_source_ids:
             used_source_ids.append(sid)
-        if used_chars >= max_chars:
+        if used_chars >= chunk_budget:
             break
 
     sections = [f"### [来源: {stitle} · {loc}]\n{txt}" for _sid, stitle, loc, txt in chosen]
     header = (
-        f"【Kanade Notebook 项目知识源（已勾选 {len(enabled_sources)} 份，本次精准召回 {len(chosen)} 段；"
-        "引用事实请标注 `[来源: 名称 · 页码/片段]`，严禁编造来源之外的细节）】\n"
+        f"【Kanade Notebook 资料舱（已挂载 {len(enabled_sources)} 份，本次精准召回 {len(chosen)} 段；"
+        "引用事实请标注 `[来源: 名称 · 页码/片段]`，若资料中确实没有某内容请坦白告知，严禁编造）】\n"
     )
     return {
-        "context_text": header + "\n\n".join(sections),
+        "context_text": header + skeleton_block + "\n\n".join(sections),
         "sources_used": [
-            {"id": s["id"], "title": s["title"], "kind": s.get("kind"), "bbb_scope": s.get("bbb_scope")}
+            {"id": s["id"], "title": s["title"], "kind": s.get("kind"), "bbb_scope": s.get("bbb_scope"), "project_id": s.get("project_id")}
             for s in enabled_sources
             if s["id"] in used_source_ids
         ],

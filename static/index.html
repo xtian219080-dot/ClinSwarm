@@ -2193,6 +2193,173 @@
     border-color: rgba(200, 138, 75, 0.80);
     background: rgba(200, 138, 75, 0.22);
   }
+  /* ===== Kanade v0.4: Stop Pulse, Orchestra Seats, 3-State Seats & Origami Squad Tree ===== */
+  .send-btn.is-stopping {
+    background: linear-gradient(135deg, rgba(226, 98, 114, 0.92), rgba(202, 74, 96, 0.92)) !important;
+    color: #fff !important;
+    box-shadow: 0 0 0 0 rgba(226, 98, 114, 0.45);
+    animation: kanadeStopPulse 1.6s ease-in-out infinite;
+  }
+  @keyframes kanadeStopPulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(226, 98, 114, 0.42); }
+    50% { box-shadow: 0 0 0 7px rgba(226, 98, 114, 0.0); }
+  }
+  .kanade-staff-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 12px;
+    border-radius: 14px;
+    border: 1px solid var(--border);
+    background: linear-gradient(135deg, rgba(124, 168, 224, 0.08), rgba(168, 198, 238, 0.04));
+    backdrop-filter: blur(10px);
+  }
+  .kanade-staff-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    color: var(--text-soft);
+  }
+  .orchestra-seats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+  .seat-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    border: 1px solid var(--border);
+    background: var(--bg-card);
+    color: var(--text-main);
+    transition: opacity 0.25s ease, transform 0.2s ease, border-color 0.2s ease;
+  }
+  .seat-pill.is-done { opacity: 0.72; border-color: rgba(62, 168, 128, 0.35); }
+  .seat-pill.is-slow { border-color: rgba(214, 158, 72, 0.45); }
+  .seat-pill.is-error { border-color: rgba(226, 98, 114, 0.45); }
+  .seat-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #6BA8E5;
+    flex-shrink: 0;
+  }
+  .seat-pill.is-running .seat-dot {
+    animation: kanadeSeatBreath 1.4s ease-in-out infinite;
+  }
+  .seat-pill.is-done .seat-dot { background: #4BB892; }
+  .seat-pill.is-slow .seat-dot { background: #DDA24B; }
+  .seat-pill.is-error .seat-dot { background: #E26272; }
+  @keyframes kanadeSeatBreath {
+    0%, 100% { transform: scale(1); opacity: 0.95; }
+    50% { transform: scale(1.38); opacity: 0.45; }
+  }
+  .seat-meta {
+    font-size: 10.5px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .seat-mode-seg {
+    display: inline-flex;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    overflow: hidden;
+    background: var(--bg-soft);
+  }
+  .seat-mode-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 10.5px;
+    padding: 2px 8px;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+  }
+  .seat-mode-btn.active {
+    background: rgba(107, 168, 229, 0.22);
+    color: var(--text-main);
+    font-weight: 600;
+  }
+  .mount-nb-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    align-items: center;
+    padding: 4px 2px 6px;
+  }
+  .mount-nb-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px dashed var(--border);
+    color: var(--text-muted);
+    background: transparent;
+    cursor: pointer;
+  }
+  .mount-nb-chip.mounted {
+    border-style: solid;
+    border-color: rgba(107, 168, 229, 0.55);
+    background: rgba(107, 168, 229, 0.12);
+    color: var(--text-main);
+  }
+  .squad-tree {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 8px 0 10px;
+  }
+  .squad-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 11px;
+    border-radius: 11px;
+    border: 1px solid var(--border);
+    background: var(--bg-card);
+    font-size: 12px;
+    cursor: pointer;
+    transition: border-color 0.2s, background 0.2s;
+  }
+  .squad-row:hover { border-color: rgba(107, 168, 229, 0.45); }
+  .squad-row.is-locked { border-color: rgba(212, 175, 102, 0.55); background: rgba(212, 175, 102, 0.06); }
+  .squad-children {
+    margin-left: 16px;
+    padding-left: 12px;
+    border-left: 1px solid rgba(132, 174, 224, 0.35);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    margin-top: 4px;
+  }
+  .squad-baton {
+    display: inline-flex;
+    gap: 4px;
+    opacity: 0;
+    transition: opacity 0.18s ease;
+  }
+  .squad-row:hover .squad-baton,
+  .squad-row.is-locked .squad-baton {
+    opacity: 1;
+  }
+  .squad-baton-btn {
+    border: 1px solid var(--border);
+    background: var(--bg-soft);
+    color: var(--text-soft);
+    border-radius: 8px;
+    font-size: 11px;
+    padding: 2px 6px;
+    cursor: pointer;
+  }
+  .squad-baton-btn:hover { color: var(--text-main); border-color: rgba(107, 168, 229, 0.55); }
 </style>
 </head>
 <body>
@@ -2471,20 +2638,21 @@
       <button class="ghost-btn" id="closeLeftDrawerBtn">收起</button>
     </div>
 
+    <div style="flex:1;display:flex;flex-direction:column;min-height:0;">
+      <div class="drawer-section-title">
+        <span id="chatsSectionTitle">日常对话 Daily Chats</span>
+        <button class="ghost-btn primary" id="newChatBtn" style="padding:2px 8px;font-size:11px;">＋ 新建对话</button>
+      </div>
+      <div class="mount-nb-bar" id="mountNotebookBar" style="display:none;"></div>
+      <div class="nav-list" id="chatsList"></div>
+    </div>
+
     <div>
       <div class="drawer-section-title">
-        <span>项目 Projects（独立实验舱）</span>
+        <span>项目笔记本 Notebooks（独立资料舱）</span>
         <button class="ghost-btn" id="newProjectBtn" style="padding:2px 8px;font-size:11px;">＋ 新建</button>
       </div>
       <div class="nav-list" id="projectsList"></div>
-    </div>
-
-    <div style="flex:1;display:flex;flex-direction:column;min-height:0;">
-      <div class="drawer-section-title">
-        <span>对话 Chats（多轮工作记忆）</span>
-        <button class="ghost-btn primary" id="newChatBtn" style="padding:2px 8px;font-size:11px;">＋ 新建对话</button>
-      </div>
-      <div class="nav-list" id="chatsList"></div>
     </div>
   </aside>
 
@@ -4792,12 +4960,54 @@
     });
 
     const cList = document.getElementById('chatsList');
+    const cTitle = document.getElementById('chatsSectionTitle');
+    const mountBar = document.getElementById('mountNotebookBar');
+    state.mountedNotebookIds = Array.isArray(state.mountedNotebookIds) ? state.mountedNotebookIds : [];
+
+    const activeProj = state.projects.find(p => p.id === state.projectId);
+    if (cTitle) {
+      cTitle.textContent = state.projectId === 'global'
+        ? '日常对话 Daily Chats'
+        : `📘 ${activeProj ? activeProj.name : state.projectId} · 对话`;
+    }
+    if (mountBar) {
+      if (state.projectId === 'global' && state.projects.length > 0) {
+        mountBar.style.display = 'flex';
+        mountBar.innerHTML = `<span style="font-size:10.5px;color:var(--text-muted);">@挂载资料舱:</span>` + state.projects.map(p => {
+          const isMounted = state.mountedNotebookIds.includes(p.id);
+          return `<button type="button" class="mount-nb-chip${isMounted ? ' mounted' : ''}" data-mount-nb="${escapeHtml(p.id)}" title="在日常对话中临时引用该项目的资料舱">${isMounted ? '📚 ' : '+ '}${escapeHtml(p.name)}</button>`;
+        }).join('');
+        mountBar.querySelectorAll('[data-mount-nb]').forEach(btn => {
+          btn.onclick = () => {
+            const pid = btn.getAttribute('data-mount-nb');
+            if (!pid) return;
+            if (state.mountedNotebookIds.includes(pid)) {
+              state.mountedNotebookIds = state.mountedNotebookIds.filter(x => x !== pid);
+            } else {
+              state.mountedNotebookIds.push(pid);
+            }
+            renderProjectsAndChats();
+          };
+        });
+      } else {
+        mountBar.style.display = 'none';
+        mountBar.innerHTML = '';
+      }
+    }
+
     cList.innerHTML = '';
-    state.chats.forEach(c => {
+    const scopedChats = state.chats.filter(c => {
+      const cpid = c.project_id || 'global';
+      return cpid === state.projectId;
+    });
+    if (!scopedChats.length) {
+      cList.innerHTML = `<div style="padding:12px 10px;font-size:11.5px;color:var(--text-muted);text-align:center;border:1px dashed var(--border);border-radius:10px;">当前空间暂无对话，点击「＋ 新建对话」开始</div>`;
+    }
+    scopedChats.forEach(c => {
       const sid = c.session_id || c.id;
       const tCount = Array.isArray(c.turns) ? c.turns.length : Number(c.turnCount || 0);
       const subtitle = tCount > 0
-        ? `工作记忆 ${tCount} 轮${c.hasRollingSummary ? ' · 含长期摘要' : ''}`
+        ? `工作记忆 ${tCount} 轮${c.hasRollingSummary ? ' · 含长期总谱' : ''}`
         : `全新会话 · ${sid.slice(0, 12)}`;
       const row = document.createElement('div');
       row.className = 'nav-item' + (state.activeChatId === c.id ? ' active' : '');
@@ -4815,6 +5025,10 @@
       `;
       row.onclick = () => {
         state.activeChatId = c.id;
+        if (c.project_id && c.project_id !== state.projectId) {
+          state.projectId = c.project_id;
+          if (typeof refreshNotebookWorkspace === 'function') refreshNotebookWorkspace();
+        }
         renderProjectsAndChats();
         restoreChatView(c);
         document.getElementById('leftDrawer').classList.remove('open');
@@ -5698,9 +5912,12 @@
         </div>
         <div id="disagreementSlot"></div>
         <div class="slide-body" id="slideBody">
-          <div class="live-status-strip">
-            <span class="spinner-dot"></span>
-            <span id="liveStepText">正在调度算力节点并校验工作记忆与 BBB 脱敏…</span>
+          <div class="kanade-staff-bar" id="kanadeStaffBar">
+            <div class="kanade-staff-head">
+              <span class="spinner-dot"></span>
+              <span id="liveStepText">🎼 正在听题、试音，摆放谱子…</span>
+            </div>
+            <div class="orchestra-seats" id="orchestraSeats"></div>
           </div>
         </div>
         <div class="slide-footer is-pending" id="activeSlideFooter">
@@ -5716,7 +5933,31 @@
     };
 
     const sendBtn = document.getElementById('sendBtn');
-    sendBtn.disabled = true;
+    const origSendHtml = sendBtn.innerHTML;
+    const origSendTitle = sendBtn.title;
+    const origSendOnclick = sendBtn.onclick;
+    const abortCtrl = new AbortController();
+    state.activeStreamAbort = abortCtrl;
+    state.activeStreamId = activeSessionId;
+    state.orchestraSeats = {};
+
+    sendBtn.disabled = false;
+    sendBtn.classList.add('is-stopping');
+    sendBtn.title = '停止当前演奏（同时中断云端节点）';
+    sendBtn.innerHTML = '<span style="font-size:11px;line-height:1;">■</span>';
+    sendBtn.onclick = async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      try {
+        abortCtrl.abort();
+        await fetch('/api/stream/cancel', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ stream_id: state.activeStreamId, session_id: activeSessionId })
+        });
+      } catch {}
+    };
+
     const humanJudgment = state.teachingMode ? (document.getElementById('humanJudgmentInput')?.value || '').trim() : '';
     if (humanJudgment) document.getElementById('humanJudgmentInput').value = '';
 
@@ -5724,6 +5965,7 @@
       const resp = await fetch('/api/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: abortCtrl.signal,
         body: JSON.stringify({
           prompt,
           session_id: activeSessionId,
@@ -5732,6 +5974,7 @@
           plugin_id: state.pluginId || null,
           skill_ids: state.mountedSkillIds,
           attachment_ids: attachmentIds,
+          mounted_project_ids: state.projectId === 'global' ? (state.mountedNotebookIds || []) : [],
           human_hypothesis: opts?.hypothesis || '',
           approved_contract: opts?.contract || '',
           human_initial_judgment: humanJudgment
@@ -5764,9 +6007,33 @@
         }
       }
     } catch (err) {
-      state.ecg = { bpm: 120, amplitude: 1.4, color: 'coral', label: '连接异常' };
-      document.getElementById('slideBody').innerHTML = `<blockquote>⚠️ 请求失败：${escapeHtml(err.message)}</blockquote>`;
+      if (err && err.name === 'AbortError') {
+        state.ecg = { bpm: 64, amplitude: 0.7, color: 'amber', label: '已应指挥要求暂停' };
+        const bodyEl = document.getElementById('slideBody');
+        if (bodyEl) {
+          const hasPartial = bodyEl.innerText && !bodyEl.querySelector('#kanadeStaffBar');
+          const pauseNote = `
+            <div style="margin-top:10px;padding:10px 14px;border-radius:12px;border:1px dashed rgba(214,158,72,0.5);background:rgba(214,158,72,0.08);display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12.5px;">
+              <span>⏸ <strong>已暂停演奏</strong> · 已中断云端请求${hasPartial ? '，保留已有片段' : ''}</span>
+              <button type="button" class="ghost-btn primary" id="retryPausedTurnBtn" style="padding:3px 10px;font-size:11.5px;border-radius:999px;">↻ 重新演奏</button>
+            </div>
+          `;
+          if (hasPartial) bodyEl.insertAdjacentHTML('beforeend', pauseNote);
+          else bodyEl.innerHTML = pauseNote;
+          const retryBtn = document.getElementById('retryPausedTurnBtn');
+          if (retryBtn) retryBtn.onclick = () => runTaskStream(prompt, opts);
+        }
+        showToast('⏸ 已暂停演奏并中断后端节点');
+      } else {
+        state.ecg = { bpm: 120, amplitude: 1.4, color: 'coral', label: '连接异常' };
+        document.getElementById('slideBody').innerHTML = `<blockquote>⚠️ 请求失败：${escapeHtml(err.message)}</blockquote>`;
+      }
     } finally {
+      state.activeStreamAbort = null;
+      sendBtn.classList.remove('is-stopping');
+      sendBtn.innerHTML = origSendHtml;
+      sendBtn.title = origSendTitle;
+      sendBtn.onclick = origSendOnclick;
       sendBtn.disabled = false;
       refreshBillingSummary();
     }
@@ -5790,10 +6057,63 @@
     `).join('');
   }
 
+  function _kanadeSeatProfile(nodeId, roleHint) {
+    const low = String(nodeId || '').toLowerCase();
+    const role = String(roleHint || '').toLowerCase();
+    if (low.includes('local_mlx') || low.includes('mlx')) return { icon: '🥁', name: '本地 MLX', part: '打节拍' };
+    if (low.includes('opus') || low.includes('claude')) return { icon: '🎻', name: nodeId.replace(/^cf_/, 'Claude '), part: role.includes('critic') ? '校对和声' : '主旋律作曲' };
+    if (low.includes('astra') || low.includes('gpt')) return { icon: '🎼', name: nodeId.replace(/^cf_/, 'Astra '), part: role.includes('critic') ? '终审挑刺' : '总谱编排' };
+    if (low.includes('deepseek')) return { icon: '🎹', name: 'DeepSeek', part: role.includes('critic') ? '复核和声' : '配和声施工' };
+    if (low.includes('gemini')) return { icon: '🎺', name: 'Gemini', part: '长文弦乐' };
+    if (low.includes('minimax')) return { icon: '🎷', name: 'MiniMax', part: '轻快副旋律' };
+    return { icon: '🎵', name: nodeId, part: '协奏声部' };
+  }
+
+  function renderOrchestraSeats() {
+    const host = document.getElementById('orchestraSeats');
+    const liveText = document.getElementById('liveStepText');
+    if (!host) return;
+    const entries = Object.values(state.orchestraSeats || {});
+    if (!entries.length) return;
+
+    const runningCount = entries.filter(e => e.cls === 'is-running' || e.cls === 'is-slow').length;
+    const doneCount = entries.filter(e => e.cls === 'is-done').length;
+    if (liveText) {
+      if (runningCount > 1) {
+        liveText.textContent = `🎼 ${runningCount} 个声部正在并行合奏，编排谱子中…`;
+      } else if (runningCount === 1) {
+        const cur = entries.find(e => e.cls === 'is-running' || e.cls === 'is-slow');
+        liveText.textContent = cur && cur.cls === 'is-slow'
+          ? `🎼 ${cur.profile.name} 这一声部拍子有点慢，正在耐心收束…`
+          : `🎼 正在编曲 · ${cur ? cur.profile.name : '主声部'} 演奏中…`;
+      } else if (doneCount > 0) {
+        liveText.textContent = `🎼 ${doneCount} 个声部已完成，正在合奏收束终章…`;
+      }
+    }
+
+    host.innerHTML = entries.map(e => {
+      const sec = e.latency_ms ? `${(e.latency_ms / 1000).toFixed(1)}s` : '';
+      const statusVerb = e.cls === 'is-done'
+        ? '已落谱'
+        : (e.cls === 'is-slow' ? '拍子稍慢' : (e.cls === 'is-error' ? '暂离席' : e.profile.part));
+      return `
+        <span class="seat-pill ${e.cls}" title="${escapeHtml(e.rawTitle || '')}">
+          <span class="seat-dot"></span>
+          <span>${e.profile.icon} ${escapeHtml(e.displayLabel)} · ${escapeHtml(statusVerb)}</span>
+          ${sec ? `<span class="seat-meta">${escapeHtml(sec)}</span>` : ''}
+        </span>
+      `;
+    }).join('');
+  }
+
   function handleSSEEvent(ev, data, prompt) {
-    if (ev === 'run_start') {
+    if (ev === 'stream_started' && data.stream_id) {
+      state.activeStreamId = data.stream_id;
+    } else if (ev === 'run_start') {
       const wmLabel = data.working_memory_label || `已载入历史记忆：${Number(data.history_turns_loaded || 0)} 轮`;
       setWorkingMemoryBadge(wmLabel);
+      const liveText = document.getElementById('liveStepText');
+      if (liveText) liveText.textContent = '🎼 正在摆放谱子 · 编排声部…';
     } else if (ev === 'ecg_state') {
       state.ecg = {
         bpm: data.bpm || 72,
@@ -5805,12 +6125,26 @@
       dot.style.background = COLOR_MAP[state.ecg.color] || COLOR_MAP.emerald;
     } else if (ev === 'node_update') {
       state.nodeTelemetry[data.node_id] = data;
-      const liveText = document.getElementById('liveStepText');
-      if (liveText) {
-        const extra = data.error ? ` (${String(data.error).slice(0, 180)})` : ` (${data.latency_ms || 0}ms)`;
-        liveText.textContent = `节点 ${data.node_id} · ${data.status}${extra}`;
-        liveText.title = data.error ? String(data.error) : '';
-      }
+      const seatKey = String(data.bee_id || data.node_id || 'node');
+      const st = String(data.status || 'running').toLowerCase();
+      const cls = (st === 'ok' || st === 'done' || st === 'completed')
+        ? 'is-done'
+        : (st === 'slow' ? 'is-slow' : ((st === 'error' || st === 'failed' || st === 'timeout' || data.error) ? 'is-error' : 'is-running'));
+      const profile = _kanadeSeatProfile(data.node_id, data.role || data.stance || '');
+      const displayLabel = data.bee_id && data.bee_id !== data.node_id
+        ? `${profile.name} (${String(data.bee_id).split('#').pop()})`
+        : profile.name;
+      state.orchestraSeats = state.orchestraSeats || {};
+      state.orchestraSeats[seatKey] = {
+        key: seatKey,
+        node_id: data.node_id,
+        profile,
+        displayLabel,
+        cls,
+        latency_ms: Number(data.latency_ms || 0),
+        rawTitle: `${data.node_id} · ${data.status}${data.error ? ' · ' + String(data.error).slice(0, 140) : ''}`
+      };
+      renderOrchestraSeats();
       renderSynapseGraph();
     } else if (ev === 'skills_activated') {
       const names = (data.skills || []).map(s => s.name).join(' / ');
@@ -8071,14 +8405,15 @@
       const rhythms = rData.available_rhythms || Object.entries(RHYTHM_MORANDI_DEFAULT).map(([id, v]) => ({ id, ...v }));
       const defaults = rData.project_defaults || {};
       projHost.innerHTML = projects.map(p => {
-        const curRid = defaults[p.id] || 'engineering_build';
-        const opts = rhythms.map(r =>
+        const curRid = defaults[p.id] || 'auto';
+        const autoOpt = `<option value="auto"${curRid === 'auto' ? ' selected' : ''}>✨ 自动档（随任务定调）</option>`;
+        const opts = autoOpt + rhythms.map(r =>
           `<option value="${escapeHtml(r.id)}"${r.id === curRid ? ' selected' : ''}>${escapeHtml(r.label || r.id)}</option>`
         ).join('');
         return `
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 8px;border-radius:9px;border:1px solid var(--border);background:var(--bg-card);">
             <span style="font-size:11.5px;color:var(--text-soft);">${escapeHtml(p.name || p.id)}</span>
-            <select class="text-input" data-proj-rhythm="${escapeHtml(p.id)}" style="width:150px;font-size:11.5px;padding:3px 7px;">${opts}</select>
+            <select class="text-input" data-proj-rhythm="${escapeHtml(p.id)}" style="width:168px;font-size:11.5px;padding:3px 7px;">${opts}</select>
           </div>
         `;
       }).join('');
@@ -8550,6 +8885,99 @@
     const el = document.getElementById(mid);
     if (el) el.addEventListener('click', e => { if (e.target === el) el.classList.remove('open'); });
   });
+
+  // ===== Kanade v0.4: Origami Squad Tree, Live Baton & Three-State Node Seat Helpers =====
+  function renderSquadNodeHtml(node, symphonyId, isRoot) {
+    const hasKids = Array.isArray(node.children) && node.children.length > 0;
+    const stMap = {
+      pending: '待奏',
+      running: '演奏中',
+      done: '已落谱',
+      paused: '已暂停',
+      failed: '需重试',
+      locked: '🔒 已锁定'
+    };
+    const workerSummary = (node.worker_nodes && node.worker_nodes.length)
+      ? ` · ${node.worker_nodes.length} 只工蜂 (${node.worker_nodes.join(', ')})`
+      : '';
+    const kidsHtml = hasKids
+      ? `<div class="squad-children" data-squad-kids="${escapeHtml(node.squad_id)}" style="display:${isRoot ? 'flex' : 'none'};">${node.children.map(c => renderSquadNodeHtml(c, symphonyId, false)).join('')}</div>`
+      : '';
+    return `
+      <div class="squad-branch">
+        <div class="squad-row${node.locked ? ' is-locked' : ''}" data-squad-toggle="${escapeHtml(node.squad_id)}">
+          <div style="display:flex;align-items:center;gap:7px;min-width:0;">
+            <span>${hasKids ? '▸' : '♪'}</span>
+            <strong>${escapeHtml(node.title || node.squad_id)}</strong>
+            <span class="seat-meta">${escapeHtml(node.commander_node || '')}${escapeHtml(workerSummary)}</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+            <span class="seat-meta">${escapeHtml(stMap[node.status] || node.status || '')}</span>
+            <span class="squad-baton">
+              <button type="button" class="squad-baton-btn" data-baton-act="pause" data-sym-id="${escapeHtml(symphonyId)}" data-sq-id="${escapeHtml(node.squad_id)}" title="暂停该声部">✋</button>
+              <button type="button" class="squad-baton-btn" data-baton-act="steer" data-sym-id="${escapeHtml(symphonyId)}" data-sq-id="${escapeHtml(node.squad_id)}" title="向该声部传话重奏">🪄</button>
+              <button type="button" class="squad-baton-btn" data-baton-act="${node.locked ? 'unlock' : 'lock'}" data-sym-id="${escapeHtml(symphonyId)}" data-sq-id="${escapeHtml(node.squad_id)}" title="${node.locked ? '解锁' : '锁定成果（嘉奖本声部）'}">🔒</button>
+            </span>
+          </div>
+        </div>
+        ${kidsHtml}
+      </div>
+    `;
+  }
+
+  function renderSymphonySquadTree(containerEl, symData) {
+    if (!containerEl || !symData || !symData.root) return;
+    containerEl.innerHTML = `<div class="squad-tree">${renderSquadNodeHtml(symData.root, symData.symphony_id, true)}</div>`;
+    containerEl.querySelectorAll('[data-squad-toggle]').forEach(row => {
+      row.onclick = (e) => {
+        if (e.target.closest('.squad-baton')) return;
+        const sid = row.getAttribute('data-squad-toggle');
+        const kids = containerEl.querySelector(`[data-squad-kids="${CSS.escape(sid)}"]`);
+        if (kids) kids.style.display = kids.style.display === 'none' ? 'flex' : 'none';
+      };
+    });
+    containerEl.querySelectorAll('[data-baton-act]').forEach(btn => {
+      btn.onclick = async (e) => {
+        e.stopPropagation();
+        const symId = btn.getAttribute('data-sym-id');
+        const sqId = btn.getAttribute('data-sq-id');
+        const act = btn.getAttribute('data-baton-act');
+        let directive = '';
+        if (act === 'steer') {
+          directive = window.prompt('输入给该声部的定向指挥指令（仅重奏这一支子树）：') || '';
+          if (!directive.trim()) return;
+        }
+        try {
+          const res = await api(`/api/symphony/${encodeURIComponent(symId)}/baton`, {
+            method: 'POST',
+            body: JSON.stringify({ squad_id: sqId, action: act, directive })
+          });
+          if (res.symphony) renderSymphonySquadTree(containerEl, res.symphony);
+          const msg = res.attribution?.summary || (res.ok ? `已执行指挥棒操作：${act}` : res.reason);
+          if (msg) showToast(msg);
+        } catch (err) {
+          showToast('指挥棒操作失败: ' + err.message);
+        }
+      };
+    });
+  }
+
+  window.KanadeV04 = {
+    renderSymphonySquadTree,
+    async setNodeSeat(nodeId, mode, role) {
+      const res = await api('/api/nodes/seat', {
+        method: 'PUT',
+        body: JSON.stringify({ node_id: nodeId, mode, role })
+      });
+      if (state.settings) {
+        state.settings.node_modes = res.node_modes || state.settings.node_modes;
+        state.settings.node_roles = res.node_roles || state.settings.node_roles;
+      }
+      const label = mode === 'active' ? '🟢 常驻主力' : (mode === 'standby' ? '🌙 静默替补' : '⛔ 停用');
+      showToast(`${nodeId} 已切换为 ${label}`);
+      return res;
+    }
+  };
 
   bootstrap()
     .then(() => {

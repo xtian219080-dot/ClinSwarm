@@ -229,7 +229,7 @@ class RhythmArchitectEngine:
 
     def set_project_default(self, project_id: str, preferred_rhythm: str) -> Dict[str, str]:
         pid = str(project_id or "global").strip() or "global"
-        avail = {r["id"] for r in list_available_rhythms()}
+        avail = {r["id"] for r in list_available_rhythms()} | {"auto"}
         if preferred_rhythm not in avail:
             raise ValueError(f"未知的节律 ID: {preferred_rhythm}")
         st = self.load_state()
@@ -240,7 +240,7 @@ class RhythmArchitectEngine:
         return defaults
 
     def update_project_defaults(self, mapping: Dict[str, str]) -> Dict[str, str]:
-        avail = {r["id"] for r in list_available_rhythms()}
+        avail = {r["id"] for r in list_available_rhythms()} | {"auto"}
         st = self.load_state()
         defaults = dict(st.get("project_defaults") or {})
         for pid, rid in (mapping or {}).items():
@@ -310,9 +310,11 @@ class RhythmArchitectEngine:
         default_rhythm: str,
         available_rhythms: List[Dict[str, Any]],
     ) -> Optional[Dict[str, Any]]:
-        """Two-stage triage:
-        Stage 1: Project's persisted `preferred_rhythm` (if bound and available).
-        Stage 2: Single-turn cross-rhythm intent check; switches ONLY this turn without altering project default.
+        """Two-stage triage with first-class `auto` (✨ 自动档) mode:
+        - If project is bound to `auto` (or unbound): dynamically pick the best rhythm pool
+          for the current prompt on every turn (falling back to `default_rhythm`).
+        - If project is explicitly pinned to a fixed rhythm: prefer that rhythm and switch
+          temporarily only when prompt strongly crosses intent.
         """
         st = self.load_state()
         if not st.get("enabled", True):
@@ -324,9 +326,8 @@ class RhythmArchitectEngine:
 
         pid = str(project_id or "global").strip() or "global"
         proj_defaults = st.get("project_defaults") or {}
-        proj_rhythm = proj_defaults.get(pid)
-        if proj_rhythm not in avail_ids:
-            proj_rhythm = default_rhythm if default_rhythm in avail_ids else next(iter(avail_ids))
+        raw_proj_rhythm = proj_defaults.get(pid, "auto")
+        is_auto_mode = (not raw_proj_rhythm) or str(raw_proj_rhythm).strip().lower() == "auto"
 
         override_lex = st.get("override_lexicon") or {}
         best_id, best_sc, best_reason, second_sc = self._score_prompt_against_rhythms(
@@ -337,21 +338,34 @@ class RhythmArchitectEngine:
 
         # Compute transparent routing confidence in [0.0, 1.0]
         if best_id is None or best_sc <= 0.0:
-            # Ambiguous / edge task with zero clear cues -> low confidence (< 0.6) so Signal B can observe it!
+            fallback_rid = default_rhythm if default_rhythm in avail_ids else next(iter(avail_ids))
+            chosen = fallback_rid if is_auto_mode else (raw_proj_rhythm if raw_proj_rhythm in avail_ids else fallback_rid)
             return {
-                "selected_rhythm": proj_rhythm,
-                "confidence": 0.42,
-                "reason": "沿用项目默认节律（当前任务特征较新）",
+                "selected_rhythm": chosen,
+                "confidence": 0.48 if is_auto_mode else 0.42,
+                "reason": "自动档随任务定调（沿用基准节律）" if is_auto_mode else "沿用项目默认节律（当前任务特征较新）",
                 "is_cross_rhythm": False,
+                "auto_mode": is_auto_mode,
             }
 
         margin = max(0.0, best_sc - second_sc)
         raw_conf = min(0.96, 0.46 + 0.18 * best_sc + 0.12 * margin)
         if second_sc >= best_sc * 0.75 and second_sc > 0:
-            # Strong tug-of-war between two distinct intents lowers confidence
             raw_conf = min(raw_conf, 0.54)
         confidence = round(max(0.25, min(0.98, raw_conf)), 3)
 
+        if is_auto_mode:
+            # In Auto mode, directly select the top-scoring pool for this turn's task!
+            chosen_auto = best_id if best_id in avail_ids else (default_rhythm if default_rhythm in avail_ids else next(iter(avail_ids)))
+            return {
+                "selected_rhythm": chosen_auto,
+                "confidence": confidence,
+                "reason": f"✨ 自动档定调：{best_reason or '按当前任务特征匹配'}",
+                "is_cross_rhythm": chosen_auto != default_rhythm,
+                "auto_mode": True,
+            }
+
+        proj_rhythm = raw_proj_rhythm if raw_proj_rhythm in avail_ids else (default_rhythm if default_rhythm in avail_ids else next(iter(avail_ids)))
         # Stage 2: Cross-rhythm temporary switch (ONLY when prompt clearly crosses mode vs project default)
         if best_id != proj_rhythm and best_sc >= 1.20 and confidence >= 0.65:
             return {
@@ -359,6 +373,7 @@ class RhythmArchitectEngine:
                 "confidence": confidence,
                 "reason": best_reason or "检测到跨模式任务意图",
                 "is_cross_rhythm": True,
+                "auto_mode": False,
             }
 
         return {
@@ -366,6 +381,7 @@ class RhythmArchitectEngine:
             "confidence": confidence if best_id == proj_rhythm else round(min(confidence, 0.55), 3),
             "reason": best_reason if best_id == proj_rhythm else "沿用项目默认节律",
             "is_cross_rhythm": False,
+            "auto_mode": False,
         }
 
     # ------------------------------------------------------------------

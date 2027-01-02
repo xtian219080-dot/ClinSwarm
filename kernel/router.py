@@ -33,10 +33,11 @@ from kernel.evolution import (
     retrieve_pitfall_warnings,
     retrieve_playbook_hints,
 )
+from kernel.dual_evolution import build_experience_hints_block
 from kernel.extensions import ExtensionBus
-from kernel.memory import build_cloud_context, sanitize_for_cloud
+from kernel.memory import build_cloud_context, sanitize_for_cloud, update_grand_score_incremental
 from kernel.multimodal import prepare_multimodal_context
-from kernel.notebook import build_notebook_grounded_context
+from kernel.notebook import archive_attachment_for_context, build_notebook_grounded_context
 from kernel.orchestrator import (
     is_flagship_cloud_node,
     is_strong_cloud_delivery_node,
@@ -152,9 +153,37 @@ _INTERNAL_PEER_CHATTER_LINE_RE = re.compile(
 )
 
 
+_LEGACY_PLUGIN_BLOCK_RE = re.compile(
+    r"(?:^|\n)(?:#{1,6}\s*)?🧬\s*契约写码插件\s*[·・\-]\s*接口边界已锁定[^\n]*(?:\n[ \t]*[-*•]\s*(?:\*\*)?(?:任务刺激|锁定契约|联调自检)[^\n]*){0,5}",
+    re.MULTILINE,
+)
+
+
+def _normalize_markdown_headings(text: str) -> str:
+    """Ensure Markdown `#`..`####` headings outside fenced code blocks are separated as proper blocks."""
+    lines = text.splitlines()
+    out: List[str] = []
+    in_fence = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            out.append(line)
+            continue
+        if not in_fence:
+            m_h = re.match(r"^(#{1,6})\s*(\S.*)$", stripped)
+            if m_h:
+                if out and out[-1].strip() != "":
+                    out.append("")
+                out.append(f"{m_h.group(1)} {m_h.group(2)}")
+                continue
+        out.append(line)
+    return "\n".join(out)
+
+
 def sanitize_final_deliverable(text: str) -> Tuple[str, List[str]]:
-    """Strip legacy concatenated shell headers/footers and internal swarm peer-chatter lines
-    from final user-facing content.
+    """Strip legacy concatenated shell headers/footers, leaked plugin blocks, and internal swarm peer-chatter lines
+    from final user-facing content, and normalize Markdown heading spacing.
 
     Returns `(clean_markdown, extracted_internal_notes)` so internal collaboration notes can be
     routed into the collapsible Synaptic ECG panel instead of leaking into the user answer body.
@@ -163,6 +192,11 @@ def sanitize_final_deliverable(text: str) -> Tuple[str, List[str]]:
     if not raw:
         return "", []
     internal_notes: List[str] = []
+
+    # 0. Strip leaked plugin blocks (e.g. 🧬 契约写码插件 · 接口边界已锁定) so they never pollute body or history
+    if _LEGACY_PLUGIN_BLOCK_RE.search(raw):
+        internal_notes.append("插件内部验收卡片已隔离至突触心电图")
+        raw = _LEGACY_PLUGIN_BLOCK_RE.sub("\n", raw).strip()
 
     # 1. Cut legacy trailing sections (蜂群交叉验证要点 / 共享黑板讨论汇总 / 对抗挑刺文本梯度)
     m_sec = _LEGACY_SHELL_SECTION_RE.search(raw)
@@ -195,7 +229,8 @@ def sanitize_final_deliverable(text: str) -> Tuple[str, List[str]]:
         out_lines.append(line)
 
     cleaned = "\n".join(out_lines).strip()
-    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    cleaned = _normalize_markdown_headings(cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
     return cleaned, internal_notes
 
 
@@ -461,6 +496,7 @@ class SwarmRouter:
         settings_override: Optional[KernelSettings] = None,
         session_id: Optional[str] = None,
         attachment_ids: Optional[List[str]] = None,
+        mounted_project_ids: Optional[List[str]] = None,
     ) -> AsyncGenerator[Dict[str, Any], None]:
         """Execute a Chat or Swarm task and yield real-time SSE telemetry events."""
         settings = settings_override or load_settings()
@@ -523,8 +559,10 @@ class SwarmRouter:
                 history_redactions += r_u
                 cloud_history_messages.append({"role": "user", "content": u_safe})
             if a_raw:
+                # Scrub any legacy plugin blocks / internal chatter from historical turns before folding
+                a_clean, _ = sanitize_final_deliverable(a_raw)
                 # Fold >40-line HTML/SVG/code blocks in history into compact summaries unless user asks to edit that code
-                a_folded = fold_long_code_blocks_for_memory(a_raw, current_prompt=prompt)
+                a_folded = fold_long_code_blocks_for_memory(a_clean or a_raw, current_prompt=prompt)
                 local_history_messages.append({"role": "assistant", "content": a_folded})
                 a_safe, r_a = sanitize_for_cloud(a_folded, strict_reject=False)
                 history_redactions += r_a
@@ -539,8 +577,14 @@ class SwarmRouter:
         if active_skills:
             self.skills.record_outcome([s.id for s in active_skills], "invoked")
 
-        # Hard BBB local_only gate: active skill OR any enabled local_only Notebook source blocks ALL cloud calls!
-        notebook_ctx = build_notebook_grounded_context(project_id=project_id, query=prompt, max_chars=8500)
+        # Hard BBB local_only gate: active skill OR any enabled local_only Notebook/session/mounted source blocks ALL cloud calls!
+        notebook_ctx = build_notebook_grounded_context(
+            project_id=project_id,
+            query=prompt,
+            max_chars=9000,
+            session_id=persistent_session_id or None,
+            mounted_project_ids=mounted_project_ids,
+        )
         notebook_text = str(notebook_ctx.get("context_text") or "")
         notebook_sources_used = list(notebook_ctx.get("sources_used") or [])
         local_only_locked = self.skills.requires_local_only(active_skills) or bool(
@@ -600,7 +644,7 @@ class SwarmRouter:
                 active_rhythm=active_pool,
             )
 
-        # Pre-compute available local/cloud pools so Brainstem Pacemaker can plan active brain topology
+        # Pre-compute available local/cloud pools using Three-State Node Seats (active / standby / disabled)
         pruned = set(rules.get("pruned_nodes", []))
         avoid_from_orders = set(order_directives.get("avoid_nodes") or [])
         blocked_nodes = pruned | avoid_from_orders
@@ -608,11 +652,27 @@ class SwarmRouter:
         reg_nodes = list_registry_nodes()
         reg_cloud_ids = [n.id for n in reg_nodes if n.provider_type != "mlx_local"]
         vertex_adc_ready, _ = self.adapter.vertex_auth.has_local_adc_hint()
+
+        # Check explicit `@node_id` summons in prompt (wakes standby nodes for this turn!)
+        prompt_low = prompt.lower()
+        explicitly_summoned: set[str] = {
+            n.id for n in reg_nodes
+            if f"@{n.id.lower()}" in prompt_low or (n.id == "cf_opus" and "@opus" in prompt_low) or (n.id == "cf_astra" and "@astra" in prompt_low)
+        }
+
+        def _is_seat_eligible(nid: str, default_on: bool = False, *, allow_standby: bool = False) -> bool:
+            seat = settings.get_node_mode(nid, default_enabled=default_on)
+            if seat == "active":
+                return True
+            if seat == "standby":
+                return allow_standby or (nid in explicitly_summoned)
+            return False
+
         enabled_vertex_ids = [
             n.id
             for n in reg_nodes
             if n.provider_type == "vertex_ai"
-            and settings.enabled_nodes.get(n.id, n.enabled)
+            and _is_seat_eligible(n.id, n.enabled)
             and n.id not in blocked_nodes
         ]
         available_local_nodes = [
@@ -620,16 +680,20 @@ class SwarmRouter:
             for n in reg_nodes
             if n.provider_type == "mlx_local"
             and n.enabled
-            and settings.enabled_nodes.get(n.id, n.enabled)
+            and _is_seat_eligible(n.id, n.enabled, allow_standby=local_only_locked)
             and n.id not in blocked_nodes
         ]
         active_cloud_nodes: List[str] = []
-        # 1) Prioritize enabled flagship nodes (cf_opus, cf_astra, custom openai_compat flagships)
+        # 0) Explicitly @summoned nodes get first priority
+        for sid_n in explicitly_summoned:
+            if sid_n != "local_mlx" and sid_n not in blocked_nodes and sid_n not in active_cloud_nodes:
+                active_cloud_nodes.append(sid_n)
+        # 1) Prioritize active flagship nodes (cf_opus, cf_astra, custom openai_compat flagships)
         for n in reg_nodes:
             if (
                 n.provider_type != "mlx_local"
                 and n.id not in blocked_nodes
-                and settings.enabled_nodes.get(n.id, n.enabled)
+                and _is_seat_eligible(n.id, n.enabled)
                 and is_flagship_cloud_node(n.id)
                 and n.id not in active_cloud_nodes
             ):
@@ -639,7 +703,7 @@ class SwarmRouter:
         for n in default_nodes:
             if (
                 n not in active_cloud_nodes
-                and settings.enabled_nodes.get(n, False)
+                and _is_seat_eligible(n, False)
                 and n not in blocked_nodes
                 and n != "local_mlx"
             ):
@@ -651,13 +715,22 @@ class SwarmRouter:
                 if vid not in active_cloud_nodes:
                     active_cloud_nodes.append(vid)
         for cid in reg_cloud_ids:
-            if cid not in active_cloud_nodes and cid not in blocked_nodes and settings.enabled_nodes.get(cid, False):
+            if cid not in active_cloud_nodes and cid not in blocked_nodes and _is_seat_eligible(cid, False):
                 if len(active_cloud_nodes) < 8:
                     active_cloud_nodes.append(cid)
         if not active_cloud_nodes:
             active_cloud_nodes = [
-                n for n, on in settings.enabled_nodes.items() if on and n != "local_mlx" and n not in blocked_nodes
+                n for n, on in settings.enabled_nodes.items() if _is_seat_eligible(n, on) and n != "local_mlx" and n not in blocked_nodes
             ][: (1 if effective_mode == "chat" else 3)]
+        # Standby Auto-Failover: if ALL active cloud nodes are unavailable/blocked, wake standby nodes!
+        if not active_cloud_nodes and settings.standby_auto_failover:
+            active_cloud_nodes = [
+                n.id for n in reg_nodes
+                if n.provider_type != "mlx_local"
+                and settings.get_node_mode(n.id, n.enabled) == "standby"
+                and n.id not in blocked_nodes
+                and (n.provider_type != "vertex_ai" or vertex_adc_ready)
+            ][:2]
         if not active_cloud_nodes:
             active_cloud_nodes = [
                 n for n, on in settings.enabled_nodes.items() if on and n != "local_mlx" and n not in pruned
@@ -679,8 +752,11 @@ class SwarmRouter:
             episodic_block = "【跨会话情景记忆（FTS5 召回）】\n" + "\n".join(ep_lines)
 
         shared_ctx = build_cloud_context(project_id=project_id, query=prompt)
+        exp_hints = build_experience_hints_block(project_id=project_id, query=prompt, role="all", limit=4)
+        if exp_hints:
+            shared_ctx = f"{shared_ctx}\n\n{exp_hints}".strip() if shared_ctx else exp_hints
 
-        # Preliminary Dynamic Brain Topology (Brainstem Pacemaker Gate — reads live Rhythm λ/α/β & node_trust)
+        # Preliminary Dynamic Brain Topology (Brainstem Pacemaker Gate — reads live Rhythm λ/μ/α/β & node_trust)
         live_syn_weights = load_synaptic_weights()
         brain_topo = plan_brain_topology(
             prompt=prompt,
@@ -715,6 +791,36 @@ class SwarmRouter:
         mm_summary_label = str(mm_ctx.get("summary_label") or "")
         mm_history_tag = str(mm_ctx.get("history_tag") or "")
         sensory_notes = list(mm_ctx.get("sensory_notes") or [])
+
+        # Auto-archive uploaded PPT/PDF/doc text into Project Notebook (or Session store in daily chat)
+        # so Kanade NEVER forgets uploaded files on subsequent turns!
+        if attachment_ids and mm_doc_context.strip():
+            archived_title = mm_history_tag.replace("[附件:", "").replace("]", "").strip() or "上传文档"
+            archive_attachment_for_context(
+                filename=archived_title,
+                extracted_text=mm_doc_context,
+                project_id=project_id,
+                session_id=persistent_session_id,
+                bbb_scope="local_only" if local_only_locked else "cloud_sanitized",
+                attachment_id=",".join(str(x) for x in attachment_ids[:3]),
+            )
+            # Refresh notebook context immediately so the skeleton is also visible on turn 1
+            notebook_ctx = build_notebook_grounded_context(
+                project_id=project_id,
+                query=prompt,
+                max_chars=9000,
+                session_id=persistent_session_id or None,
+                mounted_project_ids=mounted_project_ids,
+            )
+            notebook_text = str(notebook_ctx.get("context_text") or "")
+            notebook_sources_used = list(notebook_ctx.get("sources_used") or [])
+        elif attachment_ids and not mm_doc_context.strip() and not mm_vision_images and not mm_pdf_docs:
+            # Explicit anti-hallucination guard when attachment could not be read
+            mm_doc_context = (
+                "【系统提示：用户本轮附带了文件，但未能成功解析出可读文本或图像。"
+                "请如实告知用户当前未能读到该文件内容，并请用户重新上传或粘贴关键目录，严禁凭空猜测主题或编造内容！】"
+            )
+
         if sensory_notes:
             brain_topo["regions"]["sensory"] = sensory_notes
             brain_topo["path_summary"] = (
@@ -1989,8 +2095,10 @@ class SwarmRouter:
         if fuse_tripped_msg:
             parts.append(f"> ⚠️ **物理熔断保护已触发**：{fuse_tripped_msg}\n")
 
-        if plugin_payload and plugin_payload.get("slide_markdown"):
-            parts.append(str(plugin_payload["slide_markdown"]))
+        if plugin_payload:
+            p_note = str(plugin_payload.get("ecg_markdown") or plugin_payload.get("slide_markdown") or "").strip()
+            if p_note and ecg_notes_out is not None:
+                ecg_notes_out.append(p_note)
 
         all_ok = [r for r in cloud_results if r.ok and r.content.strip()]
         valid = [r for r in all_ok if not is_internal_triage_json(r.content)]

@@ -47,12 +47,17 @@ SYNAPTIC_TRAJECTORIES_PATH = DATA_DIR / "synaptic_trajectories.jsonl"
 
 # Hard physical safety bounds for Pure-Python Fast-Loop parameter tuning
 LAMBDA_BOUNDS = (0.50, 0.95)
+MU_BOUNDS = (0.10, 0.95)        # Decoupled metabolic/cost penalty (higher = faster & cheaper)
+RHO_BOUNDS = (0.50, 0.95)       # Decoupled card retention rate (higher = ideas live longer)
 ALPHA_BOUNDS = (0.15, 0.60)
 ALPHA_CROSS_BOUNDS = (0.20, 0.65)
-ALPHA_SAME_BOUNDS = (0.10, 0.45)
+ALPHA_SAME_BOUNDS = (0.10, 0.60)
 BETA_BOUNDS = (0.30, 0.95)
-TRUST_BOUNDS = (0.30, 1.00)  # Hard anti-Dead-ReLU floor >= 0.30
+TRUST_BOUNDS = (0.30, 1.00)     # Hard anti-Dead-ReLU floor >= 0.30
 RESIDUAL_ANCHOR_BOUNDS = (0.50, 2.00)
+DEPTH_BIAS_BOUNDS = (1.0, 3.5)  # Recursive squad tree depth tendency (unbounded hard cap in engine)
+LEAD_WORKER_RATIO_BOUNDS = (0.10, 0.90)
+VALID_HUMAN_GATES = ("auto", "plan_gate", "milestone")
 
 HOMEOSTATIC_REBOUND_INTERVAL = 3  # Idle turns before uncalled low-trust node rebounds
 HOMEOSTATIC_REBOUND_RATE = 0.05   # 5% rebound toward neutral baseline 1.0
@@ -61,6 +66,7 @@ HOMEOSTATIC_NEUTRAL_TRUST = 1.00
 OBSERVATION_CANARY_TURNS = 5
 SPINAL_REFLEX_STREAK_REQUIRED = 3
 SLOW_LOOP_PAIN_STREAK_REQUIRED = 3
+UCB_EXPLORATION_GAMMA = 0.10      # 90% steady exploitation + 10% gentle curiosity
 
 MAX_TOTAL_RHYTHMS = 8
 
@@ -84,55 +90,78 @@ DEFAULT_NEUROMODULATOR_POOLS: Dict[str, Dict[str, Any]] = {
         "color_hex": "#4A5D8F",
         "description": "临床与科研求证 · 高 β 红牌敏感、严守双人核对与临床禁忌",
         "lambda": 0.82,
+        "mu": 0.35,
+        "rho": 0.82,
         "alpha": 0.32,
-        "alpha_cross_vendor": 0.36,
-        "alpha_same_model": 0.20,
+        "alpha_cross_vendor": 0.42,
+        "alpha_same_model": 0.22,
         "beta": 0.78,
         "residual_anchor_weight": 1.0,
+        "depth_bias": 2.0,
+        "lead_worker_ratio": 0.55,
+        "human_gate": "plan_gate",
     },
     "engineering_build": {
         "label": "工程节律",
         "color_hex": "#3E8E7E",
-        "description": "代码与工程交付 · 重完整度与可运行性、中等 β 审校",
+        "description": "代码与工程交付 · 旗舰定契约 + 工蜂并行施工、中等 β 审校",
         "lambda": 0.80,
+        "mu": 0.45,
+        "rho": 0.80,
         "alpha": 0.36,
         "alpha_cross_vendor": 0.40,
-        "alpha_same_model": 0.26,
+        "alpha_same_model": 0.34,
         "beta": 0.60,
         "residual_anchor_weight": 1.0,
+        "depth_bias": 2.0,
+        "lead_worker_ratio": 0.70,
+        "human_gate": "plan_gate",
     },
     "open_explore": {
         "label": "探索节律",
         "color_hex": "#C88A4B",
-        "description": "发散脑暴与新课题 · 高 λ 低 β，保护少数派创意多活几轮",
+        "description": "发散脑暴与新课题 · 高 ρ 低 β，保护少数派创意多活几轮",
         "lambda": 0.90,
+        "mu": 0.30,
+        "rho": 0.90,
         "alpha": 0.34,
-        "alpha_cross_vendor": 0.36,
-        "alpha_same_model": 0.24,
+        "alpha_cross_vendor": 0.38,
+        "alpha_same_model": 0.26,
         "beta": 0.40,
         "residual_anchor_weight": 1.0,
+        "depth_bias": 1.5,
+        "lead_worker_ratio": 0.45,
+        "human_gate": "auto",
     },
     "quick_qa": {
         "label": "快反节律",
         "color_hex": "#8C96A6",
-        "description": "日常轻量快答 · 低 λ 高 α，低耗快速收口",
+        "description": "日常轻量快答 · 高 μ 低耗快速收口，不展开多层编队",
         "lambda": 0.65,
+        "mu": 0.78,
+        "rho": 0.65,
         "alpha": 0.45,
         "alpha_cross_vendor": 0.48,
         "alpha_same_model": 0.32,
         "beta": 0.55,
         "residual_anchor_weight": 1.0,
+        "depth_bias": 1.0,
+        "lead_worker_ratio": 0.25,
+        "human_gate": "auto",
     },
 }
 
 DEFAULT_SYNAPTIC_WEIGHTS: Dict[str, Any] = {
+    "schema_version": 4,
     "generation": 1,
     "formula_expr": DEFAULT_FORMULA_EXPR,
     "active_pool": "engineering_build",
     "lambda": 0.80,
+    "mu": 0.45,
+    "rho": 0.80,
     "alpha": 0.36,
     "alpha_cross_vendor": 0.40,
-    "alpha_same_model": 0.26,
+    "alpha_same_model": 0.34,
     "beta": 0.60,
     "neuromodulator_pools": copy.deepcopy(DEFAULT_NEUROMODULATOR_POOLS),
     "frozen": False,
@@ -147,6 +176,8 @@ DEFAULT_SYNAPTIC_WEIGHTS: Dict[str, Any] = {
         "mistral": 0.76,
         "minimax": 0.72,
     },
+    # Dual-role Bandit stats: node_id -> {"commander": {"succ": float, "fail": float}, "worker": {"succ": float, "fail": float}}
+    "role_trust": {},
     "node_idle_rounds": {},
     "task_pain_streaks": {},
     "spinal_reflex_cache": {},
@@ -163,9 +194,11 @@ DEFAULT_SYNAPTIC_WEIGHTS: Dict[str, Any] = {
             "generation": 1,
             "formula_expr": DEFAULT_FORMULA_EXPR,
             "lambda": 0.80,
+            "mu": 0.45,
+            "rho": 0.80,
             "alpha": 0.36,
             "alpha_cross_vendor": 0.40,
-            "alpha_same_model": 0.26,
+            "alpha_same_model": 0.34,
             "beta": 0.60,
             "note": "默认突触动力学基线 (Gen 1)",
             "timestamp": 0.0,
@@ -184,11 +217,15 @@ def _normalize_pool_bucket(raw: Dict[str, Any], default_bucket: Dict[str, Any]) 
     b = dict(default_bucket)
     if isinstance(raw, dict):
         b.update(raw)
+    raw_dict = raw if isinstance(raw, dict) else {}
     b["lambda"] = _clamp(b.get("lambda", default_bucket["lambda"]), *LAMBDA_BOUNDS)
+    # Lossless migration: if old file lacks mu/rho, derive cleanly from raw legacy lambda
+    b["mu"] = _clamp(raw_dict.get("mu", default_bucket.get("mu", 0.45)), *MU_BOUNDS)
+    b["rho"] = _clamp(raw_dict.get("rho", raw_dict.get("lambda", default_bucket.get("rho", 0.80))), *RHO_BOUNDS)
     b["alpha"] = _clamp(b.get("alpha", default_bucket["alpha"]), *ALPHA_BOUNDS)
     b["alpha_cross_vendor"] = _clamp(b.get("alpha_cross_vendor", default_bucket["alpha_cross_vendor"]), *ALPHA_CROSS_BOUNDS)
     b["alpha_same_model"] = _clamp(
-        min(float(b.get("alpha_same_model", default_bucket["alpha_same_model"])), b["alpha_cross_vendor"] - 0.04),
+        float(b.get("alpha_same_model", default_bucket["alpha_same_model"])),
         *ALPHA_SAME_BOUNDS,
     )
     b["beta"] = _clamp(b.get("beta", default_bucket["beta"]), *BETA_BOUNDS)
@@ -196,6 +233,13 @@ def _normalize_pool_bucket(raw: Dict[str, Any], default_bucket: Dict[str, Any]) 
         b.get("residual_anchor_weight", default_bucket.get("residual_anchor_weight", 1.0)),
         *RESIDUAL_ANCHOR_BOUNDS,
     )
+    b["depth_bias"] = _clamp(b.get("depth_bias", default_bucket.get("depth_bias", 2.0)), *DEPTH_BIAS_BOUNDS)
+    b["lead_worker_ratio"] = _clamp(
+        b.get("lead_worker_ratio", default_bucket.get("lead_worker_ratio", 0.60)),
+        *LEAD_WORKER_RATIO_BOUNDS,
+    )
+    hg = str(b.get("human_gate", default_bucket.get("human_gate", "plan_gate")) or "plan_gate")
+    b["human_gate"] = hg if hg in VALID_HUMAN_GATES else "plan_gate"
     return b
 
 
@@ -342,6 +386,60 @@ def add_custom_rhythm_pool(
     }
 
 
+def _seed_role_trust_entry(node_id: str, base_trust: float) -> Dict[str, Dict[str, float]]:
+    """Convert a legacy scalar node_trust into Bandit Beta(succ, fail) dual-role priors."""
+    t = _clamp(base_trust, *TRUST_BOUNDS)
+    # 5 pseudo-observations preserve smooth Bayesian inertia
+    low = (node_id or "").lower()
+    is_cmd = any(k in low for k in ("opus", "astra", "claude", "gpt", "gemini", "pro"))
+    cmd_t = _clamp(t + (0.04 if is_cmd else -0.06), *TRUST_BOUNDS)
+    wrk_t = _clamp(t + (-0.02 if is_cmd else 0.04), *TRUST_BOUNDS)
+    return {
+        "commander": {"succ": round(cmd_t * 5.0, 3), "fail": round((1.0 - cmd_t) * 5.0, 3)},
+        "worker": {"succ": round(wrk_t * 5.0, 3), "fail": round((1.0 - wrk_t) * 5.0, 3)},
+    }
+
+
+def _normalize_role_trust(raw_rt: Any, node_trust: Dict[str, float]) -> Dict[str, Dict[str, Dict[str, float]]]:
+    rt: Dict[str, Dict[str, Dict[str, float]]] = {}
+    src = raw_rt if isinstance(raw_rt, dict) else {}
+    all_ids = set(node_trust.keys()) | set(src.keys())
+    for nid in all_ids:
+        base = float(node_trust.get(nid, 0.80))
+        entry = src.get(nid)
+        if isinstance(entry, dict) and isinstance(entry.get("commander"), dict) and isinstance(entry.get("worker"), dict):
+            c = entry["commander"]
+            w = entry["worker"]
+            rt[nid] = {
+                "commander": {
+                    "succ": round(max(0.5, float(c.get("succ", base * 5.0))), 3),
+                    "fail": round(max(0.2, float(c.get("fail", (1.0 - base) * 5.0))), 3),
+                },
+                "worker": {
+                    "succ": round(max(0.5, float(w.get("succ", base * 5.0))), 3),
+                    "fail": round(max(0.2, float(w.get("fail", (1.0 - base) * 5.0))), 3),
+                },
+            }
+        else:
+            rt[nid] = _seed_role_trust_entry(nid, base)
+    return rt
+
+
+def get_role_trust_score(weights_data: Dict[str, Any], node_id: str, role: str = "worker") -> Tuple[float, float]:
+    """Return `(mean_Q, total_trials)` for `node_id` in `role` ('commander' | 'worker')."""
+    rt = weights_data.get("role_trust") or {}
+    entry = rt.get(node_id)
+    if not isinstance(entry, dict):
+        base = float((weights_data.get("node_trust") or {}).get(node_id, 0.80))
+        entry = _seed_role_trust_entry(node_id, base)
+    bucket = entry.get("commander" if role == "commander" else "worker") or {"succ": 4.0, "fail": 1.0}
+    succ = max(0.5, float(bucket.get("succ", 4.0)))
+    fail = max(0.2, float(bucket.get("fail", 1.0)))
+    total = succ + fail
+    mean_q = _clamp(succ / total, *TRUST_BOUNDS)
+    return mean_q, total
+
+
 def get_pool_weights(pool_name: str, weights_data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Return an isolated parameter view for a specific rhythm (built-in or custom)."""
     w = weights_data if isinstance(weights_data, dict) else load_synaptic_weights()
@@ -354,13 +452,20 @@ def get_pool_weights(pool_name: str, weights_data: Optional[Dict[str, Any]] = No
         "label": bucket.get("label", POOL_LABELS.get(pname, pname)),
         "color_hex": str(bucket.get("color_hex") or RHYTHM_DEFAULT_COLORS.get(pname, "#7B6B8D")),
         "lambda": bucket["lambda"],
+        "mu": bucket["mu"],
+        "rho": bucket["rho"],
         "alpha": bucket["alpha"],
         "alpha_cross_vendor": bucket["alpha_cross_vendor"],
         "alpha_same_model": bucket["alpha_same_model"],
         "beta": bucket["beta"],
+        "residual_anchor_weight": bucket["residual_anchor_weight"],
+        "depth_bias": bucket["depth_bias"],
+        "lead_worker_ratio": bucket["lead_worker_ratio"],
+        "human_gate": bucket["human_gate"],
         "formula_expr": str(w.get("formula_expr") or DEFAULT_FORMULA_EXPR),
         "generation": int(w.get("generation", 1)),
         "node_trust": dict(w.get("node_trust") or {}),
+        "role_trust": copy.deepcopy(w.get("role_trust") or {}),
     }
 
 
@@ -370,6 +475,7 @@ def ensure_synaptic_files() -> None:
         seed = copy.deepcopy(DEFAULT_SYNAPTIC_WEIGHTS)
         now = time.time()
         seed["updated_at"] = now
+        seed["role_trust"] = _normalize_role_trust({}, seed["node_trust"])
         seed["formula_history"][0]["timestamp"] = now
         SYNAPTIC_WEIGHTS_PATH.write_text(json.dumps(seed, ensure_ascii=False, indent=2), encoding="utf-8")
     SYNAPTIC_TRAJECTORIES_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -384,6 +490,7 @@ def load_synaptic_weights() -> Dict[str, Any]:
         if isinstance(raw, dict):
             merged = copy.deepcopy(DEFAULT_SYNAPTIC_WEIGHTS)
             merged.update(raw)
+            merged["schema_version"] = 4
             norm_pools = _normalize_all_pools(raw.get("neuromodulator_pools"))
             merged["neuromodulator_pools"] = norm_pools
             ap = str(merged.get("active_pool") or "engineering_build")
@@ -392,6 +499,8 @@ def load_synaptic_weights() -> Dict[str, Any]:
             merged["active_pool"] = ap
             ab = norm_pools[ap]
             merged["lambda"] = ab["lambda"]
+            merged["mu"] = ab["mu"]
+            merged["rho"] = ab["rho"]
             merged["alpha"] = ab["alpha"]
             merged["alpha_cross_vendor"] = ab["alpha_cross_vendor"]
             merged["alpha_same_model"] = ab["alpha_same_model"]
@@ -399,6 +508,7 @@ def load_synaptic_weights() -> Dict[str, Any]:
             # Enforce anti-Dead-ReLU hard floor >= 0.30 on all node_trust entries
             nt = dict(merged.get("node_trust") or {})
             merged["node_trust"] = {k: _clamp(v, *TRUST_BOUNDS) for k, v in nt.items()}
+            merged["role_trust"] = _normalize_role_trust(raw.get("role_trust"), merged["node_trust"])
             try:
                 validate_formula_expression(str(merged.get("formula_expr") or DEFAULT_FORMULA_EXPR))
             except UnsafeFormulaError:
@@ -406,11 +516,14 @@ def load_synaptic_weights() -> Dict[str, Any]:
             return merged
     except Exception:
         pass
-    return copy.deepcopy(DEFAULT_SYNAPTIC_WEIGHTS)
+    seed = copy.deepcopy(DEFAULT_SYNAPTIC_WEIGHTS)
+    seed["role_trust"] = _normalize_role_trust({}, seed["node_trust"])
+    return seed
 
 
 def save_synaptic_weights(data: Dict[str, Any]) -> Dict[str, Any]:
     ensure_synaptic_files()
+    data["schema_version"] = 4
     norm_pools = _normalize_all_pools(data.get("neuromodulator_pools"))
     data["neuromodulator_pools"] = norm_pools
 
@@ -420,6 +533,8 @@ def save_synaptic_weights(data: Dict[str, Any]) -> Dict[str, Any]:
     data["active_pool"] = ap
     ab = norm_pools[ap]
     data["lambda"] = ab["lambda"]
+    data["mu"] = ab["mu"]
+    data["rho"] = ab["rho"]
     data["alpha"] = ab["alpha"]
     data["alpha_cross_vendor"] = ab["alpha_cross_vendor"]
     data["alpha_same_model"] = ab["alpha_same_model"]
@@ -427,6 +542,7 @@ def save_synaptic_weights(data: Dict[str, Any]) -> Dict[str, Any]:
 
     nt = dict(data.get("node_trust") or {})
     data["node_trust"] = {k: _clamp(v, *TRUST_BOUNDS) for k, v in nt.items()}
+    data["role_trust"] = _normalize_role_trust(data.get("role_trust"), data["node_trust"])
     data["updated_at"] = time.time()
     SYNAPTIC_WEIGHTS_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     return data
@@ -695,12 +811,19 @@ def run_fast_loop_tuning(
         w["formula_history"] = hist[-16:]
 
     trust_map: Dict[str, float] = dict(w.get("node_trust") or {})
+    role_trust: Dict[str, Dict[str, Dict[str, float]]] = _normalize_role_trust(w.get("role_trust"), trust_map)
     idle_rounds: Dict[str, int] = dict(w.get("node_idle_rounds") or {})
     prev_lam = float(bucket["lambda"])
+    prev_mu = float(bucket.get("mu", 0.45))
+    prev_rho = float(bucket.get("rho", prev_lam))
+    prev_depth = float(bucket.get("depth_bias", 2.0))
     prev_alpha = float(bucket["alpha"])
     prev_beta = float(bucket["beta"])
     prev_anchor = float(bucket.get("residual_anchor_weight", 1.0))
     lam = prev_lam
+    mu = prev_mu
+    rho = prev_rho
+    depth_bias = prev_depth
     alpha = prev_alpha
     alpha_cross = float(bucket["alpha_cross_vendor"])
     alpha_same = float(bucket["alpha_same_model"])
@@ -709,26 +832,37 @@ def run_fast_loop_tuning(
     node_weight_deltas: Dict[str, float] = {}
     unique_nodes = list(dict.fromkeys([str(n) for n in (nodes_used or []) if n]))
 
+    def _bump_role_bandit(nid: str, succ_delta: float = 0.0, fail_delta: float = 0.0, role: str = "worker") -> None:
+        entry = role_trust.setdefault(nid, _seed_role_trust_entry(nid, float(trust_map.get(nid, 0.80))))
+        rb = entry.setdefault("commander" if role == "commander" else "worker", {"succ": 4.0, "fail": 1.0})
+        rb["succ"] = round(max(0.5, float(rb.get("succ", 4.0)) + succ_delta), 3)
+        rb["fail"] = round(max(0.2, float(rb.get("fail", 1.0)) + fail_delta), 3)
+
     if is_positive and not imp:
         rw_boost = 1.5 if (pacemaker_reward is not None and float(pacemaker_reward) >= 1.0) else 1.0
         alpha = _clamp(alpha + 0.01 * rw_boost, *ALPHA_BOUNDS)
         alpha_cross = _clamp(alpha_cross + 0.01 * rw_boost, *ALPHA_CROSS_BOUNDS)
-        alpha_same = _clamp(min(alpha_same + 0.005 * rw_boost, alpha_cross - 0.04), *ALPHA_SAME_BOUNDS)
+        alpha_same = _clamp(alpha_same + 0.015 * rw_boost, *ALPHA_SAME_BOUNDS)
         lam = _clamp(lam + 0.005, *LAMBDA_BOUNDS)
+        rho = _clamp(rho + 0.005, *RHO_BOUNDS)
         beta = _clamp(beta - 0.005, *BETA_BOUNDS)
-        for nid in unique_nodes:
+        for idx, nid in enumerate(unique_nodes):
             old_t = float(trust_map.get(nid, 0.80))
             new_t = _clamp(old_t + 0.02 * rw_boost, *TRUST_BOUNDS)
             trust_map[nid] = new_t
             node_weight_deltas[nid] = round(new_t - old_t, 4)
+            _bump_role_bandit(nid, succ_delta=0.6 * rw_boost, role="commander" if idx == 0 else "worker")
     elif is_negative:
         if norm_pain_tag == "overkill_cost":
-            # 杀鸡用牛刀（太贵太慢）: raise metabolic/latency penalty λ (+0.08), lower expansion α (-0.06),
+            # 杀鸡用牛刀（太贵太慢）: raise metabolic/latency penalty μ (+0.08) & legacy λ (+0.08),
+            # tighten depth_bias (-0.20), lower expansion α (-0.06), gently favor cost-effective same-model clones,
             # penalize slowest/redundant non-essential node (-0.12)
             lam = _clamp(lam + 0.08, *LAMBDA_BOUNDS)
+            mu = _clamp(mu + 0.08, *MU_BOUNDS)
+            depth_bias = _clamp(depth_bias - 0.20, *DEPTH_BIAS_BOUNDS)
             alpha = _clamp(alpha - 0.06, *ALPHA_BOUNDS)
             alpha_cross = _clamp(alpha_cross - 0.05, *ALPHA_CROSS_BOUNDS)
-            alpha_same = _clamp(min(alpha_same - 0.05, alpha_cross - 0.04), *ALPHA_SAME_BOUNDS)
+            alpha_same = _clamp(alpha_same + 0.02, *ALPHA_SAME_BOUNDS)
             targets = list(dict.fromkeys([str(n) for n in (redundant_nodes or []) if n]))
             if not targets and unique_nodes:
                 targets = [unique_nodes[-1]]
@@ -737,17 +871,23 @@ def run_fast_loop_tuning(
                 new_t = _clamp(old_t - 0.12, *TRUST_BOUNDS)
                 trust_map[nid] = new_t
                 node_weight_deltas[nid] = round(new_t - old_t, 4)
+                _bump_role_bandit(nid, fail_delta=0.8, role="worker")
         elif norm_pain_tag == "missed_hallucination":
-            # 漏幻觉了（应加盲跑/挑刺）: raise critique/veto intensity β (+0.10), slightly lower λ (-0.03),
-            # penalize offending primary node(s) (-0.15)
+            # 漏幻觉了（应加盲跑/挑刺）: raise critique/veto intensity β (+0.10), raise cross-vendor diversity,
+            # slightly lower μ (-0.04) & legacy λ (-0.03), allow deeper audit (+0.15), penalize primary node(s) (-0.15)
             beta = _clamp(beta + 0.10, *BETA_BOUNDS)
             lam = _clamp(lam - 0.03, *LAMBDA_BOUNDS)
+            mu = _clamp(mu - 0.04, *MU_BOUNDS)
+            depth_bias = _clamp(depth_bias + 0.15, *DEPTH_BIAS_BOUNDS)
+            alpha_cross = _clamp(alpha_cross + 0.04, *ALPHA_CROSS_BOUNDS)
+            alpha_same = _clamp(alpha_same - 0.03, *ALPHA_SAME_BOUNDS)
             targets = unique_nodes[:2] if unique_nodes else []
-            for nid in targets:
+            for idx, nid in enumerate(targets):
                 old_t = float(trust_map.get(nid, 0.80))
                 new_t = _clamp(old_t - 0.15, *TRUST_BOUNDS)
                 trust_map[nid] = new_t
                 node_weight_deltas[nid] = round(new_t - old_t, 4)
+                _bump_role_bandit(nid, fail_delta=1.0, role="commander" if idx == 0 else "worker")
         elif norm_pain_tag == "context_drift":
             # 上下文跑偏: boost residual intent anchor weight (+0.15) + modestly tighten veto β (+0.03)
             anchor_w = _clamp(anchor_w + 0.15, *RESIDUAL_ANCHOR_BOUNDS)
@@ -757,18 +897,21 @@ def run_fast_loop_tuning(
                 new_t = _clamp(old_t - 0.03, *TRUST_BOUNDS)
                 trust_map[nid] = new_t
                 node_weight_deltas[nid] = round(new_t - old_t, 4)
+                _bump_role_bandit(nid, fail_delta=0.35, role="commander")
         else:
             beta = _clamp(beta + 0.02, *BETA_BOUNDS)
             alpha = _clamp(alpha - 0.01, *ALPHA_BOUNDS)
             alpha_cross = _clamp(alpha_cross - 0.01, *ALPHA_CROSS_BOUNDS)
-            alpha_same = _clamp(min(alpha_same - 0.01, alpha_cross - 0.04), *ALPHA_SAME_BOUNDS)
+            alpha_same = _clamp(alpha_same - 0.01, *ALPHA_SAME_BOUNDS)
             if "implicit_budget_overrun" in imp or "implicit_node_error" in imp:
                 lam = _clamp(lam - 0.02, *LAMBDA_BOUNDS)
+                mu = _clamp(mu + 0.04, *MU_BOUNDS)
             for nid in unique_nodes:
                 old_t = float(trust_map.get(nid, 0.80))
                 new_t = _clamp(old_t - 0.03, *TRUST_BOUNDS)
                 trust_map[nid] = new_t
                 node_weight_deltas[nid] = round(new_t - old_t, 4)
+                _bump_role_bandit(nid, fail_delta=0.3, role="worker")
 
     delta_lam = round(lam - prev_lam, 4)
     delta_alpha = round(alpha - prev_alpha, 4)
@@ -785,6 +928,9 @@ def run_fast_loop_tuning(
 
     # Write ONLY into active_pool bucket — ZERO cross-pool contamination!
     bucket["lambda"] = lam
+    bucket["mu"] = mu
+    bucket["rho"] = rho
+    bucket["depth_bias"] = depth_bias
     bucket["alpha"] = alpha
     bucket["alpha_cross_vendor"] = alpha_cross
     bucket["alpha_same_model"] = alpha_same
@@ -793,6 +939,7 @@ def run_fast_loop_tuning(
     pools[active_pool] = bucket
     w["neuromodulator_pools"] = pools
     w["node_trust"] = trust_map
+    w["role_trust"] = role_trust
     w["node_idle_rounds"] = idle_rounds
 
     streaks: Dict[str, int] = dict(w.get("task_pain_streaks") or {})
@@ -1209,3 +1356,225 @@ async def run_slow_loop_formula_draft(
         rationale=rationale,
         trajectories=trajectories,
     )
+
+
+# ==============================================================================
+# Kanade v0.4 Unified Evolution: Formation Utility (Eq. A), Local Squad Credit
+# Assignment, Silent Synapse Suggestions & Manual Rhythm Tuning
+# ==============================================================================
+
+import math as _math
+
+
+def score_formation_utility(
+    *,
+    commander_node: str,
+    worker_nodes: List[str],
+    pool_weights: Dict[str, Any],
+    weights_data: Optional[Dict[str, Any]] = None,
+    depth: int = 1,
+    mode: str = "parallel_subtasks",  # "parallel_subtasks" | "cross_verify"
+    estimated_cost_norm: float = 0.25,
+    total_dispatch_count: int = 20,
+    gamma: float = UCB_EXPLORATION_GAMMA,
+) -> Dict[str, Any]:
+    """Equation A — Pre-dispatch Formation Utility:
+    U(a | x, r) = Q_r(L_cmd, W_work) + Synergy_r(m, d) - mu_r * Cost(a) + gamma * UCB(a)
+    """
+    w = weights_data if isinstance(weights_data, dict) else load_synaptic_weights()
+    cmd_q, cmd_n = get_role_trust_score(w, commander_node, role="commander")
+    if worker_nodes:
+        w_scores = [get_role_trust_score(w, nid, role="worker") for nid in worker_nodes]
+        wrk_q = sum(q for q, _ in w_scores) / len(w_scores)
+        min_trials = min(cmd_n, min(n for _, n in w_scores))
+    else:
+        wrk_q = cmd_q
+        min_trials = cmd_n
+
+    q_total = 0.55 * cmd_q + 0.45 * wrk_q
+
+    # Mode synergy: same-model clones shine on parallel distinct subtasks; cross-vendor shines on verification
+    all_workers = list(worker_nodes or [commander_node])
+    is_same_model = len(all_workers) >= 2 and len(set(all_workers)) == 1
+    is_cross_vendor = len(set([commander_node] + all_workers)) >= 2
+    alpha_same = float(pool_weights.get("alpha_same_model", 0.34))
+    alpha_cross = float(pool_weights.get("alpha_cross_vendor", 0.40))
+    depth_bias = float(pool_weights.get("depth_bias", 2.0))
+
+    if mode == "parallel_subtasks":
+        synergy = (alpha_same * 0.45 if is_same_model else alpha_cross * 0.30)
+    else:
+        synergy = (alpha_cross * 0.50 if is_cross_vendor else alpha_same * 0.20)
+
+    # Smooth depth alignment bonus/penalty relative to pool depth_bias
+    depth_penalty = abs(float(depth) - depth_bias) * 0.08
+    mu = float(pool_weights.get("mu", 0.45))
+    cost_term = mu * max(0.0, float(estimated_cost_norm)) + depth_penalty
+
+    # Gentle UCB curiosity bonus (90% exploitation + 10% exploration)
+    ucb = float(gamma) * _math.sqrt(_math.log(max(2.0, float(total_dispatch_count) + 1.0)) / max(1.0, min_trials))
+    utility = round(q_total + synergy - cost_term + ucb, 4)
+    return {
+        "utility": utility,
+        "q_commander": round(cmd_q, 4),
+        "q_worker": round(wrk_q, 4),
+        "synergy": round(synergy, 4),
+        "cost_term": round(cost_term, 4),
+        "ucb_bonus": round(ucb, 4),
+        "is_same_model": is_same_model,
+        "is_cross_vendor": is_cross_vendor,
+    }
+
+
+def record_squad_attribution(
+    *,
+    squad_id: str,
+    commander_node: str,
+    worker_nodes: List[str],
+    outcome: str,  # "pin_positive" | "retry_negative" | "steer_negative"
+    pool_name: str = "engineering_build",
+    project_id: str = "global",
+    lesson_text: str = "",
+) -> Dict[str, Any]:
+    """Local credit assignment for a single Squad in the recursive tree.
+
+    Updates ONLY this squad's commander/worker Bandit counters without penalizing sibling squads,
+    and optionally distills a concise experience rule into `experience_rules.json`.
+    """
+    w = load_synaptic_weights()
+    if w.get("frozen"):
+        return {"updated": False, "frozen": True, "squad_id": squad_id, "summary": "进化已冻结"}
+
+    trust_map = dict(w.get("node_trust") or {})
+    role_trust = _normalize_role_trust(w.get("role_trust"), trust_map)
+    is_pos = outcome == "pin_positive"
+
+    def _apply(nid: str, role: str, weight: float) -> Tuple[float, float]:
+        if not nid:
+            return 0.80, 0.80
+        before_q, _ = get_role_trust_score({"role_trust": role_trust, "node_trust": trust_map}, nid, role=role)
+        entry = role_trust.setdefault(nid, _seed_role_trust_entry(nid, float(trust_map.get(nid, 0.80))))
+        rb = entry.setdefault(role, {"succ": 4.0, "fail": 1.0})
+        if is_pos:
+            rb["succ"] = round(float(rb.get("succ", 4.0)) + weight, 3)
+            trust_map[nid] = _clamp(float(trust_map.get(nid, 0.80)) + 0.025 * weight, *TRUST_BOUNDS)
+        else:
+            rb["fail"] = round(float(rb.get("fail", 1.0)) + weight, 3)
+            trust_map[nid] = _clamp(float(trust_map.get(nid, 0.80)) - 0.04 * weight, *TRUST_BOUNDS)
+        after_q, _ = get_role_trust_score({"role_trust": role_trust, "node_trust": trust_map}, nid, role=role)
+        return before_q, after_q
+
+    deltas: Dict[str, Dict[str, float]] = {}
+    if commander_node:
+        b, a = _apply(commander_node, "commander", 1.0 if is_pos else 0.9)
+        deltas[f"{commander_node}:commander"] = {"before": b, "after": a, "delta": round(a - b, 4)}
+    for wn in list(dict.fromkeys([str(x) for x in (worker_nodes or []) if x])):
+        b, a = _apply(wn, "worker", 0.8 if is_pos else 1.0)
+        deltas[f"{wn}:worker"] = {"before": b, "after": a, "delta": round(a - b, 4)}
+
+    w["node_trust"] = trust_map
+    w["role_trust"] = role_trust
+    save_synaptic_weights(w)
+
+    distilled_rule: Dict[str, Any] = {}
+    if (lesson_text or "").strip():
+        try:
+            from kernel.dual_evolution import distill_experience_rule
+            distilled_rule = distill_experience_rule(
+                rule_text=lesson_text.strip(),
+                category="blueprint" if is_pos else "worker_pitfall",
+                project_id=project_id,
+                source=f"squad:{squad_id}:{outcome}",
+            )
+        except Exception:
+            distilled_rule = {}
+
+    verb = "锁定嘉奖" if is_pos else "局部纠偏"
+    return {
+        "updated": True,
+        "frozen": False,
+        "squad_id": squad_id,
+        "pool": pool_name,
+        "deltas": deltas,
+        "distilled_rule": distilled_rule,
+        "summary": f"✨ 声部 {squad_id} 已{verb}" + (" · 已蒸馏 1 条经验规则" if distilled_rule else ""),
+    }
+
+
+def get_standby_suggestions(
+    node_modes: Dict[str, str],
+    weights_data: Optional[Dict[str, Any]] = None,
+    *,
+    trust_threshold: float = 0.58,
+) -> List[Dict[str, Any]]:
+    """Suggest demoting chronically low-trust active nodes to `standby` (Silent Synapse) instead of deleting."""
+    w = weights_data if isinstance(weights_data, dict) else load_synaptic_weights()
+    suggestions: List[Dict[str, Any]] = []
+    for nid, mode in (node_modes or {}).items():
+        if mode != "active":
+            continue
+        cmd_q, cmd_n = get_role_trust_score(w, nid, role="commander")
+        wrk_q, wrk_n = get_role_trust_score(w, nid, role="worker")
+        best_q = max(cmd_q, wrk_q)
+        base_t = float((w.get("node_trust") or {}).get(nid, 0.80))
+        if min(best_q, base_t) < trust_threshold and (cmd_n + wrk_n) >= 6.0:
+            suggestions.append(
+                {
+                    "node_id": nid,
+                    "commander_trust": cmd_q,
+                    "worker_trust": wrk_q,
+                    "node_trust": base_t,
+                    "recommended_mode": "standby",
+                    "reason": f"{nid} 近期综合信任偏低（{min(best_q, base_t):.2f}），建议转为「🌙 静默替补」以节省开销，需要时仍可随时唤醒。",
+                }
+            )
+    return suggestions
+
+
+def update_rhythm_pool_params(
+    pool_name: str,
+    updates: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Manually adjust rhythm pool knobs (mu, rho, beta, alpha_same_model, alpha_cross_vendor, depth_bias, lead_worker_ratio, human_gate)."""
+    w = load_synaptic_weights()
+    pools = dict(w.get("neuromodulator_pools") or {})
+    if pool_name not in pools:
+        raise ValueError(f"Unknown rhythm pool: {pool_name}")
+    fallback_def = DEFAULT_NEUROMODULATOR_POOLS.get(pool_name, DEFAULT_NEUROMODULATOR_POOLS["engineering_build"])
+    bucket = _normalize_pool_bucket(pools[pool_name], fallback_def)
+
+    # Save snapshot before manual tuning for 1-click rollback
+    hist = list(w.get("formula_history") or [])
+    hist.append(
+        {
+            "generation": int(w.get("generation", 1)),
+            "formula_expr": str(w.get("formula_expr") or DEFAULT_FORMULA_EXPR),
+            "active_pool": pool_name,
+            "lambda": float(bucket["lambda"]),
+            "mu": float(bucket["mu"]),
+            "rho": float(bucket["rho"]),
+            "alpha": float(bucket["alpha"]),
+            "alpha_cross_vendor": float(bucket["alpha_cross_vendor"]),
+            "alpha_same_model": float(bucket["alpha_same_model"]),
+            "beta": float(bucket["beta"]),
+            "neuromodulator_pools": copy.deepcopy(pools),
+            "node_trust": copy.deepcopy(dict(w.get("node_trust") or {})),
+            "is_param_snapshot": True,
+            "note": f"手动微调节律参数 ({pool_name})",
+            "timestamp": time.time(),
+        }
+    )
+    w["formula_history"] = hist[-16:]
+
+    for key in ("mu", "rho", "lambda", "alpha", "alpha_same_model", "alpha_cross_vendor", "beta", "depth_bias", "lead_worker_ratio", "residual_anchor_weight", "human_gate"):
+        if key in updates and updates[key] is not None:
+            bucket[key] = updates[key]
+
+    pools[pool_name] = _normalize_pool_bucket(bucket, fallback_def)
+    w["neuromodulator_pools"] = pools
+    saved = save_synaptic_weights(w)
+    return {
+        "pool": pool_name,
+        "weights": get_pool_weights(pool_name, weights_data=saved),
+    }
+

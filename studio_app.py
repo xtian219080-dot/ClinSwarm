@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
@@ -243,6 +244,7 @@ class StreamTaskRequest(BaseModel):
     plugin_id: Optional[str] = None
     skill_ids: List[str] = Field(default_factory=list)
     attachment_ids: List[str] = Field(default_factory=list)
+    mounted_project_ids: List[str] = Field(default_factory=list)
     human_hypothesis: str = Field(default="")
     approved_contract: str = Field(default="")
     human_initial_judgment: str = Field(default="")
@@ -392,28 +394,98 @@ async def api_plan_steering(req: PlanSteeringRequest) -> Dict[str, Any]:
     )
 
 
+_ACTIVE_STREAM_TASKS: Dict[str, asyncio.Task[Any]] = {}
+
+
+class CancelStreamRequest(BaseModel):
+    stream_id: Optional[str] = None
+    session_id: Optional[str] = None
+
+
+@app.post("/api/stream/cancel")
+async def api_cancel_stream(req: CancelStreamRequest) -> Dict[str, Any]:
+    """Immediately cancel an in-flight stream turn and abort pending cloud node calls."""
+    cancelled_ids: List[str] = []
+    targets: List[str] = []
+    if req.stream_id and req.stream_id in _ACTIVE_STREAM_TASKS:
+        targets.append(req.stream_id)
+    if req.session_id and req.session_id in _ACTIVE_STREAM_TASKS:
+        targets.append(req.session_id)
+    if not targets and not req.stream_id and not req.session_id:
+        targets = list(_ACTIVE_STREAM_TASKS.keys())
+
+    for key in list(dict.fromkeys(targets)):
+        task = _ACTIVE_STREAM_TASKS.pop(key, None)
+        if task is not None and not task.done():
+            task.cancel()
+            cancelled_ids.append(key)
+    return {"cancelled": bool(cancelled_ids), "cancelled_ids": cancelled_ids}
+
+
 @app.post("/api/stream")
-async def api_stream(req: StreamTaskRequest) -> StreamingResponse:
+async def api_stream(req: StreamTaskRequest, request: Request) -> StreamingResponse:
+    stream_key = (req.session_id or "").strip() or f"stream-{uuid.uuid4().hex[:8]}"
+
     async def event_generator():
+        queue: asyncio.Queue[Optional[Dict[str, Any]]] = asyncio.Queue()
+
+        async def _producer() -> None:
+            try:
+                async for ev in router_engine.stream_task(
+                    prompt=req.prompt,
+                    mode=req.mode,
+                    project_id=req.project_id,
+                    plugin_id=req.plugin_id,
+                    skill_ids=req.skill_ids,
+                    human_hypothesis=req.human_hypothesis,
+                    approved_contract=req.approved_contract,
+                    human_initial_judgment=req.human_initial_judgment,
+                    session_id=req.session_id,
+                    attachment_ids=req.attachment_ids,
+                    mounted_project_ids=getattr(req, "mounted_project_ids", None),
+                ):
+                    await queue.put(ev)
+            except asyncio.CancelledError:
+                await queue.put({"event": "cancelled", "data": {"stream_id": stream_key, "message": "乐团已应指挥要求暂停演奏"}})
+                raise
+            except Exception as exc:
+                await queue.put({"event": "error", "data": {"message": str(exc)}})
+            finally:
+                await queue.put(None)
+
+        # Cancel any stale task for the same session key
+        old = _ACTIVE_STREAM_TASKS.get(stream_key)
+        if old is not None and not old.done():
+            old.cancel()
+
+        task = asyncio.create_task(_producer())
+        _ACTIVE_STREAM_TASKS[stream_key] = task
         try:
-            async for ev in router_engine.stream_task(
-                prompt=req.prompt,
-                mode=req.mode,
-                project_id=req.project_id,
-                plugin_id=req.plugin_id,
-                skill_ids=req.skill_ids,
-                human_hypothesis=req.human_hypothesis,
-                approved_contract=req.approved_contract,
-                human_initial_judgment=req.human_initial_judgment,
-                session_id=req.session_id,
-                attachment_ids=req.attachment_ids,
-            ):
+            yield f"event: stream_started\ndata: {json.dumps({'stream_id': stream_key}, ensure_ascii=False)}\n\n"
+            while True:
+                if await request.is_disconnected():
+                    if not task.done():
+                        task.cancel()
+                    break
+                try:
+                    ev = await asyncio.wait_for(queue.get(), timeout=0.5)
+                except asyncio.TimeoutError:
+                    if task.done():
+                        break
+                    continue
+                if ev is None:
+                    break
                 event_name = ev.get("event", "message")
                 payload = json.dumps(ev.get("data", {}), ensure_ascii=False)
                 yield f"event: {event_name}\ndata: {payload}\n\n"
-        except Exception as exc:
-            err = json.dumps({"message": str(exc)}, ensure_ascii=False)
-            yield f"event: error\ndata: {err}\n\n"
+        except asyncio.CancelledError:
+            if not task.done():
+                task.cancel()
+        finally:
+            if _ACTIVE_STREAM_TASKS.get(stream_key) is task:
+                _ACTIVE_STREAM_TASKS.pop(stream_key, None)
+            if not task.done():
+                task.cancel()
         yield "event: done\ndata: {}\n\n"
 
     return StreamingResponse(
@@ -2149,6 +2221,251 @@ async def api_export_dual_evolution(track: Literal["conductor", "worker"]) -> Re
         media_type="application/jsonl; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{fname}"'},
     )
+
+
+# ==============================================================================
+# Kanade v0.4 APIs: Three-State Node Seats, Rhythm Knobs, Grand Score & Global
+# Prefs, Experience Distillation Rules, Session Attachments & Symphony Control
+# ==============================================================================
+
+from kernel.dual_evolution import (
+    delete_experience_rule,
+    distill_experience_rule,
+    list_experience_rules,
+)
+from kernel.memory import (
+    read_global_preferences,
+    read_grand_score,
+    write_global_preferences,
+    write_grand_score,
+)
+from kernel.notebook import (
+    list_session_attachments,
+    promote_session_attachment_to_project,
+)
+from kernel.symphony import (
+    ACTIVE_SYMPHONIES,
+    apply_squad_baton,
+    approve_symphony_plan,
+    execute_squad_recursive,
+    plan_symphony_tree,
+)
+from kernel.synaptic_evolution import (
+    get_standby_suggestions,
+    update_rhythm_pool_params,
+)
+
+
+class NodeSeatUpdateRequest(BaseModel):
+    node_id: str = Field(..., min_length=1, max_length=80)
+    mode: Optional[Literal["active", "standby", "disabled"]] = None
+    role: Optional[Literal["commander", "worker", "auto"]] = None
+
+
+@app.put("/api/nodes/seat")
+async def api_update_node_seat(req: NodeSeatUpdateRequest) -> Dict[str, Any]:
+    s = load_settings()
+    if req.mode is not None:
+        s.set_node_mode(req.node_id, req.mode)
+    if req.role is not None:
+        s.node_roles[req.node_id] = req.role
+    saved = save_settings(s)
+    return {
+        "node_id": req.node_id,
+        "mode": saved.get_node_mode(req.node_id),
+        "role": saved.get_node_role(req.node_id),
+        "node_modes": saved.node_modes,
+        "node_roles": saved.node_roles,
+    }
+
+
+@app.get("/api/nodes/standby-suggestions")
+async def api_get_standby_suggestions() -> Dict[str, Any]:
+    s = load_settings()
+    return {"suggestions": get_standby_suggestions(s.node_modes)}
+
+
+class RhythmParamsUpdateRequest(BaseModel):
+    mu: Optional[float] = None
+    rho: Optional[float] = None
+    beta: Optional[float] = None
+    alpha_same_model: Optional[float] = None
+    alpha_cross_vendor: Optional[float] = None
+    depth_bias: Optional[float] = None
+    lead_worker_ratio: Optional[float] = None
+    human_gate: Optional[Literal["auto", "plan_gate", "milestone"]] = None
+
+
+@app.put("/api/rhythm/{pool_name}/params")
+async def api_update_rhythm_params(pool_name: str, req: RhythmParamsUpdateRequest) -> Dict[str, Any]:
+    try:
+        return update_rhythm_pool_params(pool_name, req.model_dump(exclude_none=True))
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+class TextDocRequest(BaseModel):
+    content: str = Field(default="")
+
+
+@app.get("/api/memory/global-prefs")
+async def api_get_global_prefs() -> Dict[str, Any]:
+    return {"content": read_global_preferences()}
+
+
+@app.put("/api/memory/global-prefs")
+async def api_put_global_prefs(req: TextDocRequest) -> Dict[str, Any]:
+    return {"content": write_global_preferences(req.content)}
+
+
+@app.get("/api/memory/grand-score/{project_id}")
+async def api_get_grand_score(project_id: str) -> Dict[str, Any]:
+    return {"project_id": project_id, "content": read_grand_score(project_id)}
+
+
+@app.put("/api/memory/grand-score/{project_id}")
+async def api_put_grand_score(project_id: str, req: TextDocRequest) -> Dict[str, Any]:
+    return {"project_id": project_id, "content": write_grand_score(project_id, req.content)}
+
+
+class ExperienceRuleCreateRequest(BaseModel):
+    rule_text: str = Field(..., min_length=2, max_length=240)
+    category: Literal["blueprint", "worker_pitfall", "style_pref"] = "worker_pitfall"
+    project_id: str = Field(default="global")
+    source: str = Field(default="manual")
+    context_tags: List[str] = Field(default_factory=list)
+
+
+@app.get("/api/evolution/experience")
+async def api_list_experience_rules(project_id: Optional[str] = None, include_global: bool = True) -> Dict[str, Any]:
+    return {"rules": list_experience_rules(project_id=project_id, include_global=include_global)}
+
+
+@app.post("/api/evolution/experience")
+async def api_add_experience_rule(req: ExperienceRuleCreateRequest) -> Dict[str, Any]:
+    rule = distill_experience_rule(
+        rule_text=req.rule_text,
+        category=req.category,
+        project_id=req.project_id,
+        source=req.source,
+        context_tags=req.context_tags,
+    )
+    return {"rule": rule, "rules": list_experience_rules(project_id=req.project_id)}
+
+
+@app.delete("/api/evolution/experience/{rule_id}")
+async def api_delete_experience_rule(rule_id: str) -> Dict[str, Any]:
+    ok = delete_experience_rule(rule_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Experience rule not found")
+    return {"deleted": True, "id": rule_id}
+
+
+class PromoteAttachmentRequest(BaseModel):
+    target_project_id: str = Field(..., min_length=1)
+
+
+@app.get("/api/sessions/{session_id}/attachments")
+async def api_list_session_attachments(session_id: str) -> Dict[str, Any]:
+    return {"session_id": session_id, "attachments": list_session_attachments(session_id)}
+
+
+@app.post("/api/sessions/{session_id}/attachments/{source_id}/promote")
+async def api_promote_session_attachment(
+    session_id: str, source_id: str, req: PromoteAttachmentRequest
+) -> Dict[str, Any]:
+    try:
+        promoted = promote_session_attachment_to_project(session_id, source_id, req.target_project_id)
+        return {"promoted": promoted}
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+class SymphonyPlanRequest(BaseModel):
+    prompt: str = Field(..., min_length=1, max_length=16000)
+    project_id: str = Field(default="global")
+    pool_name: str = Field(default="engineering_build")
+    complexity_score: float = Field(default=0.75, ge=0.0, le=1.0)
+    explicit_depth: Optional[int] = Field(default=None, ge=1, le=5)
+    tracks: Optional[List[Dict[str, Any]]] = None
+
+
+class SymphonyApproveRequest(BaseModel):
+    patches: List[Dict[str, Any]] = Field(default_factory=list)
+    remove_squad_ids: List[str] = Field(default_factory=list)
+    shared_contract_append: str = Field(default="")
+
+
+class SymphonyBatonRequest(BaseModel):
+    squad_id: str = Field(..., min_length=1)
+    action: Literal["pause", "retry", "steer", "lock", "unlock"]
+    directive: str = Field(default="")
+
+
+@app.post("/api/symphony/plan")
+async def api_symphony_plan(req: SymphonyPlanRequest) -> Dict[str, Any]:
+    s = load_settings()
+    active_nodes = [
+        n.id for n in list_registry_nodes()
+        if n.provider_type != "mlx_local" and s.get_node_mode(n.id, n.enabled) == "active"
+    ]
+    if not active_nodes:
+        active_nodes = ["deepseek", "cf_opus"]
+    sym = plan_symphony_tree(
+        prompt=req.prompt,
+        project_id=req.project_id,
+        available_nodes=active_nodes,
+        settings=s,
+        pool_name=req.pool_name,
+        tracks=req.tracks,
+        complexity_score=req.complexity_score,
+        explicit_depth=req.explicit_depth,
+    )
+    return sym.to_dict()
+
+
+@app.post("/api/symphony/{symphony_id}/approve")
+async def api_symphony_approve(symphony_id: str, req: SymphonyApproveRequest) -> Dict[str, Any]:
+    try:
+        sym = approve_symphony_plan(
+            symphony_id,
+            patches=req.patches,
+            remove_squad_ids=req.remove_squad_ids,
+            shared_contract_append=req.shared_contract_append,
+        )
+        return sym.to_dict()
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/symphony/{symphony_id}/baton")
+async def api_symphony_baton(symphony_id: str, req: SymphonyBatonRequest) -> Dict[str, Any]:
+    try:
+        return apply_squad_baton(symphony_id, req.squad_id, req.action, directive=req.directive)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/symphony/{symphony_id}/execute")
+async def api_symphony_execute(symphony_id: str) -> Dict[str, Any]:
+    sym = ACTIVE_SYMPHONIES.get(symphony_id)
+    if sym is None:
+        raise HTTPException(status_code=404, detail="Symphony session not found")
+    s = load_settings()
+
+    async def _call(node_id: str, prompt_text: str) -> str:
+        res = await router_engine.adapter.call_cloud_node(
+            node_id=node_id,
+            prompt=prompt_text,
+            system_prompt="你是 Kanade 交响工程乐团成员，请严格遵守共享契约，直接输出干净、可交付的专业成果。",
+            settings=s,
+            max_tokens=2048,
+        )
+        return res.content if res.ok else f"[{node_id} 暂未响应: {res.error}]"
+
+    final_output = await execute_squad_recursive(sym.root, symphony=sym, call_node_fn=_call)
+    return {"symphony": sym.to_dict(), "final_output": final_output}
+
 
 
 

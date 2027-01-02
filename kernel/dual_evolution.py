@@ -251,7 +251,165 @@ def export_dual_track_jsonl(track: EvolutionTrack) -> Tuple[str, str]:
     lines = [
         json.dumps({"messages": r["messages"]}, ensure_ascii=False)
         for r in rows
-        if isinstance(r.get("messages"), list) and len(r["messages"]) >= 2
+        if isinstance(r.get("messages"), list) and len(r.get("messages", [])) >= 2
     ]
     filename = f"kanade_{track}_lora_{time.strftime('%Y%m%d')}.jsonl"
     return filename, "\n".join(lines) + ("\n" if lines else "")
+
+
+# ==============================================================================
+# Kanade v0.4 Experience Distillation Store (经验蒸馏谱库 — 文本级复利进化)
+# ==============================================================================
+
+EXPERIENCE_RULES_PATH = DATA_DIR / "experience_rules.json"
+MAX_EXPERIENCE_RULES = 80
+ExperienceCategory = Literal["blueprint", "worker_pitfall", "style_pref"]
+
+
+def _read_experience_rules_raw() -> List[Dict[str, Any]]:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    if not EXPERIENCE_RULES_PATH.exists():
+        return []
+    try:
+        data = json.loads(EXPERIENCE_RULES_PATH.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def _write_experience_rules_raw(items: List[Dict[str, Any]]) -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    EXPERIENCE_RULES_PATH.write_text(
+        json.dumps(items[-MAX_EXPERIENCE_RULES:], ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+
+def _rule_token_set(text: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9_]{2,}|[\u4e00-\u9fff]{2}", (text or "").lower()))
+
+
+def _jaccard(a: set[str], b: set[str]) -> float:
+    if not a or not b:
+        return 0.0
+    return len(a & b) / float(len(a | b))
+
+
+def distill_experience_rule(
+    *,
+    rule_text: str,
+    category: ExperienceCategory = "worker_pitfall",
+    project_id: str = "global",
+    source: str = "human_baton",
+    context_tags: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """Distill a concise, reusable experience rule with automatic deduplication & update.
+
+    If a semantically overlapping rule (>= 0.55 token Jaccard) exists in the same
+    `(project_id, category)`, updates it in place rather than accumulating duplicates.
+    """
+    clean = re.sub(r"\s+", " ", (rule_text or "").strip())[:240]
+    if not clean:
+        return {}
+    pid = (project_id or "global").strip() or "global"
+    tags = [str(t).strip()[:32] for t in (context_tags or []) if str(t).strip()][:6]
+    items = _read_experience_rules_raw()
+    new_toks = _rule_token_set(clean)
+    now = round(time.time(), 2)
+
+    for item in items:
+        if item.get("project_id") == pid and item.get("category") == category:
+            old_toks = _rule_token_set(str(item.get("rule") or ""))
+            if _jaccard(new_toks, old_toks) >= 0.55 or clean == str(item.get("rule") or ""):
+                item["rule"] = clean
+                item["source"] = source
+                item["hits"] = int(item.get("hits", 1)) + 1
+                item["tags"] = list(dict.fromkeys(list(item.get("tags") or []) + tags))[:6]
+                item["updated_at"] = now
+                _write_experience_rules_raw(items)
+                return dict(item)
+
+    entry = {
+        "id": f"exp-{uuid.uuid4().hex[:8]}",
+        "project_id": pid,
+        "category": category,
+        "rule": clean,
+        "source": source,
+        "tags": tags,
+        "hits": 1,
+        "created_at": now,
+        "updated_at": now,
+    }
+    items.append(entry)
+    _write_experience_rules_raw(items)
+    return entry
+
+
+def list_experience_rules(
+    *,
+    project_id: Optional[str] = None,
+    include_global: bool = True,
+    category: Optional[str] = None,
+    limit: int = 50,
+) -> List[Dict[str, Any]]:
+    items = _read_experience_rules_raw()
+    out: List[Dict[str, Any]] = []
+    for item in items:
+        pid = str(item.get("project_id") or "global")
+        if project_id is not None:
+            if pid != project_id and not (include_global and pid == "global"):
+                continue
+        if category and item.get("category") != category:
+            continue
+        out.append(item)
+    out.sort(key=lambda x: (-int(x.get("hits", 1)), -float(x.get("updated_at", 0.0))))
+    return out[:max(1, limit)]
+
+
+def delete_experience_rule(rule_id: str) -> bool:
+    rid = (rule_id or "").strip()
+    if not rid:
+        return False
+    items = _read_experience_rules_raw()
+    kept = [it for it in items if str(it.get("id") or "") != rid]
+    if len(kept) == len(items):
+        return False
+    _write_experience_rules_raw(kept)
+    return True
+
+
+def build_experience_hints_block(
+    *,
+    project_id: str = "global",
+    query: str = "",
+    role: Literal["commander", "worker", "all"] = "all",
+    limit: int = 4,
+) -> str:
+    """Select top relevant distilled experience rules for prompt injection."""
+    rules = list_experience_rules(project_id=project_id, include_global=True, limit=40)
+    if not rules:
+        return ""
+    allowed_cats = (
+        {"blueprint", "style_pref"}
+        if role == "commander"
+        else ({"worker_pitfall", "style_pref"} if role == "worker" else {"blueprint", "worker_pitfall", "style_pref"})
+    )
+    q_toks = _rule_token_set(query)
+    scored: List[Tuple[float, Dict[str, Any]]] = []
+    for r in rules:
+        cat = str(r.get("category") or "worker_pitfall")
+        if cat not in allowed_cats:
+            continue
+        r_toks = _rule_token_set(str(r.get("rule") or "") + " " + " ".join(r.get("tags") or []))
+        overlap = len(q_toks & r_toks) if q_toks else 0
+        proj_bonus = 2.0 if r.get("project_id") == project_id and project_id != "global" else 0.5
+        score = overlap * 3.0 + proj_bonus + min(2.0, float(r.get("hits", 1)) * 0.3)
+        scored.append((score, r))
+    if not scored:
+        return ""
+    scored.sort(key=lambda x: (-x[0], -float(x[1].get("updated_at", 0.0))))
+    chosen = [r for _sc, r in scored[:max(1, limit)]]
+    cat_label = {"blueprint": "总谱范例", "worker_pitfall": "工蜂避坑", "style_pref": "偏好规则"}
+    lines = [f"- [{cat_label.get(str(r.get('category')), '经验')}] {r.get('rule', '')}" for r in chosen]
+    return "【Kanade 经验蒸馏谱库（历史实践沉淀，优先遵循）】\n" + "\n".join(lines)
+
