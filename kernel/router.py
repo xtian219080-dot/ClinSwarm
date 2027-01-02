@@ -583,7 +583,7 @@ class SwarmRouter:
         notebook_ctx = build_notebook_grounded_context(
             project_id=project_id,
             query=prompt,
-            max_chars=9000,
+            max_chars=24000,
             session_id=persistent_session_id or None,
             mounted_project_ids=mounted_project_ids,
         )
@@ -796,21 +796,25 @@ class SwarmRouter:
 
         # Auto-archive uploaded PPT/PDF/doc text into Project Notebook (or Session store in daily chat)
         # so Kanade NEVER forgets uploaded files on subsequent turns!
-        if attachment_ids and mm_doc_context.strip():
+        if attachment_ids and (mm_doc_context.strip() or mm_pdf_docs or mm_vision_images):
             archived_title = mm_history_tag.replace("[附件:", "").replace("]", "").strip() or "上传文档"
+            text_to_archive = mm_doc_context.strip() or (
+                f"【已归档多模态/扫描件附件：{archived_title}】\n"
+                "（该文件为图像/扫描版 PDF，首轮已通过多模态通道读取；若需核对逐字原文请结合原文件查看。）"
+            )
             archive_attachment_for_context(
                 filename=archived_title,
-                extracted_text=mm_doc_context,
+                extracted_text=text_to_archive,
                 project_id=project_id,
                 session_id=persistent_session_id,
                 bbb_scope="local_only" if local_only_locked else "cloud_sanitized",
                 attachment_id=",".join(str(x) for x in attachment_ids[:3]),
             )
-            # Refresh notebook context immediately so the skeleton is also visible on turn 1
+            # Refresh notebook context immediately so the full text / skeleton is also visible on turn 1
             notebook_ctx = build_notebook_grounded_context(
                 project_id=project_id,
                 query=prompt,
-                max_chars=9000,
+                max_chars=24000,
                 session_id=persistent_session_id or None,
                 mounted_project_ids=mounted_project_ids,
             )
@@ -1497,9 +1501,14 @@ class SwarmRouter:
                         if r.ok and is_valid_model_text(r.content) and not is_internal_triage_json(r.content)
                     ]
                     candidate = max(valid_prev, key=lambda r: len(r.content)).content if valid_prev else cloud_prompt
+                    critic_prompt = (
+                        f"{notebook_prompt_block}\n【用户原问题】\n{safe_user_prompt}"
+                        if notebook_prompt_block
+                        else safe_user_prompt
+                    )
                     critic_res = await run_adversarial_critique(
                         step_nodes[0],
-                        safe_user_prompt,
+                        critic_prompt,
                         candidate,
                         self.adapter,
                         settings,

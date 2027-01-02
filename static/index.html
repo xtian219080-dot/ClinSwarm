@@ -2645,6 +2645,226 @@
     max-height: 165px;
     overflow-y: auto;
   }
+
+  /* Kanade v0.6: Skydive Full-Screen Focus Mode + Dynamic Island + WeChat Drag-Drop + Sheets */
+  .v06-pill-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 30px;
+    padding: 0 11px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: rgba(56, 189, 248, 0.08);
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+    white-space: nowrap;
+  }
+  .v06-pill-btn:hover {
+    transform: translateY(-1px);
+    border-color: rgba(56, 189, 248, 0.5);
+    background: rgba(56, 189, 248, 0.16);
+  }
+  .v06-pill-btn.coral {
+    background: rgba(251, 113, 133, 0.09);
+  }
+  .v06-pill-btn.coral:hover {
+    border-color: rgba(251, 113, 133, 0.55);
+    background: rgba(251, 113, 133, 0.17);
+  }
+
+  body.skydive-mode aside,
+  body.skydive-mode .sidebar,
+  body.skydive-mode #leftSidebar,
+  body.skydive-mode .right-drawer,
+  body.skydive-mode #rightDrawer,
+  body.skydive-mode .topbar {
+    display: none !important;
+  }
+  body.skydive-mode .app-shell,
+  body.skydive-mode .main-stage,
+  body.skydive-mode .chat-stage {
+    padding-top: 66px !important;
+    max-width: 900px !important;
+    margin: 0 auto !important;
+    width: 100% !important;
+  }
+  .skydive-island {
+    display: none;
+    position: fixed;
+    top: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 9500;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 16px;
+    border-radius: 999px;
+    border: 1px solid rgba(56, 189, 248, 0.32);
+    background: linear-gradient(135deg, rgba(15, 23, 42, 0.84), rgba(30, 58, 110, 0.78));
+    color: #F8FAFC;
+    backdrop-filter: blur(22px) saturate(160%);
+    -webkit-backdrop-filter: blur(22px) saturate(160%);
+    box-shadow: 0 14px 36px -12px rgba(37, 99, 235, 0.45), 0 0 0 1px rgba(255,255,255,0.08) inset;
+    max-width: 94vw;
+    flex-wrap: wrap;
+  }
+  html[data-theme="light"] .skydive-island {
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.90), rgba(240, 249, 255, 0.92));
+    color: #0F172A;
+    border-color: rgba(56, 189, 248, 0.4);
+    box-shadow: 0 14px 36px -14px rgba(56, 189, 248, 0.35);
+  }
+  body.skydive-mode .skydive-island { display: flex; animation: kpFadeIn 0.25s ease; }
+  .skydive-timer-face {
+    font-variant-numeric: tabular-nums;
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    background: linear-gradient(90deg, #38BDF8, #FB7185);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    min-width: 54px;
+    text-align: center;
+  }
+  .skydive-mini-in {
+    width: 44px;
+    padding: 2px 5px;
+    border-radius: 7px;
+    border: 1px solid rgba(148, 163, 184, 0.32);
+    background: rgba(148, 163, 184, 0.12);
+    color: inherit;
+    font-size: 11.5px;
+    text-align: center;
+  }
+  .skydive-sep {
+    width: 1px;
+    height: 18px;
+    background: rgba(148, 163, 184, 0.28);
+  }
+  .skydive-qq-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.12);
+    border: 1px solid rgba(56, 189, 248, 0.25);
+    font-size: 11.5px;
+    max-width: 240px;
+  }
+  .skydive-qq-track {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 130px;
+  }
+  .skydive-ico-btn {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    padding: 2px 4px;
+    border-radius: 6px;
+    font-size: 12px;
+    opacity: 0.85;
+  }
+  .skydive-ico-btn:hover { opacity: 1; background: rgba(148, 163, 184, 0.2); }
+
+  /* Global WeChat / Finder Drag-Drop Overlay */
+  .global-drop-veil {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 9800;
+    background: rgba(15, 23, 42, 0.56);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    align-items: center;
+    justify-content: center;
+    gap: 24px;
+    padding: 24px;
+  }
+  .global-drop-veil.active { display: flex; }
+  .drop-target-card {
+    width: min(340px, 42vw);
+    min-height: 200px;
+    border-radius: 22px;
+    border: 2px dashed rgba(56, 189, 248, 0.65);
+    background: rgba(255, 255, 255, 0.10);
+    color: #F8FAFC;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 24px;
+    gap: 10px;
+    transition: all 0.2s ease;
+  }
+  .drop-target-card.hover {
+    transform: scale(1.03);
+    border-color: #FB7185;
+    background: rgba(56, 189, 248, 0.22);
+  }
+
+  /* Frosted-Glass v0.6 Modal Sheets */
+  .v06-sheet-backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 9600;
+    background: rgba(15, 23, 42, 0.45);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    align-items: center;
+    justify-content: center;
+    padding: 18px;
+  }
+  .v06-sheet-backdrop.open { display: flex; }
+  .v06-sheet {
+    width: min(620px, 95vw);
+    max-height: 86vh;
+    overflow-y: auto;
+    border-radius: 20px;
+    border: 1px solid var(--border);
+    background: var(--bg-elevated, #0f172a);
+    color: var(--text);
+    padding: 20px 22px;
+    box-shadow: 0 24px 64px -18px rgba(0, 0, 0, 0.45);
+  }
+  .v06-sheet-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 14px;
+  }
+  .v06-choice-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    margin: 12px 0;
+  }
+  @media (max-width: 640px) { .v06-choice-grid { grid-template-columns: 1fr; } }
+  .v06-choice-card {
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 12px;
+    cursor: pointer;
+    background: rgba(148, 163, 184, 0.05);
+    transition: all 0.18s ease;
+    text-align: left;
+  }
+  .v06-choice-card:hover { border-color: rgba(56, 189, 248, 0.55); transform: translateY(-1px); }
+  .v06-choice-card.selected {
+    border-color: #38BDF8;
+    background: rgba(56, 189, 248, 0.12);
+    box-shadow: 0 6px 20px -8px rgba(56, 189, 248, 0.45);
+  }
 </style>
 </head>
 <body>
@@ -2728,6 +2948,12 @@
     </div>
 
     <div class="topbar-right">
+      <div style="display:inline-flex;align-items:center;gap:6px;margin-right:4px;">
+        <button class="v06-pill-btn" id="openSkydiveBtn" type="button" title="深潜奏鸣 · 进入全屏毛玻璃伴学与福格专注模式（联动 QQ音乐 & 备忘录）">🌊 Skydive</button>
+        <button class="v06-pill-btn coral" id="openPersonaSheetBtn" type="button" title="声部人格 · 自定义当前项目或本场对话的人格">🎭 <span id="activePersonaPillLabel">人格</span></button>
+        <button class="v06-pill-btn" id="openBranchSheetBtn" type="button" title="平行乐章 · 对话分叉树与单轮静音手术刀">🎼 <span id="activeBranchPillLabel">乐章</span></button>
+        <button class="v06-pill-btn" id="openLaunchpadSheetBtn" type="button" title="星云发射台 · 每次自选发布到 GitHub Pages 或 Google Drive">🚀 发射</button>
+      </div>
       <div class="topbar-status-group" role="group" aria-label="突触蜂群与质粒状态">
         <button class="topbar-status-btn" id="rhythmGlowBtn" type="button" style="display:none;" title="有一段新节律灵感等待谱曲（点击展开节律谱曲卡）">
           <span class="rhythm-dot" id="rhythmGlowDot" style="background-color:#C88A4B;box-shadow:0 0 8px rgba(200,138,75,0.5);"></span>
@@ -10051,6 +10277,645 @@
       refreshRhythmArchitectState();
     })
     .catch(err => showToast('初始化失败: ' + err.message));
+})();
+</script>
+
+<!-- ================= Kanade v0.6: Skydive Island, Drag-Drop Veil & Frosted-Glass Sheets ================= -->
+
+<!-- 1. Skydive Full-Screen Floating Dynamic Island -->
+<div class="skydive-island" id="skydiveIsland">
+  <span id="skydivePhaseBadge" style="font-size:11.5px;font-weight:600;padding:2px 9px;border-radius:999px;background:rgba(56,189,248,0.2);">试学热身</span>
+  <span class="skydive-timer-face" id="skydiveTimerFace">02:00</span>
+  <button class="v06-pill-btn" id="skydiveStartPauseBtn" type="button" style="height:26px;padding:0 10px;font-size:11.5px;">▶ 开始</button>
+  <button class="skydive-ico-btn" id="skydiveResetBtn" type="button" title="重置计时">↺</button>
+  <span class="skydive-sep"></span>
+  <label style="font-size:11px;display:inline-flex;align-items:center;gap:4px;">试学<input class="skydive-mini-in" id="skydiveWarmupIn" type="number" step="0.5" min="0.5" max="30" value="2" />m</label>
+  <label style="font-size:11px;display:inline-flex;align-items:center;gap:4px;">专注<input class="skydive-mini-in" id="skydiveFocusIn" type="number" step="1" min="1" max="120" value="25" />m</label>
+  <span class="skydive-sep"></span>
+  <div class="skydive-qq-pill" title="本机 QQ音乐 实时曲目与控制">
+    <span>🎵</span>
+    <span class="skydive-qq-track" id="skydiveQqTrack">QQ音乐</span>
+    <button class="skydive-ico-btn" id="skydiveQqPrev" type="button" title="上一首">⏮</button>
+    <button class="skydive-ico-btn" id="skydiveQqPlay" type="button" title="播放/暂停">⏯</button>
+    <button class="skydive-ico-btn" id="skydiveQqNext" type="button" title="下一首">⏭</button>
+  </div>
+  <button class="v06-pill-btn coral" id="skydiveOpenNotesBtn" type="button" style="height:26px;padding:0 10px;font-size:11.5px;" title="分心先不行动：一键打开 Mac 原生备忘录记下杂念">📝 备忘录</button>
+  <button class="v06-pill-btn" id="skydiveOpenFoggBtn" type="button" style="height:26px;padding:0 10px;font-size:11.5px;" title="福格微习惯与苹果日历 .ics">📅 日程</button>
+  <button class="skydive-ico-btn" id="skydiveExitBtn" type="button" title="退出深潜（Esc）" style="font-size:11.5px;padding:3px 8px;">✨ 浮出</button>
+</div>
+
+<!-- 2. Global WeChat / Finder Drag-Drop Overlay -->
+<div class="global-drop-veil" id="globalDropVeil">
+  <div class="drop-target-card" id="dropToNotebookTarget">
+    <div style="font-size:34px;">📚</div>
+    <div style="font-size:16px;font-weight:700;">存入当前项目资料仓</div>
+    <div style="font-size:12px;opacity:0.85;">支持从微信 / 访达直接拖入 PDF、PPTX、DOCX、图片<br>存入后默认全量常驻，模型按需自动查阅</div>
+  </div>
+  <div class="drop-target-card" id="dropToChatTarget" style="border-color:rgba(251,113,133,0.7);">
+    <div style="font-size:34px;">💬</div>
+    <div style="font-size:16px;font-weight:700;">附带到本轮对话并自动归档</div>
+    <div style="font-size:12px;opacity:0.85;">立即附加到输入框发起提问<br>同时自动持久化，后续轮次不再遗忘</div>
+  </div>
+</div>
+
+<!-- 3. Persona Aria Sheet (声部人格 · 项目与对话双层自定义) -->
+<div class="v06-sheet-backdrop" id="personaSheetBackdrop">
+  <div class="v06-sheet">
+    <div class="v06-sheet-head">
+      <strong style="font-size:15px;">🎭 声部人格 · Persona Aria</strong>
+      <button class="ghost-btn" id="closePersonaSheetBtn" type="button" style="padding:3px 10px;font-size:11.5px;">关闭</button>
+    </div>
+    <div style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">
+      优先级：<strong>本场对话专属人格</strong> &gt; <strong>当前项目人格</strong> &gt; <strong>全局默认</strong>。项目和对话均可随时绑定卡片或手写自定义人设。
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
+      <div class="card-block" style="padding:10px;">
+        <div style="font-size:12px;font-weight:600;margin-bottom:6px;">💬 本场对话人格（仅当前对话）</div>
+        <select class="text-input" id="convPersonaSelect" style="width:100%;font-size:12px;margin-bottom:6px;"></select>
+        <textarea class="text-input" id="convPersonaCustomPrompt" rows="2" placeholder="或直接手写本场对话的专属人设（留空则使用上方下拉选择）…" style="width:100%;font-size:11.5px;margin-bottom:6px;"></textarea>
+        <button class="ghost-btn primary" id="saveConvPersonaBtn" type="button" style="width:100%;font-size:11.5px;">应用到本场对话</button>
+      </div>
+      <div class="card-block" style="padding:10px;">
+        <div style="font-size:12px;font-weight:600;margin-bottom:6px;">📁 当前项目默认人格</div>
+        <select class="text-input" id="projPersonaSelect" style="width:100%;font-size:12px;margin-bottom:6px;"></select>
+        <textarea class="text-input" id="projPersonaCustomPrompt" rows="2" placeholder="或手写当前项目的专属人设（如：在期末复习项目中扮演严师）…" style="width:100%;font-size:11.5px;margin-bottom:6px;"></textarea>
+        <button class="ghost-btn primary" id="saveProjPersonaBtn" type="button" style="width:100%;font-size:11.5px;">应用到当前项目</button>
+      </div>
+    </div>
+    <div class="card-block" style="padding:10px;">
+      <div style="font-size:12px;font-weight:600;margin-bottom:6px;">✨ 新建可复用人格卡片</div>
+      <div style="display:flex;gap:6px;margin-bottom:6px;">
+        <input class="text-input" id="newPersonaName" placeholder="人格名称（如：细胞生物学严师）" style="flex:1;font-size:12px;" />
+        <input class="text-input" id="newPersonaColor" type="color" value="#38BDF8" style="width:44px;padding:2px;" />
+      </div>
+      <textarea class="text-input" id="newPersonaPrompt" rows="2" placeholder="人设与教学/互动风格说明…" style="width:100%;font-size:11.5px;margin-bottom:6px;"></textarea>
+      <button class="ghost-btn" id="createPersonaCardBtn" type="button" style="font-size:11.5px;">＋ 保存到人格卡片库</button>
+    </div>
+  </div>
+</div>
+
+<!-- 4. Score Branch & Context Scalpel Sheet (平行乐章) -->
+<div class="v06-sheet-backdrop" id="branchSheetBackdrop">
+  <div class="v06-sheet">
+    <div class="v06-sheet-head">
+      <strong style="font-size:15px;">🎼 平行乐章 · 分叉树与上下文手术刀</strong>
+      <button class="ghost-btn" id="closeBranchSheetBtn" type="button" style="padding:3px 10px;font-size:11.5px;">关闭</button>
+    </div>
+    <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;align-items:center;">
+      <input class="text-input" id="forkBranchLabelIn" placeholder="新分支名（可选，如：方案 B · 换 GPT 重试）" style="flex:1;font-size:12px;" />
+      <input class="text-input" id="forkTurnIdxIn" type="number" min="0" value="0" style="width:72px;font-size:12px;" title="从第几轮分叉" />
+      <button class="ghost-btn primary" id="doForkBranchBtn" type="button" style="font-size:12px;">⑂ 立即分叉</button>
+    </div>
+    <div style="font-size:12px;font-weight:600;margin-bottom:6px;">平行分支列表</div>
+    <div id="branchListBox" style="display:flex;flex-direction:column;gap:6px;margin-bottom:14px;font-size:12px;"></div>
+    <div style="font-size:12px;font-weight:600;margin-bottom:6px;">🔪 上下文手术刀（单轮静音 · 不发云端省 Token）</div>
+    <div id="scalpelTurnsBox" style="display:flex;flex-direction:column;gap:6px;font-size:12px;"></div>
+  </div>
+</div>
+
+<!-- 5. Fogg Schedule & Apple Calendar .ics Sheet -->
+<div class="v06-sheet-backdrop" id="foggSheetBackdrop">
+  <div class="v06-sheet">
+    <div class="v06-sheet-head">
+      <strong style="font-size:15px;">📅 福格微习惯日程 & 苹果日历导出</strong>
+      <div style="display:flex;gap:6px;">
+        <a class="ghost-btn primary" href="/api/plugins/skydive_fogg/calendar.ics" download="kanade-fogg-schedule.ics" style="font-size:11.5px;text-decoration:none;">⬇ 导出苹果日历 .ics</a>
+        <button class="ghost-btn" id="closeFoggSheetBtn" type="button" style="padding:3px 10px;font-size:11.5px;">关闭</button>
+      </div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px;">
+      <input class="text-input" id="foggTitleIn" placeholder="日程/复习目标（如：基础化学期末考）" style="font-size:12px;" />
+      <input class="text-input" id="foggTimeIn" placeholder="时间（如：2027-01-06 09:30）" style="font-size:12px;" />
+      <input class="text-input" id="foggTinyIn" placeholder="福格 2 分钟起步动作（如：打开第 1 页看 3 个公式）" style="font-size:12px;" />
+      <input class="text-input" id="foggChecklistIn" placeholder="考场/防错物资（如：二教107 19座 · 计算器）" style="font-size:12px;" />
+    </div>
+    <button class="ghost-btn primary" id="addFoggItemBtn" type="button" style="width:100%;font-size:12px;margin-bottom:12px;">＋ 添加到今日福格日程</button>
+    <div id="foggItemsList" style="display:flex;flex-direction:column;gap:7px;font-size:12px;"></div>
+  </div>
+</div>
+
+<!-- 6. Cloud Launchpad Sheet (星云发射台 · 每次自选目标) -->
+<div class="v06-sheet-backdrop" id="launchpadSheetBackdrop">
+  <div class="v06-sheet">
+    <div class="v06-sheet-head">
+      <strong style="font-size:15px;">🚀 星云发射台 · Cloud Launchpad</strong>
+      <button class="ghost-btn" id="closeLaunchpadSheetBtn" type="button" style="padding:3px 10px;font-size:11.5px;">关闭</button>
+    </div>
+    <div style="font-size:12px;color:var(--text-muted);">每次发射由你自由选择去向，自动提取本轮最新 HTML 交互作品或将正文封装为精美单页发布：</div>
+    <div class="v06-choice-grid" id="launchTargetGrid">
+      <div class="v06-choice-card selected" data-launch-target="github_new_repo">
+        <div style="font-size:14px;font-weight:700;margin-bottom:4px;">🐙 GitHub 独立仓库</div>
+        <div style="font-size:11px;color:var(--text-muted);">新建公开仓库并开启 GitHub Pages，获得独立永久网址</div>
+      </div>
+      <div class="v06-choice-card" data-launch-target="github_portfolio">
+        <div style="font-size:14px;font-weight:700;margin-bottom:4px;">🗂️ GitHub 作品集</div>
+        <div style="font-size:11px;color:var(--text-muted);">存入统一作品集仓库子目录，保持仓库列表整洁</div>
+      </div>
+      <div class="v06-choice-card" data-launch-target="google_drive">
+        <div style="font-size:14px;font-weight:700;margin-bottom:4px;">☁️ Google Drive</div>
+        <div style="font-size:11px;color:var(--text-muted);">同步精美 HTML / Markdown 到 Drive，手机随时查看</div>
+      </div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">
+      <input class="text-input" id="launchTitleIn" placeholder="作品标题（如：高钾血症急救模拟器）" style="font-size:12px;" />
+      <input class="text-input" id="launchRepoSlugIn" placeholder="仓库名 / 子路径（英文，如 hyperkalemia-sim）" style="font-size:12px;" />
+    </div>
+    <button class="ghost-btn primary" id="executeLaunchBtn" type="button" style="width:100%;font-size:12.5px;padding:8px;">🚀 确认发射到云端</button>
+    <div id="launchResultBox" style="display:none;margin-top:10px;padding:10px;border-radius:10px;border:1px solid var(--border);font-size:12px;"></div>
+    <div style="font-size:11.5px;font-weight:600;margin:12px 0 6px;color:var(--text-muted);">最近发射记录</div>
+    <div id="launchHistoryList" style="display:flex;flex-direction:column;gap:5px;font-size:11.5px;"></div>
+  </div>
+</div>
+
+<script>
+(function initKanadeV06() {
+  async function v06Api(url, opts = {}) {
+    const res = await fetch(url, { headers: { 'Content-Type': 'application/json' }, ...opts });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || res.statusText);
+    return data;
+  }
+  function toast(msg) {
+    if (typeof window.showToast === 'function') window.showToast(msg);
+    else console.log('[Kanade v0.6]', msg);
+  }
+  function getCtxIds() {
+    const pid = (window.state && window.state.projectId) || 'global';
+    const chat = window.state && Array.isArray(window.state.chats)
+      ? window.state.chats.find(c => c.id === window.state.activeChatId)
+      : null;
+    const sid = (chat && (chat.session_id || chat.id)) || 'default';
+    return { pid, sid, chat };
+  }
+
+  // Gentle Web Audio Piano Shine Chord for Fogg Celebration
+  function playShineChord() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      const ctx = new AC();
+      [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.value = freq;
+        const t = ctx.currentTime + i * 0.08;
+        gain.gain.setValueAtTime(0.001, t);
+        gain.gain.exponentialRampToValueAtTime(0.09, t + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + 1.1);
+        osc.connect(gain); gain.connect(ctx.destination);
+        osc.start(t); osc.stop(t + 1.15);
+      });
+    } catch (_) {}
+  }
+
+  // ---------------- 1. Skydive Full-Screen Mode + Adjustable Dual Timers + QQMusic + Notes ----------------
+  let sdPhase = 'warmup'; // warmup | focus | break
+  let sdSecLeft = 120;
+  let sdTimerId = null;
+  let sdQqPollId = null;
+
+  function fmtMMSS(sec) {
+    const s = Math.max(0, Math.round(sec));
+    return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+  }
+  function syncSkydiveFace() {
+    const badge = document.getElementById('skydivePhaseBadge');
+    const face = document.getElementById('skydiveTimerFace');
+    if (badge) badge.textContent = sdPhase === 'warmup' ? '试学热身' : (sdPhase === 'focus' ? '深度番茄钟' : '合法休息');
+    if (face) face.textContent = fmtMMSS(sdSecLeft);
+  }
+  async function loadSkydiveCfg() {
+    try {
+      const st = await v06Api('/api/plugins/skydive_fogg/status');
+      const wIn = document.getElementById('skydiveWarmupIn');
+      const fIn = document.getElementById('skydiveFocusIn');
+      if (wIn) wIn.value = st.warmup_min || 2;
+      if (fIn) fIn.value = st.focus_min || 25;
+      if (!sdTimerId) {
+        sdPhase = 'warmup';
+        sdSecLeft = Math.round((st.warmup_min || 2) * 60);
+        syncSkydiveFace();
+      }
+    } catch (_) {}
+  }
+  async function pollQQMusic() {
+    try {
+      const r = await v06Api('/api/plugins/skydive_fogg/qqmusic/now-playing');
+      const el = document.getElementById('skydiveQqTrack');
+      if (el) el.textContent = r.track || 'QQ音乐';
+    } catch (_) {}
+  }
+  function enterSkydive() {
+    document.body.classList.add('skydive-mode');
+    loadSkydiveCfg();
+    pollQQMusic();
+    if (!sdQqPollId) sdQqPollId = setInterval(pollQQMusic, 5000);
+  }
+  function exitSkydive() {
+    document.body.classList.remove('skydive-mode');
+    if (sdQqPollId) { clearInterval(sdQqPollId); sdQqPollId = null; }
+  }
+  document.getElementById('openSkydiveBtn')?.addEventListener('click', enterSkydive);
+  document.getElementById('skydiveExitBtn')?.addEventListener('click', exitSkydive);
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && document.body.classList.contains('skydive-mode')) exitSkydive();
+  });
+
+  async function saveSkydiveDurations() {
+    const w = parseFloat(document.getElementById('skydiveWarmupIn')?.value || '2') || 2;
+    const f = parseFloat(document.getElementById('skydiveFocusIn')?.value || '25') || 25;
+    await v06Api('/api/plugins/skydive_fogg/config', { method: 'PUT', body: JSON.stringify({ warmup_min: w, focus_min: f }) });
+    if (!sdTimerId) {
+      sdSecLeft = Math.round((sdPhase === 'warmup' ? w : f) * 60);
+      syncSkydiveFace();
+    }
+  }
+  document.getElementById('skydiveWarmupIn')?.addEventListener('change', saveSkydiveDurations);
+  document.getElementById('skydiveFocusIn')?.addEventListener('change', saveSkydiveDurations);
+
+  document.getElementById('skydiveStartPauseBtn')?.addEventListener('click', () => {
+    const btn = document.getElementById('skydiveStartPauseBtn');
+    if (sdTimerId) {
+      clearInterval(sdTimerId); sdTimerId = null;
+      if (btn) btn.textContent = '▶ 继续';
+      return;
+    }
+    if (btn) btn.textContent = '⏸ 暂停';
+    sdTimerId = setInterval(async () => {
+      sdSecLeft -= 1;
+      if (sdSecLeft <= 0) {
+        playShineChord();
+        const fMin = parseFloat(document.getElementById('skydiveFocusIn')?.value || '25') || 25;
+        if (sdPhase === 'warmup') {
+          sdPhase = 'focus';
+          sdSecLeft = Math.round(fMin * 60);
+          toast('✨ 试学热身完成！已无感滑行进入深度番茄钟');
+        } else if (sdPhase === 'focus') {
+          sdPhase = 'break';
+          sdSecLeft = 300;
+          toast('🎉 Shine！完成一轮深度番茄钟，享受 5 分钟合法休息吧！');
+          v06Api('/api/plugins/skydive_fogg/complete', { method: 'POST', body: JSON.stringify({ minutes: fMin }) }).catch(() => {});
+        } else {
+          clearInterval(sdTimerId); sdTimerId = null;
+          if (btn) btn.textContent = '▶ 开始';
+          sdPhase = 'warmup';
+          sdSecLeft = Math.round((parseFloat(document.getElementById('skydiveWarmupIn')?.value || '2') || 2) * 60);
+        }
+      }
+      syncSkydiveFace();
+    }, 1000);
+  });
+  document.getElementById('skydiveResetBtn')?.addEventListener('click', () => {
+    if (sdTimerId) { clearInterval(sdTimerId); sdTimerId = null; }
+    const btn = document.getElementById('skydiveStartPauseBtn');
+    if (btn) btn.textContent = '▶ 开始';
+    sdPhase = 'warmup';
+    sdSecLeft = Math.round((parseFloat(document.getElementById('skydiveWarmupIn')?.value || '2') || 2) * 60);
+    syncSkydiveFace();
+  });
+
+  async function ctrlQQ(action) {
+    try {
+      const r = await v06Api('/api/plugins/skydive_fogg/qqmusic/control', { method: 'POST', body: JSON.stringify({ action }) });
+      if (r.now_playing && r.now_playing.track) {
+        const el = document.getElementById('skydiveQqTrack');
+        if (el) el.textContent = r.now_playing.track;
+      }
+    } catch (e) { toast('QQ音乐控制失败: ' + e.message); }
+  }
+  document.getElementById('skydiveQqPrev')?.addEventListener('click', () => ctrlQQ('prev'));
+  document.getElementById('skydiveQqPlay')?.addEventListener('click', () => ctrlQQ('play_pause'));
+  document.getElementById('skydiveQqNext')?.addEventListener('click', () => ctrlQQ('next'));
+
+  document.getElementById('skydiveOpenNotesBtn')?.addEventListener('click', async () => {
+    try {
+      const r = await v06Api('/api/plugins/skydive_fogg/open-notes', { method: 'POST' });
+      toast(r.ok ? '📝 已为你打开 Mac 备忘录（写下杂念，不急着行动）' : (r.message || '打开备忘录失败'));
+    } catch (e) { toast('打开备忘录失败: ' + e.message); }
+  });
+
+  // ---------------- 2. Fogg Schedule Sheet ----------------
+  async function refreshFoggList() {
+    const st = await v06Api('/api/plugins/skydive_fogg/status');
+    const box = document.getElementById('foggItemsList');
+    if (!box) return;
+    const items = st.items || [];
+    box.innerHTML = items.length ? items.map(it => `
+      <div style="padding:9px 11px;border-radius:11px;border:1px solid var(--border);display:flex;justify-content:space-between;align-items:flex-start;gap:8px;opacity:${it.done ? '0.55' : '1'};">
+        <div>
+          <label style="display:flex;align-items:center;gap:6px;font-weight:600;cursor:pointer;">
+            <input type="checkbox" data-fogg-toggle="${it.id}" ${it.done ? 'checked' : ''} />
+            <span style="${it.done ? 'text-decoration:line-through;' : ''}">${it.title}</span>
+          </label>
+          ${it.tiny_step ? `<div style="font-size:11px;color:#38BDF8;margin-top:3px;">✨ 2分钟起步：${it.tiny_step}</div>` : ''}
+          ${(it.event_time || it.checklist) ? `<div style="font-size:11px;color:var(--text-muted);margin-top:2px;">🕒 ${it.event_time || '灵活'} ${it.checklist ? '· 🎒 ' + it.checklist : ''}</div>` : ''}
+        </div>
+        <button class="ghost-btn" data-fogg-del="${it.id}" style="font-size:10.5px;padding:2px 7px;color:#FB7185;">删</button>
+      </div>
+    `).join('') : '<div style="color:var(--text-muted);">暂无福格日程，上方添加后可一键导出到苹果日历！</div>';
+    box.querySelectorAll('[data-fogg-toggle]').forEach(chk => {
+      chk.onchange = async () => {
+        await v06Api(`/api/plugins/skydive_fogg/items/${encodeURIComponent(chk.getAttribute('data-fogg-toggle'))}/toggle`, {
+          method: 'POST', body: JSON.stringify({ done: chk.checked })
+        });
+        if (chk.checked) { playShineChord(); toast('✨ Shine！又完成一个微习惯！'); }
+        refreshFoggList();
+      };
+    });
+    box.querySelectorAll('[data-fogg-del]').forEach(b => {
+      b.onclick = async () => {
+        await v06Api(`/api/plugins/skydive_fogg/items/${encodeURIComponent(b.getAttribute('data-fogg-del'))}`, { method: 'DELETE' });
+        refreshFoggList();
+      };
+    });
+  }
+  document.getElementById('skydiveOpenFoggBtn')?.addEventListener('click', () => {
+    refreshFoggList();
+    document.getElementById('foggSheetBackdrop')?.classList.add('open');
+  });
+  document.getElementById('closeFoggSheetBtn')?.addEventListener('click', () => document.getElementById('foggSheetBackdrop')?.classList.remove('open'));
+  document.getElementById('addFoggItemBtn')?.addEventListener('click', async () => {
+    const title = (document.getElementById('foggTitleIn')?.value || '').trim();
+    if (!title) return toast('请填写日程或微习惯标题');
+    await v06Api('/api/plugins/skydive_fogg/items', {
+      method: 'POST',
+      body: JSON.stringify({
+        title,
+        event_time: document.getElementById('foggTimeIn')?.value || '',
+        tiny_step: document.getElementById('foggTinyIn')?.value || '',
+        checklist: document.getElementById('foggChecklistIn')?.value || '',
+      }),
+    });
+    document.getElementById('foggTitleIn').value = '';
+    document.getElementById('foggTinyIn').value = '';
+    toast('📅 已加入福格日程');
+    refreshFoggList();
+  });
+
+  // ---------------- 3. Global WeChat / Finder Drag-Drop into Project Notebook or Chat ----------------
+  let dragDepth = 0;
+  const veil = document.getElementById('globalDropVeil');
+  const nbDrop = document.getElementById('dropToNotebookTarget');
+  const chDrop = document.getElementById('dropToChatTarget');
+
+  window.addEventListener('dragenter', e => {
+    if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files')) {
+      dragDepth++;
+      veil?.classList.add('active');
+    }
+  });
+  window.addEventListener('dragleave', () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) veil?.classList.remove('active');
+  });
+  window.addEventListener('dragover', e => { if (veil?.classList.contains('active')) e.preventDefault(); });
+  window.addEventListener('drop', e => {
+    if (veil?.classList.contains('active')) {
+      e.preventDefault();
+      dragDepth = 0;
+      veil.classList.remove('active');
+    }
+  });
+
+  async function uploadFilesToNotebook(files) {
+    const { pid } = getCtxIds();
+    let okCount = 0;
+    for (const file of files) {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await fetch(`/api/projects/${encodeURIComponent(pid)}/notebook/upload`, { method: 'POST', body: fd });
+      if (res.ok) okCount++;
+    }
+    if (okCount > 0) {
+      toast(`📚 已将 ${okCount} 份资料存入当前项目资料仓（全量常驻，模型自动查阅）`);
+      if (typeof window.refreshNotebookWorkspace === 'function') window.refreshNotebookWorkspace();
+    } else {
+      toast('存入资料仓失败，请检查文件格式');
+    }
+  }
+  [nbDrop, chDrop].forEach(card => {
+    card?.addEventListener('dragover', e => { e.preventDefault(); card.classList.add('hover'); });
+    card?.addEventListener('dragleave', () => card.classList.remove('hover'));
+  });
+  nbDrop?.addEventListener('drop', async e => {
+    e.preventDefault(); e.stopPropagation();
+    nbDrop.classList.remove('hover'); dragDepth = 0; veil?.classList.remove('active');
+    const files = Array.from(e.dataTransfer?.files || []);
+    if (files.length) await uploadFilesToNotebook(files);
+  });
+  chDrop?.addEventListener('drop', async e => {
+    e.preventDefault(); e.stopPropagation();
+    chDrop.classList.remove('hover'); dragDepth = 0; veil?.classList.remove('active');
+    const files = Array.from(e.dataTransfer?.files || []);
+    if (!files.length) return;
+    // Also attach to composer input if present, AND archive into notebook
+    await uploadFilesToNotebook(files);
+  });
+
+  // ---------------- 4. Persona Aria Sheet (Project & Conversation Custom Personas) ----------------
+  async function refreshPersonaSheet() {
+    const { pid, sid } = getCtxIds();
+    try {
+      const st = await v06Api(`/api/plugins/persona_aria/status?project_id=${encodeURIComponent(pid)}&session_id=${encodeURIComponent(sid)}`);
+      const lbl = document.getElementById('activePersonaPillLabel');
+      if (lbl && st.effective) lbl.textContent = (st.effective.name || '人格').slice(0, 8);
+      const opts = '<option value="">（继承上层默认）</option>' + (st.personas || []).map(p => `<option value="${p.id}">${p.name}</option>`).join('');
+      const cSel = document.getElementById('convPersonaSelect');
+      const pSel = document.getElementById('projPersonaSelect');
+      if (cSel) { cSel.innerHTML = opts; cSel.value = (st.conversation_bindings?.[sid]?.persona_id) || ''; }
+      if (pSel) { pSel.innerHTML = opts; pSel.value = (st.project_bindings?.[pid]?.persona_id) || ''; }
+      const cTxt = document.getElementById('convPersonaCustomPrompt');
+      const pTxt = document.getElementById('projPersonaCustomPrompt');
+      if (cTxt) cTxt.value = st.conversation_bindings?.[sid]?.custom_prompt || '';
+      if (pTxt) pTxt.value = st.project_bindings?.[pid]?.custom_prompt || '';
+    } catch (_) {}
+  }
+  document.getElementById('openPersonaSheetBtn')?.addEventListener('click', () => {
+    refreshPersonaSheet();
+    document.getElementById('personaSheetBackdrop')?.classList.add('open');
+  });
+  document.getElementById('closePersonaSheetBtn')?.addEventListener('click', () => document.getElementById('personaSheetBackdrop')?.classList.remove('open'));
+  document.getElementById('saveConvPersonaBtn')?.addEventListener('click', async () => {
+    const { pid, sid } = getCtxIds();
+    await v06Api('/api/plugins/persona_aria/bind-conversation', {
+      method: 'POST',
+      body: JSON.stringify({
+        session_id: sid, project_id: pid,
+        persona_id: document.getElementById('convPersonaSelect')?.value || '',
+        custom_prompt: document.getElementById('convPersonaCustomPrompt')?.value || '',
+      }),
+    });
+    toast('🎭 本场对话人格已生效');
+    refreshPersonaSheet();
+  });
+  document.getElementById('saveProjPersonaBtn')?.addEventListener('click', async () => {
+    const { pid } = getCtxIds();
+    await v06Api('/api/plugins/persona_aria/bind-project', {
+      method: 'POST',
+      body: JSON.stringify({
+        project_id: pid,
+        persona_id: document.getElementById('projPersonaSelect')?.value || '',
+        custom_prompt: document.getElementById('projPersonaCustomPrompt')?.value || '',
+      }),
+    });
+    toast('🎭 当前项目默认人格已生效');
+    refreshPersonaSheet();
+  });
+  document.getElementById('createPersonaCardBtn')?.addEventListener('click', async () => {
+    const name = (document.getElementById('newPersonaName')?.value || '').trim();
+    const prompt = (document.getElementById('newPersonaPrompt')?.value || '').trim();
+    const color = document.getElementById('newPersonaColor')?.value || '#38BDF8';
+    if (!name || !prompt) return toast('请填写人格名称与设定说明');
+    await v06Api('/api/plugins/persona_aria/personas', { method: 'POST', body: JSON.stringify({ name, prompt, color }) });
+    document.getElementById('newPersonaName').value = '';
+    document.getElementById('newPersonaPrompt').value = '';
+    toast(`✨ 已新建人格卡片「${name}」`);
+    refreshPersonaSheet();
+  });
+
+  // ---------------- 5. Score Branch & Context Scalpel Sheet ----------------
+  async function refreshBranchSheet() {
+    const { sid, chat } = getCtxIds();
+    const turns = (chat && Array.isArray(chat.turns)) ? chat.turns : [];
+    const st = await v06Api(`/api/plugins/score_branch/session/${encodeURIComponent(sid)}`);
+    const brs = st.branches || [];
+    const lbl = document.getElementById('activeBranchPillLabel');
+    if (lbl) lbl.textContent = brs.length > 1 ? `乐章 ${brs.findIndex(b => b.id === st.active_branch_id) + 1}/${brs.length}` : '乐章';
+    const forkIdxEl = document.getElementById('forkTurnIdxIn');
+    if (forkIdxEl) forkIdxEl.value = Math.max(0, turns.length);
+
+    const bBox = document.getElementById('branchListBox');
+    if (bBox) {
+      bBox.innerHTML = brs.map(b => `
+        <div style="padding:7px 10px;border-radius:10px;border:1px solid ${b.id === st.active_branch_id ? '#38BDF8' : 'var(--border)'};display:flex;justify-content:space-between;align-items:center;">
+          <span><strong>${b.label}</strong> <span style="color:var(--text-muted);">(${b.turn_count} 轮)</span></span>
+          <div style="display:flex;gap:5px;">
+            ${b.id !== st.active_branch_id ? `<button class="ghost-btn" data-sw-br="${b.id}" style="font-size:11px;padding:2px 8px;">切换</button>` : '<span style="color:#38BDF8;font-size:11px;">当前激活</span>'}
+            ${b.id !== 'main' ? `<button class="ghost-btn" data-mg-br="${b.id}" style="font-size:11px;padding:2px 8px;">合流回主线</button>` : ''}
+          </div>
+        </div>
+      `).join('');
+      bBox.querySelectorAll('[data-sw-br]').forEach(btn => {
+        btn.onclick = async () => {
+          const r = await v06Api('/api/plugins/score_branch/switch', {
+            method: 'POST', body: JSON.stringify({ session_id: sid, branch_id: btn.getAttribute('data-sw-br'), current_turns: turns })
+          });
+          if (chat && Array.isArray(r.active_turns)) chat.turns = r.active_turns;
+          toast('🎼 已切换平行乐章');
+          refreshBranchSheet();
+        };
+      });
+      bBox.querySelectorAll('[data-mg-br]').forEach(btn => {
+        btn.onclick = async () => {
+          await v06Api('/api/plugins/score_branch/merge', {
+            method: 'POST', body: JSON.stringify({ session_id: sid, source_branch_id: btn.getAttribute('data-mg-br'), target_branch_id: 'main' })
+          });
+          toast('🎼 已将该分支精华合流回主乐章');
+          refreshBranchSheet();
+        };
+      });
+    }
+
+    const sBox = document.getElementById('scalpelTurnsBox');
+    if (sBox) {
+      const scalpel = st.scalpel || {};
+      sBox.innerHTML = turns.length ? turns.map((t, idx) => {
+        const cur = scalpel[String(idx)] || 'normal';
+        const snippet = String(t.user_message || '').slice(0, 46) || `第 ${idx + 1} 轮`;
+        return `<div style="padding:6px 9px;border-radius:9px;border:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:8px;opacity:${cur === 'muted' ? '0.55' : '1'};">
+          <span>#${idx + 1} ${snippet}</span>
+          <div style="display:flex;gap:4px;">
+            <button class="ghost-btn ${cur === 'muted' ? 'primary' : ''}" data-sc-idx="${idx}" data-sc-st="${cur === 'muted' ? 'normal' : 'muted'}" style="font-size:10.5px;padding:2px 7px;">${cur === 'muted' ? '🔊 取消静音' : '🔇 静音'}</button>
+            <button class="ghost-btn ${cur === 'pinned' ? 'primary' : ''}" data-sc-idx="${idx}" data-sc-st="${cur === 'pinned' ? 'normal' : 'pinned'}" style="font-size:10.5px;padding:2px 7px;">📌 置顶</button>
+          </div>
+        </div>`;
+      }).join('') : '<div style="color:var(--text-muted);">当前对话尚无历史轮次，对话后即可在此静音/置顶任意轮次。</div>';
+      sBox.querySelectorAll('[data-sc-idx]').forEach(btn => {
+        btn.onclick = async () => {
+          await v06Api('/api/plugins/score_branch/scalpel', {
+            method: 'POST',
+            body: JSON.stringify({ session_id: sid, turn_index: Number(btn.getAttribute('data-sc-idx')), state: btn.getAttribute('data-sc-st') }),
+          });
+          toast('🔪 上下文音轨状态已更新');
+          refreshBranchSheet();
+        };
+      });
+    }
+  }
+  document.getElementById('openBranchSheetBtn')?.addEventListener('click', () => {
+    refreshBranchSheet();
+    document.getElementById('branchSheetBackdrop')?.classList.add('open');
+  });
+  document.getElementById('closeBranchSheetBtn')?.addEventListener('click', () => document.getElementById('branchSheetBackdrop')?.classList.remove('open'));
+  document.getElementById('doForkBranchBtn')?.addEventListener('click', async () => {
+    const { sid, chat } = getCtxIds();
+    const turns = (chat && Array.isArray(chat.turns)) ? chat.turns : [];
+    const idx = Number(document.getElementById('forkTurnIdxIn')?.value || turns.length);
+    const label = (document.getElementById('forkBranchLabelIn')?.value || '').trim();
+    const r = await v06Api('/api/plugins/score_branch/fork', {
+      method: 'POST', body: JSON.stringify({ session_id: sid, fork_turn_index: idx, current_turns: turns, label })
+    });
+    if (chat && Array.isArray(r.active_turns)) chat.turns = r.active_turns;
+    document.getElementById('forkBranchLabelIn').value = '';
+    toast('⑂ 已从第 ' + idx + ' 轮分叉出新平行乐章');
+    refreshBranchSheet();
+  });
+
+  // ---------------- 6. Cloud Launchpad Sheet (Always User-Chosen Target) ----------------
+  let selectedLaunchTarget = 'github_new_repo';
+  document.querySelectorAll('#launchTargetGrid [data-launch-target]').forEach(card => {
+    card.addEventListener('click', () => {
+      selectedLaunchTarget = card.getAttribute('data-launch-target') || 'github_new_repo';
+      document.querySelectorAll('#launchTargetGrid [data-launch-target]').forEach(c => c.classList.toggle('selected', c === card));
+    });
+  });
+  async function refreshLaunchpadSheet() {
+    const st = await v06Api('/api/plugins/cloud_launchpad/status');
+    const list = document.getElementById('launchHistoryList');
+    if (list) {
+      const deps = st.deployments || [];
+      list.innerHTML = deps.length ? deps.slice(0, 8).map(d => `
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:5px 8px;border-radius:8px;border:1px solid var(--border);">
+          <span><strong>${d.title}</strong> <code style="font-size:10px;">${d.target}</code></span>
+          <a href="${d.url}" target="_blank" style="color:#38BDF8;">打开链接 ↗</a>
+        </div>
+      `).join('') : '<div style="color:var(--text-muted);">尚未发射过云端作品</div>';
+    }
+  }
+  document.getElementById('openLaunchpadSheetBtn')?.addEventListener('click', () => {
+    const { chat } = getCtxIds();
+    const titleIn = document.getElementById('launchTitleIn');
+    if (titleIn && !titleIn.value && chat && chat.title) titleIn.value = chat.title;
+    refreshLaunchpadSheet();
+    document.getElementById('launchpadSheetBackdrop')?.classList.add('open');
+  });
+  document.getElementById('closeLaunchpadSheetBtn')?.addEventListener('click', () => document.getElementById('launchpadSheetBackdrop')?.classList.remove('open'));
+  document.getElementById('executeLaunchBtn')?.addEventListener('click', async () => {
+    const content = (window.state && window.state.lastRun && window.state.lastRun.markdown) || '';
+    if (!content.trim()) return toast('当前对话还没有可发射的生成内容，请先让 Kanade 生成内容');
+    const title = (document.getElementById('launchTitleIn')?.value || 'Kanade 作品').trim();
+    const repoSlug = (document.getElementById('launchRepoSlugIn')?.value || '').trim();
+    const out = document.getElementById('launchResultBox');
+    if (out) { out.style.display = 'block'; out.textContent = '🚀 正在打包并发射到云端…'; }
+    try {
+      const res = await v06Api('/api/plugins/cloud_launchpad/launch', {
+        method: 'POST',
+        body: JSON.stringify({ target: selectedLaunchTarget, title, content, repo_name: repoSlug, slug: repoSlug }),
+      });
+      if (out) {
+        out.innerHTML = res.ok
+          ? `✅ 发射成功！在线访问：<a href="${res.deployment.url}" target="_blank" style="color:#38BDF8;font-weight:600;">${res.deployment.url}</a>`
+          : `⚠️ ${res.error || '发射未完成'}`;
+      }
+      refreshLaunchpadSheet();
+    } catch (e) {
+      if (out) out.textContent = '❌ 发射失败: ' + e.message;
+    }
+  });
+
+  // Initial lightweight badge sync
+  setTimeout(() => { refreshPersonaSheet(); }, 800);
 })();
 </script>
 </body>

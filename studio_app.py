@@ -2698,3 +2698,228 @@ async def api_swap_node_immediate(req: NodeSwapRequest) -> Dict[str, Any]:
         "rules": rules,
     }
 
+
+# ==============================================================================
+# Kanade v0.6 Plugins REST APIs:
+# persona_aria · score_branch · skydive_fogg (QQMusic/Notes/ICS) · cloud_launchpad
+# ==============================================================================
+
+# --- Persona Aria (声部人格) ---
+
+@app.get("/api/plugins/persona_aria/status")
+async def api_persona_aria_status(project_id: str = "", session_id: str = "") -> Dict[str, Any]:
+    return _require_plugin_engine("persona_aria").get_status(project_id=project_id, session_id=session_id)
+
+
+@app.post("/api/plugins/persona_aria/personas")
+async def api_persona_aria_upsert(payload: Dict[str, Any]) -> Dict[str, Any]:
+    eng = _require_plugin_engine("persona_aria")
+    try:
+        p = eng.upsert_persona(payload)
+        return {"persona": p, "status": eng.get_status()}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/plugins/persona_aria/personas/{persona_id}")
+async def api_persona_aria_delete(persona_id: str) -> Dict[str, Any]:
+    eng = _require_plugin_engine("persona_aria")
+    if not eng.delete_persona(persona_id):
+        raise HTTPException(status_code=404, detail="未找到可删除的自定义人格")
+    return {"deleted": True, "status": eng.get_status()}
+
+
+@app.post("/api/plugins/persona_aria/bind-project")
+async def api_persona_aria_bind_project(payload: Dict[str, Any]) -> Dict[str, Any]:
+    eng = _require_plugin_engine("persona_aria")
+    try:
+        pid = str(payload.get("project_id") or "")
+        b = eng.bind_project(
+            pid,
+            persona_id=str(payload.get("persona_id") or ""),
+            custom_name=str(payload.get("custom_name") or ""),
+            custom_prompt=str(payload.get("custom_prompt") or ""),
+        )
+        return {"binding": b, "status": eng.get_status(project_id=pid)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/plugins/persona_aria/bind-conversation")
+async def api_persona_aria_bind_conversation(payload: Dict[str, Any]) -> Dict[str, Any]:
+    eng = _require_plugin_engine("persona_aria")
+    try:
+        sid = str(payload.get("session_id") or "")
+        pid = str(payload.get("project_id") or "")
+        b = eng.bind_conversation(
+            sid,
+            persona_id=str(payload.get("persona_id") or ""),
+            custom_name=str(payload.get("custom_name") or ""),
+            custom_prompt=str(payload.get("custom_prompt") or ""),
+        )
+        return {"binding": b, "status": eng.get_status(project_id=pid, session_id=sid)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+# --- Score Branch & Scalpel (平行乐章) ---
+
+@app.get("/api/plugins/score_branch/session/{session_id}")
+async def api_score_branch_state(session_id: str) -> Dict[str, Any]:
+    return _require_plugin_engine("score_branch").get_session_state(session_id)
+
+
+@app.post("/api/plugins/score_branch/fork")
+async def api_score_branch_fork(payload: Dict[str, Any]) -> Dict[str, Any]:
+    eng = _require_plugin_engine("score_branch")
+    return eng.fork_branch(
+        session_id=str(payload.get("session_id") or "default"),
+        fork_turn_index=int(payload.get("fork_turn_index") or 0),
+        current_turns=list(payload.get("current_turns") or []),
+        label=str(payload.get("label") or ""),
+    )
+
+
+@app.post("/api/plugins/score_branch/switch")
+async def api_score_branch_switch(payload: Dict[str, Any]) -> Dict[str, Any]:
+    eng = _require_plugin_engine("score_branch")
+    try:
+        return eng.switch_branch(
+            session_id=str(payload.get("session_id") or "default"),
+            branch_id=str(payload.get("branch_id") or "main"),
+            current_turns=payload.get("current_turns"),
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/plugins/score_branch/merge")
+async def api_score_branch_merge(payload: Dict[str, Any]) -> Dict[str, Any]:
+    eng = _require_plugin_engine("score_branch")
+    try:
+        return eng.merge_branch(
+            session_id=str(payload.get("session_id") or "default"),
+            source_branch_id=str(payload.get("source_branch_id") or ""),
+            target_branch_id=str(payload.get("target_branch_id") or "main"),
+            summary_note=str(payload.get("summary_note") or ""),
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/plugins/score_branch/scalpel")
+async def api_score_branch_scalpel(payload: Dict[str, Any]) -> Dict[str, Any]:
+    eng = _require_plugin_engine("score_branch")
+    try:
+        return eng.set_turn_scalpel(
+            session_id=str(payload.get("session_id") or "default"),
+            turn_index=int(payload.get("turn_index") or 0),
+            state=str(payload.get("state") or "normal"),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+# --- Skydive & Fogg Studio (深潜奏鸣) ---
+
+@app.get("/api/plugins/skydive_fogg/status")
+async def api_skydive_fogg_status() -> Dict[str, Any]:
+    return _require_plugin_engine("skydive_fogg").get_status()
+
+
+@app.put("/api/plugins/skydive_fogg/config")
+async def api_skydive_fogg_config(payload: Dict[str, Any]) -> Dict[str, Any]:
+    return _require_plugin_engine("skydive_fogg").update_config(payload)
+
+
+@app.post("/api/plugins/skydive_fogg/complete")
+async def api_skydive_fogg_complete(payload: Dict[str, Any]) -> Dict[str, Any]:
+    return _require_plugin_engine("skydive_fogg").record_session_complete(float(payload.get("minutes") or 25.0))
+
+
+@app.post("/api/plugins/skydive_fogg/items")
+async def api_skydive_fogg_add_item(payload: Dict[str, Any]) -> Dict[str, Any]:
+    eng = _require_plugin_engine("skydive_fogg")
+    try:
+        item = eng.add_item(payload)
+        return {"item": item, "status": eng.get_status()}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/plugins/skydive_fogg/items/{item_id}/toggle")
+async def api_skydive_fogg_toggle_item(item_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    eng = _require_plugin_engine("skydive_fogg")
+    try:
+        item = eng.toggle_item(item_id, bool(payload.get("done", True)))
+        return {"item": item, "status": eng.get_status()}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.delete("/api/plugins/skydive_fogg/items/{item_id}")
+async def api_skydive_fogg_delete_item(item_id: str) -> Dict[str, Any]:
+    eng = _require_plugin_engine("skydive_fogg")
+    if not eng.delete_item(item_id):
+        raise HTTPException(status_code=404, detail="未找到日程项")
+    return {"deleted": True, "status": eng.get_status()}
+
+
+@app.get("/api/plugins/skydive_fogg/calendar.ics")
+async def api_skydive_fogg_ics() -> Response:
+    ics = _require_plugin_engine("skydive_fogg").export_ics()
+    return Response(
+        content=ics.encode("utf-8"),
+        media_type="text/calendar; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="kanade-fogg-schedule.ics"'},
+    )
+
+
+@app.get("/api/plugins/skydive_fogg/qqmusic/now-playing")
+async def api_skydive_qqmusic_now() -> Dict[str, Any]:
+    return _require_plugin_engine("skydive_fogg").qqmusic_now_playing()
+
+
+@app.post("/api/plugins/skydive_fogg/qqmusic/control")
+async def api_skydive_qqmusic_control(payload: Dict[str, Any]) -> Dict[str, Any]:
+    eng = _require_plugin_engine("skydive_fogg")
+    try:
+        return eng.qqmusic_control(str(payload.get("action") or "play_pause"))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/plugins/skydive_fogg/open-notes")
+async def api_skydive_open_notes() -> Dict[str, Any]:
+    return _require_plugin_engine("skydive_fogg").open_mac_notes()
+
+
+# --- Cloud Launchpad (星云发射台) ---
+
+@app.get("/api/plugins/cloud_launchpad/status")
+async def api_cloud_launchpad_status() -> Dict[str, Any]:
+    return _require_plugin_engine("cloud_launchpad").get_status()
+
+
+@app.put("/api/plugins/cloud_launchpad/config")
+async def api_cloud_launchpad_config(payload: Dict[str, Any]) -> Dict[str, Any]:
+    return _require_plugin_engine("cloud_launchpad").update_config(payload)
+
+
+@app.post("/api/plugins/cloud_launchpad/launch")
+async def api_cloud_launchpad_launch(payload: Dict[str, Any]) -> Dict[str, Any]:
+    eng = _require_plugin_engine("cloud_launchpad")
+    try:
+        return eng.launch(
+            target=str(payload.get("target") or "github_portfolio"),
+            title=str(payload.get("title") or "Kanade 作品"),
+            content=str(payload.get("content") or ""),
+            repo_name=str(payload.get("repo_name") or ""),
+            slug=str(payload.get("slug") or ""),
+            drive_folder_id=str(payload.get("drive_folder_id") or ""),
+            file_format=str(payload.get("file_format") or "html"),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+

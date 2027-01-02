@@ -648,13 +648,17 @@ def build_notebook_grounded_context(
     *,
     project_id: str,
     query: str,
-    max_chars: int = 9000,
+    max_chars: int = 24000,
     source_ids_override: Optional[List[str]] = None,
     session_id: Optional[str] = None,
     mounted_project_ids: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Retrieve grounded excerpts + permanent document skeletons across enabled Notebook Sources,
-    session-persistent attachments, and cross-project `@notebook` mounts."""
+    session-persistent attachments, and cross-project `@notebook` mounts.
+
+    - Small/medium enabled document sets (<= max_chars): pass FULL text directly so models never miss pages.
+    - Large document sets: support explicit page-number direct lookup (第5页 / p.5) + relevance chunks + skeletons.
+    """
     target_pids: List[str] = []
     if project_id:
         target_pids.append(project_id)
@@ -691,21 +695,47 @@ def build_notebook_grounded_context(
         }
 
     requires_local_only = any(s.get("bbb_scope") == "local_only" for s in enabled_sources)
+
+    # Fast-path: if all enabled sources fit comfortably within max_chars, provide FULL text directly!
+    loaded_docs: List[Tuple[Dict[str, Any], str]] = []
+    total_text_chars = 0
+    for src in enabled_sources:
+        ft = get_source_full_text(src).strip()
+        if ft:
+            loaded_docs.append((src, ft))
+            total_text_chars += len(ft) + 80
+
+    if loaded_docs and total_text_chars <= max_chars:
+        blocks = [
+            "【当前项目/对话资料仓全文（已全量载入，请按本轮问题精准查阅并可据实标注页码/出处，严禁编造不存在的页码）】"
+        ]
+        used_meta: List[Dict[str, Any]] = []
+        for src, ft in loaded_docs:
+            sid = str(src.get("id") or "")
+            stitle = str(src.get("title") or "资料")
+            blocks.append(f"--- [资料全文：{stitle}] ---\n{ft}")
+            used_meta.append({"id": sid, "title": stitle, "mode": "full_text"})
+        return {
+            "context_text": "\n\n".join(blocks),
+            "sources_used": used_meta,
+            "total_enabled": len(enabled_sources),
+            "requires_local_only": requires_local_only,
+        }
+
     q_tokens = set(_tokenize_cjk_and_words(query))
+    # Explicit page number lookup boost: 第5页 / 第 5、6 页 / p.5 / page 5
+    page_refs = set(re.findall(r"(?:第\s*|p\.?\s*|page\s*)(\d{1,4})(?:\s*页)?", str(query or ""), re.IGNORECASE))
 
     skeleton_lines: List[str] = []
     candidates: List[Tuple[float, str, str, str, str]] = []
     # (score, source_id, source_title, locator, chunk_text)
-    for src in enabled_sources:
+    for src, full_text in loaded_docs:
         sid = str(src.get("id") or "")
         stitle = str(src.get("title") or "资料")
-        full_text = get_source_full_text(src).strip()
-        if not full_text:
-            continue
         skel = str(src.get("skeleton") or "").strip() or extract_document_skeleton(full_text, title=stitle)
         if skel:
             skeleton_lines.append(f"- {skel[:520]}")
-        chunks = chunk_text_for_retrieval(full_text, chunk_size=850, overlap=100)
+        chunks = chunk_text_for_retrieval(full_text, chunk_size=1100, overlap=140)
         for idx, ch in enumerate(chunks):
             c_tokens = _tokenize_cjk_and_words(ch["text"])
             if not q_tokens:
@@ -716,6 +746,11 @@ def build_notebook_grounded_context(
                 score = uniq * 3.0 + hits / max(1.0, (len(c_tokens) ** 0.5))
             if idx == 0:
                 score += 1.5
+            if page_refs:
+                loc_and_txt = f"{ch['locator']} {ch['text'][:160]}"
+                for pnum in page_refs:
+                    if re.search(rf"(?:第\s*{pnum}\s*页|Page\s*{pnum}\b|Slide\s*{pnum}\b|P{pnum}\b)", loc_and_txt, re.IGNORECASE):
+                        score += 50.0
             candidates.append((score, sid, stitle, ch["locator"], ch["text"]))
 
     if not candidates:
@@ -728,8 +763,8 @@ def build_notebook_grounded_context(
 
     skeleton_block = ""
     if skeleton_lines:
-        skeleton_block = "【常驻资料目录骨架（全览每份文档/PPT章节与页标题，永不遗忘）】\n" + "\n".join(skeleton_lines[:8]) + "\n\n"
-    chunk_budget = max(2000, max_chars - len(skeleton_block))
+        skeleton_block = "【常驻资料目录骨架（全览每份文档/PPT章节与页标题，永不遗忘）】\n" + "\n".join(skeleton_lines[:10]) + "\n\n"
+    chunk_budget = max(3000, max_chars - len(skeleton_block))
 
     candidates.sort(key=lambda x: -x[0])
     chosen: List[Tuple[str, str, str, str]] = []
