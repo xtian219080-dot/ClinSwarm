@@ -2645,3 +2645,56 @@ async def api_mcp_bridge_call(server_id: str, req: MCPToolCallRequest) -> Dict[s
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+
+
+class NodeSwapRequest(BaseModel):
+    from_node: str
+    to_node: str
+
+
+@app.post("/api/nodes/swap")
+async def api_swap_node_immediate(req: NodeSwapRequest) -> Dict[str, Any]:
+    """Immediately swap `from_node` -> `to_node` in settings seats AND routing rules (takes effect on next turn)."""
+    from_n = str(req.from_node or "").strip()
+    to_n = str(req.to_node or "").strip()
+    if not from_n or not to_n or from_n == to_n:
+        raise HTTPException(status_code=400, detail="请提供不同的源节点与目标节点 ID")
+
+    # 1. Update seat modes in settings.json: promote to_n to active, move from_n to standby
+    s = load_settings()
+    s.node_modes = dict(s.node_modes or {})
+    s.enabled_nodes = dict(s.enabled_nodes or {})
+    s.node_modes[to_n] = "active"
+    s.enabled_nodes[to_n] = True
+    if from_n != "local_mlx":
+        s.node_modes[from_n] = "standby"
+        s.enabled_nodes[from_n] = False
+    save_settings(s)
+
+    # 2. Update live routing rules & persistent node_replacements map
+    from kernel.evolution import RULES_PATH, get_rules
+    rules = get_rules()
+    routing = rules.setdefault("routing", {})
+    default_nodes = list(routing.get("default_swarm_nodes") or [])
+    new_default = [to_n if n == from_n else n for n in default_nodes]
+    if to_n not in new_default:
+        new_default.insert(0, to_n)
+    routing["default_swarm_nodes"] = list(dict.fromkeys(new_default))
+    replacements = dict(rules.get("node_replacements") or {})
+    # Avoid cycles: if to_n previously mapped elsewhere, clear it
+    replacements.pop(to_n, None)
+    replacements[from_n] = to_n
+    rules["node_replacements"] = replacements
+    rules["pruned_nodes"] = [n for n in (rules.get("pruned_nodes") or []) if n != to_n]
+    rules.setdefault("synapse_weights", {})[f"contract->{to_n}"] = 0.90
+    RULES_PATH.parent.mkdir(parents=True, exist_ok=True)
+    RULES_PATH.write_text(json.dumps(rules, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    return {
+        "ok": True,
+        "from_node": from_n,
+        "to_node": to_n,
+        "settings": s.model_dump(),
+        "rules": rules,
+    }
+

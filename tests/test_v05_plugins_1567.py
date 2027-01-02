@@ -162,3 +162,19 @@ def test_studio_app_rest_endpoints_for_plugins_1567():
 
     r7 = client.get("/api/plugins/mcp_bridge/status")
     assert r7.status_code == 200 and "approval_policy" in r7.json()
+
+
+def test_immediate_node_swap_endpoint():
+    import studio_app
+
+    client = TestClient(studio_app.app)
+    resp = client.post("/api/nodes/swap", json={"from_node": "mistral", "to_node": "cf_astra"})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["ok"] is True
+    assert body["settings"]["node_modes"]["cf_astra"] == "active"
+    assert body["settings"]["enabled_nodes"]["cf_astra"] is True
+    assert body["settings"]["node_modes"]["mistral"] == "standby"
+    assert body["settings"]["enabled_nodes"]["mistral"] is False
+    assert body["rules"]["node_replacements"]["mistral"] == "cf_astra"
+

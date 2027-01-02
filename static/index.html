@@ -886,15 +886,75 @@
     line-height: 1.75;
     color: var(--text-soft);
   }
-  .slide-body h3, .slide-body h4 {
+  .slide-body h1, .slide-body h2, .slide-body h3, .slide-body h4, .slide-body h5 {
+    color: var(--text);
+    font-weight: 650;
+    line-height: 1.38;
+    letter-spacing: -0.01em;
+  }
+  .slide-body h1 {
+    font-size: 1.38em;
+    margin: 20px 0 12px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--border);
+  }
+  .slide-body h2 {
+    font-size: 1.18em;
+    margin: 18px 0 10px;
+  }
+  .slide-body h3 {
+    font-size: 1.06em;
+    margin: 15px 0 8px;
+  }
+  .slide-body h4, .slide-body h5 {
+    font-size: 0.98em;
+    margin: 12px 0 6px;
+  }
+  .slide-body h1:first-child, .slide-body h2:first-child, .slide-body h3:first-child, .slide-body h4:first-child { margin-top: 0; }
+  .slide-body p { margin-bottom: 12px; }
+  .slide-body ul, .slide-body ol { padding-left: 22px; margin-bottom: 12px; }
+  .slide-body li { margin-bottom: 6px; }
+  .slide-body li.md-task { list-style: none; margin-left: -18px; display: flex; align-items: flex-start; gap: 7px; }
+  .slide-body li.md-task input[type="checkbox"] { margin-top: 5px; accent-color: var(--accent, #4B8EC8); pointer-events: none; }
+  .slide-body a { color: var(--accent, #3b82f6); text-decoration: none; border-bottom: 1px dashed currentColor; }
+  .slide-body a:hover { border-bottom-style: solid; }
+  .slide-body del { opacity: 0.65; }
+  .slide-body .md-table-wrap {
+    width: 100%;
+    overflow-x: auto;
+    margin: 14px 0;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: rgba(148, 163, 184, 0.04);
+  }
+  .slide-body table.md-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13.5px;
+    line-height: 1.55;
+  }
+  .slide-body table.md-table th,
+  .slide-body table.md-table td {
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--border);
+    border-right: 1px solid rgba(148, 163, 184, 0.14);
+    vertical-align: top;
+  }
+  .slide-body table.md-table th:last-child,
+  .slide-body table.md-table td:last-child { border-right: none; }
+  .slide-body table.md-table thead th {
+    background: rgba(114, 170, 236, 0.10);
     color: var(--text);
     font-weight: 600;
-    margin: 16px 0 8px;
+    white-space: nowrap;
   }
-  .slide-body h3:first-child, .slide-body h4:first-child { margin-top: 0; }
-  .slide-body p { margin-bottom: 12px; }
-  .slide-body ul { padding-left: 20px; margin-bottom: 12px; }
-  .slide-body li { margin-bottom: 6px; }
+  .slide-body table.md-table tbody tr:nth-child(even) {
+    background: rgba(148, 163, 184, 0.045);
+  }
+  .slide-body table.md-table tbody tr:hover {
+    background: rgba(114, 170, 236, 0.07);
+  }
+  .slide-body table.md-table tbody tr:last-child td { border-bottom: none; }
   .slide-body blockquote {
     border-left: 3px solid var(--amber);
     padding: 8px 14px;
@@ -4831,44 +4891,192 @@
 
   const _liveCanvasSnippets = [];
   function renderMarkdown(md) {
-    let html = escapeHtml(md || '');
-    // Code blocks (with Live Canvas preview button for HTML/SVG interactive snippets)
-    html = html.replace(/```([\w-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
+    const src = String(md || '').replace(/\r\n/g, '\n');
+
+    // 1. Extract fenced code blocks into placeholders so inner #, *, |, - are never mangled
+    const codePlaceholders = [];
+    const withCodeTokens = src.replace(/```([\w-]*)\n([\s\S]*?)```/g, (_, lang, rawCode) => {
       const l = String(lang || '').toLowerCase();
+      const escapedCode = escapeHtml(rawCode);
+      let blockHtml = `<pre><code>${escapedCode}</code></pre>`;
       if (l === 'html' || l === 'htm' || l === 'svg') {
-        const rawCode = code
-          .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
-          .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
         const idx = _liveCanvasSnippets.push(rawCode) - 1;
-        return `<div class="code-canvas-bar"><span>⚡ ${l.toUpperCase()} 交互画布代码</span><button type="button" class="ghost-btn primary" data-canvas-idx="${idx}" style="padding:2px 9px;font-size:11px;">▶ 在 Live Canvas 运行预览</button></div><pre><code>${code}</code></pre>`;
+        blockHtml = `<div class="code-canvas-bar"><span>⚡ ${l.toUpperCase()} 交互画布代码</span><button type="button" class="ghost-btn primary" data-canvas-idx="${idx}" style="padding:2px 9px;font-size:11px;">▶ 在 Live Canvas 运行预览</button></div>${blockHtml}`;
       }
-      return `<pre><code>${code}</code></pre>`;
+      const token = `@@KANADE_CODE_BLOCK_${codePlaceholders.length}@@`;
+      codePlaceholders.push(blockHtml);
+      return `\n${token}\n`;
     });
-    // Inline code
-    html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
-    // Legacy system-explanatory headings -> quiet editorial eyebrow tags (never giant body titles)
-    html = html.replace(
-      /^#{1,4} (?:⚗️\s*|💬\s*|🔬\s*)?(提纯交付方案|本地蒸馏提纯交付|本地蒸馏提纯|本地确定性降级交付|蜂群交叉验证要点|共享黑板讨论汇总(?:（[^）]*）)?|对抗挑刺文本梯度)\s*$/gm,
-      '<div class="slide-meta-eyebrow">$1</div>'
-    );
-    // Headings
-    html = html.replace(/^#### (.+)$/gm, '<h4>$1</h4>');
-    html = html.replace(/^### (.+)$/gm, '<h3>$1</h3>');
-    // Blockquotes
-    html = html.replace(/^&gt; (.+)$/gm, '<blockquote>$1</blockquote>');
-    // Bold
-    html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-    // Horizontal rule
-    html = html.replace(/^---$/gm, '<hr />');
-    // Lists
-    html = html.replace(/^- (.+)$/gm, '<li>$1</li>');
-    html = html.replace(/(<li>[\s\S]*?<\/li>)/g, '<ul>$1</ul>').replace(/<\/ul>\s*<ul>/g, '');
-    // Paragraphs
-    html = html.split('\n\n').map(block => {
-      if (/^<(h3|h4|ul|pre|blockquote|hr|div class="(code-canvas-bar|slide-meta-eyebrow)")/.test(block.trim())) return block;
-      return `<p>${block.replace(/\n/g, '<br />')}</p>`;
-    }).join('');
-    return html;
+
+    function renderInline(rawLine) {
+      let s = escapeHtml(rawLine || '');
+      const inlineCodes = [];
+      s = s.replace(/`([^`\n]+)`/g, (_, code) => {
+        const tk = `@@KANADE_ICODE_${inlineCodes.length}@@`;
+        inlineCodes.push(`<code>${code}</code>`);
+        return tk;
+      });
+      // Safe links [label](https://...)
+      s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+      // Bold, italic, strikethrough
+      s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+      s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+      s = s.replace(/(^|[^\*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
+      for (let i = 0; i < inlineCodes.length; i++) {
+        s = s.replace(`@@KANADE_ICODE_${i}@@`, inlineCodes[i]);
+      }
+      return s;
+    }
+
+    function splitTableRow(line) {
+      let t = line.trim();
+      if (t.startsWith('|')) t = t.slice(1);
+      if (t.endsWith('|')) t = t.slice(0, -1);
+      return t.split('|').map(c => c.trim());
+    }
+
+    function isTableSeparator(line) {
+      const cells = splitTableRow(line);
+      return cells.length >= 2 && cells.every(c => /^:?-{3,}:?$/.test(c));
+    }
+
+    const legacyEyebrowRe = /^#{1,4}\s+(?:⚗️\s*|💬\s*|🔬\s*)?(提纯交付方案|本地蒸馏提纯交付|本地蒸馏提纯|本地确定性降级交付|蜂群交叉验证要点|共享黑板讨论汇总(?:（[^）]*）)?|对抗挑刺文本梯度)\s*$/;
+
+    const lines = withCodeTokens.split('\n');
+    const out = [];
+    let i = 0;
+
+    while (i < lines.length) {
+      const line = lines[i];
+      const trimmed = line.trim();
+
+      if (!trimmed) {
+        i++;
+        continue;
+      }
+
+      // Code block placeholder
+      const codeMatch = trimmed.match(/^@@KANADE_CODE_BLOCK_(\d+)@@$/);
+      if (codeMatch) {
+        out.push(codePlaceholders[Number(codeMatch[1])] || '');
+        i++;
+        continue;
+      }
+
+      // Legacy system-explanatory headings -> quiet editorial eyebrow tags
+      const eyebrowMatch = trimmed.match(legacyEyebrowRe);
+      if (eyebrowMatch) {
+        out.push(`<div class="slide-meta-eyebrow">${escapeHtml(eyebrowMatch[1])}</div>`);
+        i++;
+        continue;
+      }
+
+      // Headings (# through ######)
+      const hMatch = trimmed.match(/^(#{1,6})\s+(.+)$/);
+      if (hMatch) {
+        const lvl = Math.min(5, hMatch[1].length);
+        out.push(`<h${lvl}>${renderInline(hMatch[2])}</h${lvl}>`);
+        i++;
+        continue;
+      }
+
+      // Horizontal rule
+      if (/^(?:---|\*\*\*|___)$/.test(trimmed)) {
+        out.push('<hr />');
+        i++;
+        continue;
+      }
+
+      // GFM Table: header row containing '|' followed by separator row
+      if (trimmed.includes('|') && i + 1 < lines.length && isTableSeparator(lines[i + 1])) {
+        const headers = splitTableRow(line);
+        const sepCells = splitTableRow(lines[i + 1]);
+        const aligns = sepCells.map(c => {
+          if (c.startsWith(':') && c.endsWith(':')) return 'center';
+          if (c.endsWith(':')) return 'right';
+          return 'left';
+        });
+        i += 2;
+        const rows = [];
+        while (i < lines.length) {
+          const rTrim = lines[i].trim();
+          if (!rTrim || !rTrim.includes('|') || /^@@KANADE_CODE_BLOCK_\d+@@$/.test(rTrim)) break;
+          rows.push(splitTableRow(lines[i]));
+          i++;
+        }
+        const thead = `<thead><tr>${headers.map((h, idx) => `<th style="text-align:${aligns[idx] || 'left'}">${renderInline(h)}</th>`).join('')}</tr></thead>`;
+        const tbody = `<tbody>${rows.map(r => `<tr>${headers.map((_, idx) => `<td style="text-align:${aligns[idx] || 'left'}">${renderInline(r[idx] || '')}</td>`).join('')}</tr>`).join('')}</tbody>`;
+        out.push(`<div class="md-table-wrap"><table class="md-table">${thead}${tbody}</table></div>`);
+        continue;
+      }
+
+      // Blockquote
+      if (/^>\s?/.test(trimmed)) {
+        const bqLines = [];
+        while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+          bqLines.push(renderInline(lines[i].trim().replace(/^>\s?/, '')));
+          i++;
+        }
+        out.push(`<blockquote>${bqLines.join('<br />')}</blockquote>`);
+        continue;
+      }
+
+      // Unordered / Task list
+      if (/^[-*+]\s+/.test(trimmed)) {
+        const items = [];
+        while (i < lines.length && /^[-*+]\s+/.test(lines[i].trim())) {
+          const body = lines[i].trim().replace(/^[-*+]\s+/, '');
+          const taskM = body.match(/^\[([ xX])\]\s+(.*)$/);
+          if (taskM) {
+            const checked = taskM[1].toLowerCase() === 'x' ? 'checked' : '';
+            items.push(`<li class="md-task"><input type="checkbox" ${checked} disabled /><span>${renderInline(taskM[2])}</span></li>`);
+          } else {
+            items.push(`<li>${renderInline(body)}</li>`);
+          }
+          i++;
+        }
+        out.push(`<ul>${items.join('')}</ul>`);
+        continue;
+      }
+
+      // Ordered list
+      if (/^\d+\.\s+/.test(trimmed)) {
+        const items = [];
+        while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+          const body = lines[i].trim().replace(/^\d+\.\s+/, '');
+          items.push(`<li>${renderInline(body)}</li>`);
+          i++;
+        }
+        out.push(`<ol>${items.join('')}</ol>`);
+        continue;
+      }
+
+      // Normal paragraph (group contiguous plain lines until blank or next block starter)
+      const pLines = [];
+      while (i < lines.length) {
+        const cur = lines[i];
+        const ct = cur.trim();
+        if (
+          !ct ||
+          /^@@KANADE_CODE_BLOCK_\d+@@$/.test(ct) ||
+          /^#{1,6}\s+/.test(ct) ||
+          /^(?:---|\*\*\*|___)$/.test(ct) ||
+          /^>\s?/.test(ct) ||
+          /^[-*+]\s+/.test(ct) ||
+          /^\d+\.\s+/.test(ct) ||
+          (ct.includes('|') && i + 1 < lines.length && isTableSeparator(lines[i + 1]))
+        ) {
+          break;
+        }
+        pLines.push(renderInline(cur));
+        i++;
+      }
+      if (pLines.length) {
+        out.push(`<p>${pLines.join('<br />')}</p>`);
+      }
+    }
+
+    return out.join('');
   }
 
   async function api(path, opts = {}) {
@@ -5865,12 +6073,20 @@
         const sel = document.getElementById('popSwapSelect');
         const targetId = (sel && sel.value) ? sel.value : 'cf_astra';
         const targetLabel = _nodeDisplayLabel(targetId);
-        await createHumanProposal(
-          `将 ${nid} 替换为 ${targetLabel} (${targetId})`,
-          `由人类在突触图谱中发起模型替换提案`,
-          { replace_node: { from: nid, to: targetId } }
-        );
-        pop.classList.remove('show');
+        try {
+          const res = await api('/api/nodes/swap', {
+            method: 'POST',
+            body: JSON.stringify({ from_node: nid, to_node: targetId }),
+          });
+          if (res.settings) state.settings = res.settings;
+          if (res.rules) state.rules = res.rules;
+          pop.classList.remove('show');
+          renderSynapseGraph();
+          renderSettingsModal();
+          showToast(`✅ 已立即将 ${_nodeDisplayLabel(nid)} 替换为 ${targetLabel} (${targetId})，下一轮立刻生效`);
+        } catch (err) {
+          showToast('替换节点失败: ' + err.message);
+        }
       };
     }
   }

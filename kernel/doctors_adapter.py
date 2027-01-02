@@ -1228,7 +1228,7 @@ class DoctorsAdapter:
         )
         effective_temp = round(max(0.0, min(1.5, float(temperature))), 2) if temperature is not None else 0.4
         effective_read_timeout = float(timeout or DEFAULT_CLOUD_TIMEOUT_SEC)
-        http_timeout = httpx.Timeout(connect=15.0, read=effective_read_timeout, write=30.0, pool=15.0)
+        http_timeout = httpx.Timeout(connect=45.0, read=effective_read_timeout, write=60.0, pool=30.0)
         omit_temp = model_disallows_temperature(spec.model_id, spec.id)
         payload: Dict[str, Any] = {
             "model": spec.model_id,
@@ -1406,7 +1406,10 @@ class DoctorsAdapter:
                 )
         except httpx.TimeoutException as exc:
             lat = int((time.perf_counter() - t0) * 1000)
-            err_detail = f"TimeoutException (>{effective_read_timeout:.0f}s): {exc}"
+            if isinstance(exc, httpx.ConnectTimeout):
+                err_detail = f"网络/代理连接超时 (ConnectTimeout >45s，非模型思考超时): {exc}"
+            else:
+                err_detail = f"模型响应超时 ({type(exc).__name__} >{effective_read_timeout:.0f}s): {exc}"
             logger.warning("Cloud node %s timeout: %s", spec.id, err_detail)
             try:
                 from kernel.brain_topology import record_node_health
@@ -1448,7 +1451,7 @@ class DoctorsAdapter:
         """Build httpx.AsyncClient kwargs with trust_env=True, explicit read timeout, and optional proxy."""
         read_t = float(timeout or DEFAULT_CLOUD_TIMEOUT_SEC)
         kw: Dict[str, Any] = {
-            "timeout": httpx.Timeout(connect=15.0, read=read_t, write=30.0, pool=15.0),
+            "timeout": httpx.Timeout(connect=45.0, read=read_t, write=60.0, pool=30.0),
             "trust_env": True,
         }
         proxy_url = str(getattr(settings, "vertex_proxy_url", "") or "").strip()
@@ -1790,9 +1793,12 @@ class DoctorsAdapter:
                     finish_reason=finish_reason,
                     truncated=is_truncated,
                 )
-        except httpx.TimeoutException:
+        except httpx.TimeoutException as exc:
             lat = int((time.perf_counter() - t0) * 1000)
-            err_msg = f"Vertex AI 节点超时 (>{timeout:.0f}s, {model_id})"
+            if isinstance(exc, httpx.ConnectTimeout):
+                err_msg = f"Vertex AI 网络/代理连接超时 (ConnectTimeout >45s，请检查代理，{model_id})"
+            else:
+                err_msg = f"Vertex AI 模型响应超时 ({type(exc).__name__} >{timeout:.0f}s, {model_id})"
             try:
                 from kernel.brain_topology import record_node_health
                 record_node_health(spec.id, ok=False, latency_ms=lat, error=err_msg)

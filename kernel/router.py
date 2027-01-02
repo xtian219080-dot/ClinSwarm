@@ -1346,6 +1346,12 @@ class SwarmRouter:
                     prim = "BLIND_PARALLEL"
                     pmode = "isolated"
                 step_nodes = list(step.get("nodes") or active_cloud_nodes or available_local_nodes or [conductor_node_id])
+                node_replacements = rules.get("node_replacements") if isinstance(rules.get("node_replacements"), dict) else {}
+                if node_replacements and not local_only_locked:
+                    step_nodes = [
+                        str(node_replacements.get(n) or n)
+                        for n in step_nodes
+                    ]
                 if prim in ("BLIND_PARALLEL", "DISCUSSION_PARALLEL"):
                     max_par = 4 if brain_topo.get("topology_mode") == "council" else 2
                     step_nodes = sanitize_parallel_layer_nodes(step_nodes, max_nodes=max_par, max_local=1)

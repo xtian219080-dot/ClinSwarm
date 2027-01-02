@@ -157,6 +157,10 @@ def _apply_patch_preview(current_rules: Dict[str, Any], patch: Dict[str, Any]) -
             if new_n not in nodes:
                 nodes.append(new_n)
             candidate["routing"]["default_swarm_nodes"] = list(dict.fromkeys(nodes))
+            repl = dict(candidate.get("node_replacements") or {})
+            repl.pop(new_n, None)
+            repl[old_n] = new_n
+            candidate["node_replacements"] = repl
     if "physician_order" in patch and patch["physician_order"]:
         orders = candidate.setdefault("physician_orders", [])
         orders.append(
