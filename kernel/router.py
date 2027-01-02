@@ -1578,6 +1578,16 @@ class SwarmRouter:
                                 "ts": round(time.time(), 2),
                             }
                         )
+                    elif getattr(res, "truncated", False) or str(getattr(res, "finish_reason", "")).lower() in ("length", "max_tokens", "max_output_tokens"):
+                        turn_dish.ecg_trace.append(
+                            {
+                                "event": "truncated",
+                                "track": "main",
+                                "text": f"⚠️ 节点 {res.node_id} 已触及 max_tokens 上限被截断（finish_reason={getattr(res, 'finish_reason', 'length')}）",
+                                "concentration": 0.55,
+                                "ts": round(time.time(), 2),
+                            }
+                        )
                     if prim not in ("MINIONS_FUNNEL", "LOCAL_DISTILL"):
                         # Deduplicate by node_id so the same node's verification is never appended twice
                         existing_idx = next((i for i, prev in enumerate(cloud_results) if prev.node_id == res.node_id), None)

@@ -2482,7 +2482,7 @@ async def api_symphony_execute(symphony_id: str) -> Dict[str, Any]:
             prompt=prompt_text,
             system_prompt="你是 Kanade 交响工程乐团成员，请严格遵守共享契约，直接输出干净、可交付的专业成果。",
             settings=s,
-            max_tokens=2048,
+            max_tokens=8192,
         )
         return res.content if res.ok else f"[{node_id} 暂未响应: {res.error}]"
 

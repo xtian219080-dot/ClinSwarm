@@ -487,3 +487,66 @@ def test_failover_order_parsing():
     assert "cf_opus" in d["prefer_nodes"]
 
 
+def test_safe_cloud_max_tokens_and_length_truncation_visibility(monkeypatch):
+    import httpx
+    from kernel.doctors_adapter import DoctorsAdapter, resolve_safe_cloud_max_tokens
+    from kernel.registry import ComputeNodeSpec
+
+    # DeepSeek / Kimi / MiMo / MiniMax strictly <= 8192 to prevent HTTP 400
+    assert resolve_safe_cloud_max_tokens("deepseek", "deepseek-chat") == 8192
+    assert resolve_safe_cloud_max_tokens("deepseek", "deepseek-chat", requested=16384) == 8192
+    assert resolve_safe_cloud_max_tokens("kimi", "moonshot-v1-8k") == 8192
+    # Mistral / Claude / GPT flagships support 16384
+    assert resolve_safe_cloud_max_tokens("mistral", "mistral-large-latest") == 16384
+    assert resolve_safe_cloud_max_tokens("cf_opus", "claude-opus-5-6") == 16384
+    assert resolve_safe_cloud_max_tokens("cf_astra", "gpt-6.3") == 16384
+
+    # finish_reason == "length" surfaces explicit truncation notice while keeping ok=True
+    class _TruncResp:
+        status_code = 200
+        text = '{"choices":[{"message":{"role":"assistant","content":"<html>partial..."},"finish_reason":"length"}]}'
+
+        def json(self):
+            return json.loads(self.text)
+
+    class _FakeClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, *a, **kw):
+            return _TruncResp()
+
+    monkeypatch.setattr(httpx, "AsyncClient", _FakeClient)
+    monkeypatch.setenv("TEST_MISTRAL_KEY", "sk-test")
+    spec = ComputeNodeSpec(
+        id="mistral",
+        display_name="Mistral",
+        provider_type="openai_compat",
+        model_id="mistral-large-latest",
+        base_url="https://api.mistral.ai/v1",
+        api_key_env="TEST_MISTRAL_KEY",
+    )
+    adapter = DoctorsAdapter()
+    res = asyncio.run(
+        adapter._call_openai_compat(
+            spec=spec,
+            prompt="生成完整 HTML",
+            system_prompt="sys",
+            timeout=10.0,
+            history_messages=None,
+            images=None,
+        )
+    )
+    assert res.ok is True
+    assert res.truncated is True
+    assert res.finish_reason == "length"
+    assert "已触及 max_tokens" in (res.error or "")
+
+
+

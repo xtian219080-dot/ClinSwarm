@@ -52,6 +52,31 @@ VERTEX_TOKEN_TTL_SEC = 50 * 60  # 50-minute in-memory Bearer token cache
 VERTEX_ANTHROPIC_VERSION = "vertex-2023-10-16"
 DEFAULT_CLOUD_MAX_TOKENS = 16384
 DEFAULT_CLOUD_TIMEOUT_SEC = 120.0
+SAFE_8K_CLOUD_PATTERNS = (
+    "deepseek",
+    "mimo",
+    "kimi",
+    "moonshot",
+    "minimax",
+)
+
+
+def resolve_safe_cloud_max_tokens(
+    node_id: str = "",
+    model_id: str = "",
+    requested: Optional[int] = None,
+) -> int:
+    """Resolve a safe high cloud `max_tokens` that avoids truncation AND prevents HTTP 400.
+
+    - DeepSeek / MiMo / Kimi / MiniMax: default 8192, hard-capped at <= 8192 (DeepSeek rejects > 8192 with HTTP 400).
+    - Mistral / Claude / GPT / Gemini flagships: default 16384 (with automatic 8192 retry on gateway 400/422).
+    """
+    key = f"{node_id or ''} {model_id or ''}".lower()
+    is_8k_family = any(p in key for p in SAFE_8K_CLOUD_PATTERNS)
+    cap = 8192 if is_8k_family else DEFAULT_CLOUD_MAX_TOKENS
+    if requested is not None and int(requested) > 0:
+        return min(int(requested), cap)
+    return cap
 
 # Runtime cache of model_id / node_id pairs discovered to reject `temperature` (e.g. HTTP 400 code 7003)
 _NO_TEMPERATURE_MODELS: set[str] = set()
@@ -401,6 +426,8 @@ class NodeCallResult:
     error: Optional[str] = None
     tokens_est: int = 0
     model_used: Optional[str] = None
+    finish_reason: str = ""
+    truncated: bool = False
 
 
 class DoctorsAdapter:
@@ -978,10 +1005,10 @@ class DoctorsAdapter:
 
         spec = get_node_spec(node_id)
         t0 = time.perf_counter()
-        effective_max_tokens = (
-            int(max_tokens)
-            if (max_tokens is not None and int(max_tokens) > 0)
-            else DEFAULT_CLOUD_MAX_TOKENS
+        effective_max_tokens = resolve_safe_cloud_max_tokens(
+            node_id=node_id,
+            model_id=spec.model_id if spec else "",
+            requested=max_tokens,
         )
         if timeout_sec is not None:
             timeout = float(timeout_sec)
@@ -1020,6 +1047,32 @@ class DoctorsAdapter:
                 max_tokens=effective_max_tokens,
                 temperature=temperature,
             )
+
+        # Path 1.5: For doctors_py nodes (e.g. Mistral/DeepSeek/Kimi) with direct OpenAI-compat URL & API key,
+        # if local `doctors.py:call_doctor` does NOT accept `max_tokens` (risking small hardcoded truncation),
+        # call `_call_openai_compat` directly so safe 8192/16384 max_tokens & finish_reason=="length" work natively.
+        if spec and spec.provider_type == "doctors_py" and spec.base_url and resolve_api_key(spec.api_key_env):
+            doctors_accepts_max_tokens = False
+            if self.doctors_available and self._call_doctor_fn is not None:
+                try:
+                    sig = inspect.signature(self._call_doctor_fn)
+                    doctors_accepts_max_tokens = (
+                        "max_tokens" in sig.parameters
+                        or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+                    )
+                except Exception:
+                    doctors_accepts_max_tokens = False
+            if not doctors_accepts_max_tokens:
+                return await self._call_openai_compat(
+                    spec,
+                    safe_prompt,
+                    safe_sys,
+                    timeout,
+                    history_messages=safe_history,
+                    images=images,
+                    max_tokens=effective_max_tokens,
+                    temperature=temperature,
+                )
 
         # Path 2: Local `doctors.py:call_doctor`
         if self.doctors_available and self._call_doctor_fn is not None:
@@ -1168,10 +1221,10 @@ class DoctorsAdapter:
         else:
             messages.append({"role": "user", "content": prompt})
 
-        effective_max_tokens = (
-            int(max_tokens)
-            if (max_tokens is not None and int(max_tokens) > 0)
-            else DEFAULT_CLOUD_MAX_TOKENS
+        effective_max_tokens = resolve_safe_cloud_max_tokens(
+            node_id=spec.id,
+            model_id=spec.model_id,
+            requested=max_tokens,
         )
         effective_temp = round(max(0.0, min(1.5, float(temperature))), 2) if temperature is not None else 0.4
         effective_read_timeout = float(timeout or DEFAULT_CLOUD_TIMEOUT_SEC)
@@ -1314,6 +1367,18 @@ class DoctorsAdapter:
                         error=err_detail,
                         model_used=spec.model_id,
                     )
+                choices = data.get("choices") if isinstance(data.get("choices"), list) else []
+                fr_raw = ""
+                if choices and isinstance(choices[0], dict):
+                    fr_raw = str(choices[0].get("finish_reason") or "")
+                if not fr_raw:
+                    fr_raw = str(data.get("stop_reason") or "")
+                is_truncated = fr_raw.strip().lower() in ("length", "max_tokens", "max_output_tokens")
+                trunc_warn: Optional[str] = None
+                if is_truncated:
+                    trunc_warn = f"⚠️ 已触及 max_tokens({effective_max_tokens}) 上限被截断 (finish_reason={fr_raw})"
+                    logger.warning("Cloud node %s output truncated: %s", spec.id, trunc_warn)
+
                 usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
                 tokens, cost = self._compute_usage_cost(
                     node_id=spec.id,
@@ -1324,7 +1389,7 @@ class DoctorsAdapter:
                 )
                 try:
                     from kernel.brain_topology import record_node_health
-                    record_node_health(spec.id, ok=True, latency_ms=latency)
+                    record_node_health(spec.id, ok=True, latency_ms=latency, error=trunc_warn)
                 except Exception:
                     pass
                 return NodeCallResult(
@@ -1333,8 +1398,11 @@ class DoctorsAdapter:
                     latency_ms=latency,
                     cost_cny=cost,
                     ok=True,
+                    error=trunc_warn,
                     tokens_est=tokens,
                     model_used=spec.model_id,
+                    finish_reason=fr_raw,
+                    truncated=is_truncated,
                 )
         except httpx.TimeoutException as exc:
             lat = int((time.perf_counter() - t0) * 1000)
@@ -1692,6 +1760,12 @@ class DoctorsAdapter:
                         model_used=model_id,
                     )
 
+                is_truncated = finish_reason.strip().lower() in ("length", "max_tokens", "max_output_tokens")
+                trunc_warn: Optional[str] = None
+                if is_truncated:
+                    trunc_warn = f"⚠️ 已触及 max_tokens 上限被截断 (finish_reason={finish_reason})"
+                    logger.warning("Vertex node %s output truncated: %s", spec.id, trunc_warn)
+
                 tokens, cost = self._compute_usage_cost(
                     node_id=spec.id,
                     usage=usage,
@@ -1701,7 +1775,7 @@ class DoctorsAdapter:
                 )
                 try:
                     from kernel.brain_topology import record_node_health
-                    record_node_health(spec.id, ok=True, latency_ms=latency)
+                    record_node_health(spec.id, ok=True, latency_ms=latency, error=trunc_warn)
                 except Exception:
                     pass
                 return NodeCallResult(
@@ -1710,8 +1784,11 @@ class DoctorsAdapter:
                     latency_ms=latency,
                     cost_cny=cost,
                     ok=True,
+                    error=trunc_warn,
                     tokens_est=tokens,
                     model_used=model_id,
+                    finish_reason=finish_reason,
+                    truncated=is_truncated,
                 )
         except httpx.TimeoutException:
             lat = int((time.perf_counter() - t0) * 1000)
