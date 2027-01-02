@@ -38,6 +38,7 @@ from kernel.pacemaker_rl import preview_pacemaker_rule_update
 from kernel.registry import find_nodes_by_role, list_registry_nodes
 
 ORDERS_PATH = DATA_DIR / "physician_orders.json"
+ORDERS_JSON_PATH = DATA_DIR / "orders.json"
 BRAIN_SPECIALIZATION_PATH = DATA_DIR / "brain_org_specialization.jsonl"
 
 OrderScope = Literal["standing", "session"]
@@ -58,10 +59,14 @@ _INTERNAL_JARGON_MAP = {
 
 
 def ensure_order_files() -> None:
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    ORDERS_PATH.parent.mkdir(parents=True, exist_ok=True)
     if not ORDERS_PATH.exists():
-        ORDERS_PATH.write_text("[]", encoding="utf-8")
+        if ORDERS_JSON_PATH.exists() and ORDERS_PATH.parent == ORDERS_JSON_PATH.parent:
+            ORDERS_PATH.write_text(ORDERS_JSON_PATH.read_text(encoding="utf-8"), encoding="utf-8")
+        else:
+            ORDERS_PATH.write_text("[]", encoding="utf-8")
     if not BRAIN_SPECIALIZATION_PATH.exists():
+        BRAIN_SPECIALIZATION_PATH.parent.mkdir(parents=True, exist_ok=True)
         BRAIN_SPECIALIZATION_PATH.write_text("", encoding="utf-8")
 
 
@@ -76,7 +81,14 @@ def _read_orders() -> List[Dict[str, Any]]:
 
 def _write_orders(items: List[Dict[str, Any]]) -> None:
     ensure_order_files()
-    ORDERS_PATH.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
+    serialized = json.dumps(items, ensure_ascii=False, indent=2)
+    ORDERS_PATH.write_text(serialized, encoding="utf-8")
+    # Mirror to canonical `orders.json` in the same data directory
+    try:
+        sibling = ORDERS_PATH.parent / "orders.json"
+        sibling.write_text(serialized, encoding="utf-8")
+    except Exception:
+        pass
 
 
 def parse_order_directives(text: str) -> Dict[str, Any]:
@@ -100,10 +112,18 @@ def parse_order_directives(text: str) -> Dict[str, Any]:
         "gemma4": "local_mlx",
         "gemma 4": "local_mlx",
         "本地大脑": "local_mlx",
+        "本地丘脑": "local_mlx",
         "本地模型": "local_mlx",
         "local_mlx": "local_mlx",
         "medgemma": "medgemma",
         "医学本地": "medgemma",
+        "cf_opus": "cf_opus",
+        "cloudflare opus": "cf_opus",
+        "opus 5.6": "cf_opus",
+        "cf_astra": "cf_astra",
+        "cloudflare gpt-6.3 astra": "cf_astra",
+        "gpt-6.3 astra": "cf_astra",
+        "astra": "cf_astra",
         "vertex_gemini": "vertex_gemini",
         "gemini-helium": "vertex_gemini",
         "gemini helium": "vertex_gemini",
@@ -133,7 +153,7 @@ def parse_order_directives(text: str) -> Dict[str, Any]:
 
     # Match longer aliases first to avoid partial collisions (e.g. "claude sonnet" before "sonnet")
     for alias, nid in sorted(alias_map.items(), key=lambda kv: len(kv[0]), reverse=True):
-        if nid not in known_nodes and nid not in ("local_mlx", "medgemma"):
+        if nid not in known_nodes and nid not in ("local_mlx", "medgemma", "cf_opus", "cf_astra"):
             continue
         avoid_pat = rf"(?:不用|别用|禁用|去掉|排除|不要用|跳过|避开|避让)\s*{re.escape(alias)}"
         if re.search(avoid_pat, low):
@@ -203,6 +223,74 @@ def parse_order_directives(text: str) -> Dict[str, Any]:
     }
 
 
+_CONFLICT_TOPIC_BUCKETS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
+    ("length", ("字以内", "字数", "不超过", "精简", "详细展开", "长文", "简短")),
+    ("language", ("用英文", "用中文", "双语", "全英文", "全中文", "英文回答", "中文回答")),
+    ("format", ("表格", "markdown", "json", "条列", "要点清单", "分点", "不要寒暄", "零寒暄")),
+    ("style", ("学术", "通俗", "严谨", "口语", "顶刊")),
+)
+
+
+def _orders_conflict(new_order: Dict[str, Any], old_order: Dict[str, Any]) -> bool:
+    """Detect whether a new user order conflicts with an existing active order in the same scope."""
+    if old_order.get("scope", "standing") != new_order.get("scope", "standing"):
+        return False
+    if new_order.get("scope") == "session":
+        if old_order.get("session_id") != new_order.get("session_id"):
+            return False
+    elif old_order.get("project_id", "global") != new_order.get("project_id", "global"):
+        return False
+
+    nd = new_order.get("directives") or {}
+    od = old_order.get("directives") or {}
+
+    # 1. Direct node polarity conflict (prefer <-> avoid on the same node)
+    new_pref = set(nd.get("prefer_nodes") or [])
+    new_avoid = set(nd.get("avoid_nodes") or [])
+    old_pref = set(od.get("prefer_nodes") or [])
+    old_avoid = set(od.get("avoid_nodes") or [])
+    if (new_pref & old_avoid) or (new_avoid & old_pref):
+        return True
+
+    # 2. Parallel mode conflict (discussion <-> isolated)
+    if nd.get("prefer_parallel_mode") and od.get("prefer_parallel_mode"):
+        if nd["prefer_parallel_mode"] != od["prefer_parallel_mode"]:
+            return True
+
+    # 3. Same format / length / language / style constraint bucket conflict
+    nt = str(new_order.get("content") or "").lower()
+    ot = str(old_order.get("content") or "").lower()
+    if nt == ot:
+        return True
+    for _bucket_name, kws in _CONFLICT_TOPIC_BUCKETS:
+        if any(k in nt for k in kws) and any(k in ot for k in kws):
+            return True
+    return False
+
+
+def _order_applies_to_bees(order_item: Dict[str, Any]) -> bool:
+    """Determine if an order carries content quality, formatting, length, tone, or professional redlines."""
+    content = str(order_item.get("content") or "").strip()
+    low = content.lower()
+    quality_cues = (
+        "格式", "字数", "字以内", "不要寒暄", "零寒暄", "表格", "引用", "出处", "语言",
+        "中文", "英文", "严谨", "顶刊", "禁忌", "统计", "fpr", "ppv", "不编造", "严禁",
+        "必须", "不要", "始终", "优先展示", "代码", "完整", "可运行", "安全", "临床",
+    )
+    if any(k in low for k in quality_cues):
+        return True
+    # Also include general behavioral orders unless they are strictly pure node-routing directives
+    d = order_item.get("directives") or {}
+    is_pure_routing = bool(
+        d.get("prefer_nodes")
+        or d.get("avoid_nodes")
+        or d.get("prefer_parallel_mode")
+        or d.get("require_local_distill")
+        or d.get("prefer_local_for_simple")
+    )
+    return not is_pure_routing
+
+
 def issue_physician_order(
     *,
     content: str,
@@ -213,7 +301,7 @@ def issue_physician_order(
     source: str = "direct_physician",
     consultation_context: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Issue a physician order with IMMEDIATE effect (zero self-approval friction)."""
+    """Issue a human order with IMMEDIATE top-pinned effect and silent supersede-on-conflict (zero popups)."""
     clean = (content or "").strip()
     if not clean:
         raise ValueError("医嘱内容不能为空")
@@ -226,6 +314,7 @@ def issue_physician_order(
             if v is not None:
                 directives[k] = v
 
+    now = time.time()
     order = {
         "id": f"ord-{uuid.uuid4().hex[:8]}",
         "content": clean[:1000],
@@ -236,15 +325,28 @@ def issue_physician_order(
         "active": True,
         "status": "active",
         "source": source,
-        "created_at": time.time(),
+        "created_at": now,
         "stopped_at": None,
+        "superseded_ids": [],
     }
 
     items = _read_orders()
+    superseded_ids: List[str] = []
+    for old in items:
+        is_old_active = bool(old.get("active", True)) and old.get("status", "active") not in ("stopped", "superseded")
+        if not is_old_active:
+            continue
+        if _orders_conflict(order, old):
+            old["active"] = False
+            old["status"] = "superseded"
+            old["superseded_by"] = order["id"]
+            old["stopped_at"] = now
+            superseded_ids.append(str(old.get("id") or ""))
+
+    order["superseded_ids"] = superseded_ids
     items.insert(0, order)
     _write_orders(items[:100])
 
-    # Harvest into model-agnostic brain specialization dataset for future LoRA training
     record_brain_specialization_sample(
         user_intent=clean,
         final_order=order,
@@ -264,7 +366,7 @@ def list_physician_orders(
     sid_filter_supplied = session_id is not None
     sid = (session_id or "").strip()
     for it in items:
-        is_active = bool(it.get("active", True)) and it.get("status", "active") != "stopped"
+        is_active = bool(it.get("active", True)) and it.get("status", "active") not in ("stopped", "superseded")
         if active_only and not is_active:
             continue
         scope = it.get("scope", "standing")
@@ -355,6 +457,35 @@ def merge_active_order_directives(
         lines.append(f"- [{tag}] {it.get('content', '')}")
     block = "【主治医师生效医嘱（最高优先级遵循）】\n" + "\n".join(lines)
     return active, merged, block
+
+
+def build_dual_layer_orders_injection(
+    project_id: str = "global",
+    session_id: Optional[str] = None,
+) -> Tuple[List[Dict[str, Any]], Dict[str, Any], str, str]:
+    """Dual-layer top-pinned human order injection:
+    - `thalamus_orders_block`: ALL active orders pinned at top of local thalamus prompt (routing/linking).
+    - `bee_orders_block`: active content-quality, formatting, length, & professional redline orders
+      pinned at top of EVERY awakened cloud/local bee's System Prompt.
+    """
+    active, merged, thalamus_block = merge_active_order_directives(
+        project_id=project_id,
+        session_id=session_id,
+    )
+    if not active:
+        return [], merged, "", ""
+
+    bee_lines: List[str] = []
+    for it in active[:10]:
+        if _order_applies_to_bees(it):
+            tag = "临时红线" if it.get("scope") == "session" else "最高医嘱"
+            bee_lines.append(f"- [{tag}] {it.get('content', '')}")
+    bee_block = (
+        "【人类最高主权医嘱（内容质量 / 格式 / 专业红线 · 严禁违背或稀释）】\n" + "\n".join(bee_lines)
+        if bee_lines
+        else ""
+    )
+    return active, merged, thalamus_block, bee_block
 
 
 def build_local_ward_status_summary(project_id: str = "global", session_id: Optional[str] = None) -> Dict[str, Any]:

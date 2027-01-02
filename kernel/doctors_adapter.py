@@ -615,6 +615,7 @@ class DoctorsAdapter:
         node_id: str = "local_mlx",
         history_messages: Optional[List[Dict[str, str]]] = None,
         images: Optional[List[Dict[str, str]]] = None,
+        temperature: Optional[float] = None,
     ) -> NodeCallResult:
         t0 = time.perf_counter()
         spec = get_node_spec(node_id) or get_node_spec("local_mlx")
@@ -677,10 +678,11 @@ class DoctorsAdapter:
             messages = base_messages + [{"role": "user", "content": prompt}]
 
         effective_max_tokens = max(64, min(int(max_tokens or 768), 1024))
+        effective_temp = round(max(0.0, min(1.5, float(temperature))), 2) if temperature is not None else 0.3
         payload: Dict[str, Any] = {
             "model": active_model,
             "messages": messages,
-            "temperature": 0.3,
+            "temperature": effective_temp,
             "max_tokens": effective_max_tokens,
             "chat_template_kwargs": {"enable_thinking": False},
         }
@@ -790,6 +792,7 @@ class DoctorsAdapter:
         images: Optional[List[Dict[str, str]]] = None,
         documents: Optional[List[Dict[str, str]]] = None,
         max_tokens: Optional[int] = None,
+        temperature: Optional[float] = None,
     ) -> NodeCallResult:
         """Dispatch to cloud model via `vertex_ai`, `openai_compat`, or `doctors.py:call_doctor` with strict BBB check."""
         # Hard BBB enforcement right before leaving the process
@@ -839,6 +842,7 @@ class DoctorsAdapter:
                 images=images,
                 documents=documents,
                 max_tokens=effective_max_tokens,
+                temperature=temperature,
             )
 
         # Path 1: Custom OpenAI-compatible provider registered in models_registry.json
@@ -851,6 +855,7 @@ class DoctorsAdapter:
                 history_messages=safe_history,
                 images=images,
                 max_tokens=effective_max_tokens,
+                temperature=temperature,
             )
 
         # Path 2: Local `doctors.py:call_doctor`
@@ -966,6 +971,7 @@ class DoctorsAdapter:
         history_messages: Optional[List[Dict[str, str]]] = None,
         images: Optional[List[Dict[str, str]]] = None,
         max_tokens: Optional[int] = None,
+        temperature: Optional[float] = None,
     ) -> NodeCallResult:
         t0 = time.perf_counter()
         api_key = resolve_api_key(spec.api_key_env)
@@ -1004,12 +1010,13 @@ class DoctorsAdapter:
             if (max_tokens is not None and int(max_tokens) > 0)
             else DEFAULT_CLOUD_MAX_TOKENS
         )
+        effective_temp = round(max(0.0, min(1.5, float(temperature))), 2) if temperature is not None else 0.4
         effective_read_timeout = float(timeout or DEFAULT_CLOUD_TIMEOUT_SEC)
         http_timeout = httpx.Timeout(connect=15.0, read=effective_read_timeout, write=30.0, pool=15.0)
         payload: Dict[str, Any] = {
             "model": spec.model_id,
             "messages": messages,
-            "temperature": 0.4,
+            "temperature": effective_temp,
             "max_tokens": effective_max_tokens,
         }
 
@@ -1158,6 +1165,7 @@ class DoctorsAdapter:
         history_messages: Optional[List[Dict[str, str]]] = None,
         media: Optional[List[Tuple[str, str]]] = None,
         max_tokens: Optional[int] = None,
+        temperature: Optional[float] = None,
     ) -> Dict[str, Any]:
         """Build Vertex AI Gemini `generateContent` JSON request body."""
         contents: List[Dict[str, Any]] = []
@@ -1175,8 +1183,9 @@ class DoctorsAdapter:
         # Ensure thinking-enabled Gemini models (e.g. gemini-helium) always have >=512 tokens
         # and default to 16384 for untruncated long-form / HTML outputs.
         out_tokens = max(512, int(max_tokens)) if (max_tokens is not None and max_tokens > 0) else DEFAULT_CLOUD_MAX_TOKENS
+        eff_temp = round(max(0.0, min(1.5, float(temperature))), 2) if temperature is not None else 0.4
         gen_cfg: Dict[str, Any] = {
-            "temperature": 0.4,
+            "temperature": eff_temp,
             "maxOutputTokens": out_tokens,
         }
 
@@ -1227,6 +1236,7 @@ class DoctorsAdapter:
         media: Optional[List[Tuple[str, str]]] = None,
         max_tokens: Optional[int] = None,
         include_pdf_docs: bool = True,
+        temperature: Optional[float] = None,
     ) -> Dict[str, Any]:
         """Build Vertex AI Anthropic Claude `rawPredict` JSON request body."""
         messages: List[Dict[str, Any]] = []
@@ -1255,10 +1265,11 @@ class DoctorsAdapter:
         blocks.append({"type": "text", "text": prompt})
         messages.append({"role": "user", "content": blocks if len(blocks) > 1 else prompt})
 
+        eff_temp = round(max(0.0, min(1.0, float(temperature))), 2) if temperature is not None else 0.4
         body: Dict[str, Any] = {
             "anthropic_version": VERTEX_ANTHROPIC_VERSION,
             "max_tokens": max(256, int(max_tokens or DEFAULT_CLOUD_MAX_TOKENS)),
-            "temperature": 0.4,
+            "temperature": eff_temp,
             "messages": messages,
         }
         if system_prompt and system_prompt.strip():
@@ -1298,6 +1309,7 @@ class DoctorsAdapter:
         images: Optional[List[Dict[str, str]]] = None,
         documents: Optional[List[Dict[str, str]]] = None,
         max_tokens: Optional[int] = None,
+        temperature: Optional[float] = None,
     ) -> NodeCallResult:
         """Direct httpx caller for Google Vertex AI (Gemini generateContent & Claude rawPredict)."""
         t0 = time.perf_counter()
@@ -1336,6 +1348,7 @@ class DoctorsAdapter:
                 history_messages=history_messages,
                 media=media,
                 max_tokens=max_tokens,
+                temperature=temperature,
             )
             payload.pop("model", None)
         else:
@@ -1345,6 +1358,7 @@ class DoctorsAdapter:
                 history_messages=history_messages,
                 media=media,
                 max_tokens=max_tokens,
+                temperature=temperature,
             )
 
         client_kwargs = self._build_vertex_httpx_kwargs(timeout=timeout, settings=settings)

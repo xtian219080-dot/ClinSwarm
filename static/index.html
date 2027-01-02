@@ -1703,6 +1703,304 @@
     text-align: center;
   }
   .brain-path-banner.show { display: block; }
+  .synaptic-ecg-popover {
+    position: fixed;
+    top: 58px;
+    left: 50%;
+    transform: translateX(-50%) translateY(-6px);
+    width: min(560px, calc(100vw - 32px));
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.34);
+    backdrop-filter: blur(18px);
+    padding: 12px 14px;
+    z-index: 980;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.18s ease, transform 0.18s ease;
+  }
+  .synaptic-ecg-popover.open {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateX(-50%) translateY(0);
+  }
+  .synaptic-ecg-lines {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    margin-top: 8px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11.5px;
+    color: var(--text-soft);
+  }
+  .synaptic-ecg-line {
+    padding: 5px 8px;
+    border-radius: 8px;
+    background: var(--bg-pill);
+    border: 1px solid var(--border);
+    line-height: 1.45;
+  }
+  .slow-pool-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .slow-pool-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--bg-pill);
+    color: var(--text-soft);
+    font-size: 11.5px;
+    cursor: pointer;
+    user-select: none;
+    transition: all 0.15s ease;
+  }
+  .slow-pool-chip.selected {
+    border-color: rgba(52, 211, 153, 0.55);
+    background: rgba(16, 185, 129, 0.14);
+    color: var(--text);
+    font-weight: 600;
+  }
+  .pool-tab-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin: 8px 0;
+  }
+  .pool-tab-pill {
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--bg-card);
+    color: var(--text-muted);
+    font-size: 11px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .pool-tab-pill.active {
+    border-color: rgba(56, 189, 248, 0.55);
+    background: rgba(56, 189, 248, 0.14);
+    color: var(--text);
+    font-weight: 600;
+  }
+  .synaptic-kv-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+    margin: 8px 0;
+  }
+  .synaptic-kv {
+    padding: 6px 8px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg-card);
+    text-align: center;
+  }
+  .synaptic-kv .k { font-size: 10.5px; color: var(--text-muted); }
+  .synaptic-kv .v { font-size: 13px; font-weight: 700; color: var(--emerald); margin-top: 2px; }
+
+  /* Rhythm Architect: Quiet like breathing, subtle shimmer on modulation */
+  .vital-rhythm-cluster {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    position: relative;
+  }
+  .rhythm-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background-color: #3E8E7E;
+    transition: background-color 300ms ease, box-shadow 300ms ease;
+    box-shadow: 0 0 6px rgba(62, 142, 126, 0.35);
+  }
+  .rhythm-micro-capsule {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    padding: 0 11px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--bg-pill);
+    color: var(--text-soft);
+    font-size: 11.5px;
+    cursor: pointer;
+    user-select: none;
+    transition: border-color 300ms ease, box-shadow 300ms ease, background 220ms ease;
+    position: relative;
+    white-space: nowrap;
+  }
+  .rhythm-micro-capsule:hover {
+    border-color: var(--border-strong);
+    color: var(--text);
+  }
+  .rhythm-cross-hint {
+    display: inline-block;
+    max-width: 0;
+    opacity: 0;
+    overflow: hidden;
+    color: var(--text-muted);
+    font-size: 11px;
+    transition: max-width 300ms ease, opacity 300ms ease, margin 300ms ease;
+    margin-left: 0;
+  }
+  .rhythm-micro-capsule.is-cross .rhythm-cross-hint {
+    max-width: 150px;
+    opacity: 0.82;
+    margin-left: 2px;
+  }
+  .rhythm-override-menu {
+    position: fixed;
+    top: 56px;
+    left: 50%;
+    transform: translateX(-50%) translateY(-6px);
+    min-width: 224px;
+    max-width: 290px;
+    padding: 8px;
+    border-radius: 14px;
+    border: 1px solid var(--border);
+    background: var(--bg-card);
+    backdrop-filter: blur(20px);
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.34);
+    z-index: 990;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 180ms ease, transform 180ms ease;
+  }
+  .rhythm-override-menu.open {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateX(-50%) translateY(0);
+  }
+  .rhythm-menu-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    padding: 7px 10px;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-soft);
+    font-size: 12px;
+    cursor: pointer;
+    text-align: left;
+    transition: background 150ms ease, border-color 150ms ease;
+  }
+  .rhythm-menu-item:hover {
+    background: var(--bg-pill);
+    color: var(--text);
+  }
+  .rhythm-menu-item.active {
+    border-color: var(--border-strong);
+    background: var(--bg-pill);
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  /* Restrained warm-amber slow breathing halo (NO harsh red badges, NO jumping) */
+  @keyframes rhythmAmberBreath {
+    0%, 100% {
+      border-color: rgba(200, 138, 75, 0.32);
+      box-shadow: 0 0 0 0 rgba(200, 138, 75, 0.0), 0 0 10px rgba(200, 138, 75, 0.14);
+    }
+    50% {
+      border-color: rgba(200, 138, 75, 0.72);
+      box-shadow: 0 0 0 3px rgba(200, 138, 75, 0.12), 0 0 18px rgba(200, 138, 75, 0.28);
+    }
+  }
+  .rhythm-amber-breath {
+    animation: rhythmAmberBreath 2.5s ease-in-out infinite;
+  }
+
+  /* Slide-out Frosted-Glass Rhythm Compose Card */
+  .rhythm-compose-card {
+    position: fixed;
+    top: 60px;
+    right: 22px;
+    width: min(370px, calc(100vw - 32px));
+    padding: 20px 22px;
+    border-radius: 16px;
+    border: 1px solid rgba(200, 138, 75, 0.34);
+    background: var(--bg-card);
+    backdrop-filter: blur(22px);
+    box-shadow: 0 22px 54px rgba(0, 0, 0, 0.38);
+    z-index: 995;
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(-10px);
+    transition: opacity 240ms ease, transform 240ms var(--spring);
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .rhythm-compose-card.open {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateY(0);
+  }
+  .rhythm-compose-insight {
+    font-size: 13px;
+    line-height: 1.7;
+    color: var(--text-soft);
+    letter-spacing: 0.01em;
+  }
+  .rhythm-compose-name-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 12px;
+    border-radius: 11px;
+    border: 1px solid var(--border);
+    background: var(--bg-pill);
+  }
+  .rhythm-compose-name-input {
+    flex: 1;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--text);
+    font-size: 13.5px;
+    font-weight: 600;
+  }
+  .rhythm-compose-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  .rhythm-pill-btn {
+    padding: 6px 14px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--bg-pill);
+    color: var(--text-soft);
+    font-size: 12px;
+    cursor: pointer;
+    transition: all 180ms ease;
+  }
+  .rhythm-pill-btn:hover {
+    border-color: var(--border-strong);
+    color: var(--text);
+  }
+  .rhythm-pill-btn.compose-primary {
+    border-color: rgba(200, 138, 75, 0.52);
+    background: rgba(200, 138, 75, 0.14);
+    color: var(--text);
+    font-weight: 600;
+  }
+  .rhythm-pill-btn.compose-primary:hover {
+    border-color: rgba(200, 138, 75, 0.80);
+    background: rgba(200, 138, 75, 0.22);
+  }
 </style>
 </head>
 <body>
@@ -1761,24 +2059,36 @@
       </div>
     </div>
 
-    <!-- Vital Pill (Docked ECG + ATP Fuse) -->
-    <div class="vital-pill" id="vitalPill" title="点击展开多导联电位视图">
-      <div class="vital-ecg-slot">
-        <canvas id="ecgMiniCanvas" width="224" height="56"></canvas>
-      </div>
-      <div class="vital-divider"></div>
-      <div class="atp-meter">
-        <div class="atp-text">
-          <span id="atpSpentLabel">¥0.000</span>
-          <span id="atpLimitLabel">/ ¥0.05</span>
+    <!-- Vital Pill + Quiet Rhythm Micro-Capsule (平时如呼吸，变调有微光) -->
+    <div class="vital-rhythm-cluster">
+      <div class="vital-pill" id="vitalPill" title="点击展开/收起「突触心电图」（卡片浓度升降、侧抑制与 help/veto 轨迹）">
+        <div class="vital-ecg-slot">
+          <canvas id="ecgMiniCanvas" width="224" height="56"></canvas>
         </div>
-        <div class="atp-track"><div class="atp-fill" id="atpFill"></div></div>
+        <div class="vital-divider"></div>
+        <div class="atp-meter">
+          <div class="atp-text">
+            <span id="atpSpentLabel">¥0.000</span>
+            <span id="atpLimitLabel">/ ¥0.50</span>
+          </div>
+          <div class="atp-track"><div class="atp-fill" id="atpFill"></div></div>
+        </div>
       </div>
+
+      <button class="rhythm-micro-capsule" id="rhythmMicroCapsule" type="button" title="当前节律（点击可一键切至其他节律并记入偏好）">
+        <span class="rhythm-dot" id="rhythmCapsuleDot"></span>
+        <span id="rhythmCapsuleLabel">工程节律</span>
+        <span class="rhythm-cross-hint" id="rhythmCrossHint"></span>
+      </button>
     </div>
 
     <div class="topbar-right">
-      <div class="topbar-status-group" role="group" aria-label="大脑与质粒状态">
-        <button class="topbar-status-btn" id="brainTopoBtn" type="button" title="配置动态拓扑基本大脑与双轨本地进化">
+      <div class="topbar-status-group" role="group" aria-label="突触蜂群与质粒状态">
+        <button class="topbar-status-btn" id="rhythmGlowBtn" type="button" style="display:none;" title="有一段新节律灵感等待谱曲（点击展开节律谱曲卡）">
+          <span class="rhythm-dot" id="rhythmGlowDot" style="background-color:#C88A4B;box-shadow:0 0 8px rgba(200,138,75,0.5);"></span>
+          <span class="btn-label">新节律</span>
+        </button>
+        <button class="topbar-status-btn" id="brainTopoBtn" type="button" title="配置突触蜂群代谢档位、丘脑中枢、外脑池与节律主权">
           <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="5" r="2.2"></circle>
             <circle cx="5.5" cy="17.5" r="2.2"></circle>
@@ -1787,7 +2097,7 @@
             <line x1="13.1" y1="7" x2="17.4" y2="15.5"></line>
             <line x1="7.7" y1="17.5" x2="16.3" y2="17.5"></line>
           </svg>
-          <span class="btn-label" id="brainModeBadge">动态大脑</span>
+          <span class="btn-label" id="brainModeBadge">突触蜂群</span>
         </button>
         <span class="seg-sep" aria-hidden="true"></span>
         <button class="topbar-status-btn plugin-pill" id="activePluginBadge" type="button" title="点击打开双轨质粒与插件工坊（质粒自动唤醒 · SkillRL）">
@@ -1804,6 +2114,43 @@
       </button>
     </div>
   </header>
+
+  <!-- Lightweight 1-Click Rhythm Override Dropdown -->
+  <div class="rhythm-override-menu" id="rhythmOverrideMenu" role="menu" aria-label="切换本轮节律">
+    <div style="font-size:10.5px;color:var(--text-muted);padding:4px 8px 6px;">一键切换本轮节律（自动回传纠偏偏好）</div>
+    <div id="rhythmOverrideList" style="display:flex;flex-direction:column;gap:2px;"></div>
+  </div>
+
+  <!-- Slide-Out Frosted-Glass Rhythm Compose Card (节律谱曲卡 · Strictly 3 core elements) -->
+  <aside class="rhythm-compose-card" id="rhythmComposeCard" aria-label="节律谱曲卡">
+    <div class="rhythm-compose-insight" id="rhythmComposeInsight"></div>
+    <div class="rhythm-compose-name-row">
+      <span class="rhythm-dot" id="rhythmComposeDot" style="width:8px;height:8px;"></span>
+      <input class="rhythm-compose-name-input" id="rhythmComposeNameInput" type="text" maxlength="32" placeholder="点击编辑新节律名称…" aria-label="新节律名称" />
+    </div>
+    <div class="rhythm-compose-actions">
+      <button class="rhythm-pill-btn" id="rhythmDismissBtn" type="button">先不用（安静 30 轮）</button>
+      <button class="rhythm-pill-btn compose-primary" id="rhythmApproveBtn" type="button">谱入新节律</button>
+    </div>
+  </aside>
+
+  <!-- Collapsible Synaptic ECG Panel (3-5 concise trajectory lines, strictly isolated from answer body) -->
+  <section class="synaptic-ecg-popover" id="synapticEcgPanel" aria-label="突触心电图">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+        <strong style="font-size:12.5px;">⚡ 突触心电图</strong>
+        <span class="skill-chip" id="ecgPoolBadge" style="font-size:10.5px;">节律: 工程节律</span>
+        <span class="skill-chip" id="ecgGenBadge" style="font-size:10.5px;">Gen 1</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;">
+        <button class="ghost-btn" id="openMultiLeadFromEcgBtn" type="button" style="font-size:11px;padding:3px 8px;">多导联电位</button>
+        <button class="ghost-btn" id="closeSynapticEcgBtn" type="button" style="font-size:11px;padding:3px 8px;">收起</button>
+      </div>
+    </div>
+    <div class="synaptic-ecg-lines" id="synapticEcgLines">
+      <div class="synaptic-ecg-line">窦性待命 · 发起任务后将在此实时追踪卡片浓度升降、侧抑制剪枝与 help/veto 轨迹</div>
+    </div>
+  </section>
 
   <!-- Collapsible Synapse Capsule -->
   <button class="synapse-capsule" id="synapseCapsuleBtn">
@@ -2290,6 +2637,25 @@
         </div>
       </div>
 
+      <!-- Pluggable Kernel Plugin: Rhythm Architect (节律调谐器) -->
+      <div class="card-block" id="rhythmArchitectWorkshopCard" style="margin-top:14px;">
+        <div class="card-title">
+          <span style="display:inline-flex;align-items:center;gap:7px;">
+            <span class="rhythm-dot" style="background-color:#C88A4B;"></span>
+            <span>🎼 节律调谐器（<code>rhythm_architect</code>）</span>
+          </span>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span id="rhythmArchitectStatusTag" style="font-size:11px;color:var(--emerald);">已启用 · 0-Token 哨兵</span>
+            <button class="ghost-btn" id="toggleRhythmArchitectBtn" type="button" style="font-size:11px;padding:3px 10px;">停用</button>
+          </div>
+        </div>
+        <div style="font-size:11.5px;color:var(--text-muted);margin-bottom:8px;">
+          项目默认节律绑定、单轮跨节律无缝切换、0-Token 冲突监测与人工审批谱入新节律（停用后微内核 100% 独立运行）。
+        </div>
+        <div id="rhythmProjectDefaultsList" style="display:flex;flex-direction:column;gap:6px;"></div>
+        <div id="rhythmCapacityHint" style="display:none;font-size:11px;color:#C88A4B;margin-top:6px;"></div>
+      </div>
+
       <!-- Unified Flat Loaded Plugins List (No Forced Category Tabs) -->
       <div class="card-block" style="margin-top:14px;max-height:300px;overflow-y:auto;">
         <div class="card-title">
@@ -2728,59 +3094,103 @@
     </div>
   </div>
 
-  <!-- Kanade v0.3: Dynamic Brain Topology & Dual-Track Local Evolution Modal -->
+  <!-- Kanade Synaptic Swarm Microkernel & Plasticity Sovereignty Modal -->
   <div class="modal-backdrop" id="brainTopoModal">
-    <div class="modal-card" style="max-width:780px;max-height:86vh;display:flex;flex-direction:column;">
+    <div class="modal-card" style="max-width:860px;max-height:88vh;display:flex;flex-direction:column;">
       <div class="modal-head">
         <div>
-          <strong style="font-size:15px;">🧠 Kanade 动态拓扑大脑 &amp; 双轨本地进化</strong>
-          <div style="font-size:11.5px;color:var(--text-muted);">脑干起搏器按需切换脑区形态 · 超时自动冷静接力 · 流动大脑 &amp; 免费下手双轨分离进化</div>
+          <strong style="font-size:15px;">🧬 突触蜂群微内核 &amp; 可塑性主权面板</strong>
+          <div style="font-size:11.5px;color:var(--text-muted);">一切节点皆蜂群 · 丘脑自由关联调度 · 双层浓度卡片涌现 · 人类医嘱最高主权</div>
         </div>
         <button class="ghost-btn" id="closeBrainTopoModalBtn">关闭</button>
       </div>
       <div style="padding:14px 18px 18px;overflow:auto;display:flex;flex-direction:column;gap:14px;">
+        <!-- Metabolic Gears + Thalamus + Slow Brain Pool -->
         <div class="card-block" style="margin:0;">
-          <div class="card-title"><span>⚡ 动态大脑形态（Prefrontal Topology）</span></div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;" id="brainModePills">
-            <button class="ghost-btn" type="button" data-bmode="auto">✨ 自动动态拓扑</button>
-            <button class="ghost-btn" type="button" data-bmode="reflex">⚡ 单核轻拍</button>
-            <button class="ghost-btn" type="button" data-bmode="hybrid_dual">🔀 异构双脑</button>
-            <button class="ghost-btn" type="button" data-bmode="council">🏛️ 协奏委员会</button>
+          <div class="card-title"><span>⚡ 代谢档位（Metabolic Gear）</span></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;" id="brainModePills">
+            <button class="ghost-btn" type="button" data-bmode="reflex">⚡ 节能反射</button>
+            <button class="ghost-btn" type="button" data-bmode="emergent">🧬 自由涌现</button>
             <button class="ghost-btn" type="button" data-bmode="local_offline">🔒 纯本地离线</button>
           </div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px;">
+          <div style="display:grid;grid-template-columns:1fr 1.35fr;gap:12px;margin-top:12px;align-items:start;">
             <div>
-              <label style="font-size:11.5px;color:var(--text-muted);display:block;margin-bottom:4px;">🌊 流动大脑本地节点（Conductor · 组织/关联）</label>
-              <select class="text-input" id="conductorNodeSelect" style="width:100%;font-size:12px;"></select>
+              <label style="font-size:11.5px;color:var(--text-muted);display:block;margin-bottom:5px;">🧠 本地丘脑节点（关联中枢）</label>
+              <select class="text-input" id="thalamusNodeSelect" style="width:100%;font-size:12px;"></select>
+              <div style="font-size:10.5px;color:var(--text-muted);margin-top:4px;">负责排兵布阵、同模型分身与赛道拆解；JSON 连续异常自动交由外脑兜底</div>
             </div>
             <div>
-              <label style="font-size:11.5px;color:var(--text-muted);display:block;margin-bottom:4px;">🛠️ 免费下手本地节点（Hands · ¥0 劳动力）</label>
-              <select class="text-input" id="handsNodeSelect" style="width:100%;font-size:12px;"></select>
+              <label style="font-size:11.5px;color:var(--text-muted);display:block;margin-bottom:5px;">🌌 慢思考外脑池（多选云端旗舰）</label>
+              <div class="slow-pool-grid" id="slowBrainPoolList"></div>
             </div>
           </div>
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;gap:8px;flex-wrap:wrap;">
-            <span style="font-size:11.5px;color:var(--text-muted);" id="brainHealthSummary">节点健康：全部就绪</span>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;gap:8px;flex-wrap:wrap;">
+            <span style="font-size:11.5px;color:var(--text-muted);" id="brainHealthSummary">✅ 所有节点健康就绪</span>
             <div style="display:flex;gap:6px;">
               <button class="ghost-btn" id="resetBrainHealthBtn" type="button" style="font-size:11.5px;">🔄 清除超时冷静期</button>
-              <button class="ghost-btn primary" id="saveBrainTopoBtn" type="button" style="font-size:11.5px;">保存拓扑配置</button>
+              <button class="ghost-btn primary" id="saveBrainTopoBtn" type="button" style="font-size:11.5px;">保存蜂群配置</button>
             </div>
           </div>
         </div>
 
+        <!-- Synaptic Plasticity & Sovereignty Panel -->
         <div class="card-block" style="margin:0;">
-          <div class="card-title"><span>🧬 本地模型双轨进化（独立 LoRA 数据沉淀）</span></div>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px;">
-            <div style="padding:10px;border-radius:10px;border:1px solid var(--border);background:var(--bg-pill);">
-              <div style="font-weight:600;font-size:12.5px;">🌊 轨 A：流动大脑（Conductor）</div>
-              <div style="font-size:11px;color:var(--text-muted);margin:4px 0;">擅长跨任务关联、理解核心指令与端云编排</div>
-              <div style="font-size:20px;font-weight:700;color:var(--emerald);margin:4px 0;" id="dualConductorCount">0 条样本</div>
-              <a class="ghost-btn" href="/api/evolution/dual/export/conductor" download style="display:inline-block;font-size:11px;padding:4px 8px;text-decoration:none;">⬇️ 导出 Conductor LoRA (.jsonl)</a>
+          <div class="card-title">
+            <span>🛡️ 突触可塑性与主权面板</span>
+            <span class="skill-chip" id="synapticGenChip" style="font-size:11px;">Gen 1</span>
+          </div>
+          <div style="display:grid;grid-template-columns:1.1fr 1fr;gap:12px;margin-top:10px;">
+            <!-- Left Card: Rhythms (节律) + Formula Gen N + Freeze/Rollback + LoRA -->
+            <div style="padding:12px;border-radius:12px;border:1px solid var(--border);background:var(--bg-pill);display:flex;flex-direction:column;gap:6px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+                <strong style="font-size:12.5px;">🎼 神经节律（Rhythm）&amp; 突触公式</strong>
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <button class="ghost-btn rhythm-amber-breath" id="panelRhythmComposeBtn" type="button" style="display:none;font-size:10.5px;padding:2px 8px;border-radius:999px;">✨ 谱入新节律</button>
+                  <span class="skill-chip" id="activePoolBadge" style="font-size:10.5px;display:inline-flex;align-items:center;gap:5px;"><span class="rhythm-dot" id="activePoolDot"></span><span>工程节律</span></span>
+                </div>
+              </div>
+              <div class="pool-tab-row" id="neuromodulatorPoolTabs">
+                <button class="pool-tab-pill" type="button" data-pool="clinical_rigor" style="display:inline-flex;align-items:center;gap:5px;"><span class="rhythm-dot" style="background-color:#4A5D8F;"></span>严谨节律</button>
+                <button class="pool-tab-pill active" type="button" data-pool="engineering_build" style="display:inline-flex;align-items:center;gap:5px;"><span class="rhythm-dot" style="background-color:#3E8E7E;"></span>工程节律</button>
+                <button class="pool-tab-pill" type="button" data-pool="open_explore" style="display:inline-flex;align-items:center;gap:5px;"><span class="rhythm-dot" style="background-color:#C88A4B;"></span>探索节律</button>
+                <button class="pool-tab-pill" type="button" data-pool="quick_qa" style="display:inline-flex;align-items:center;gap:5px;"><span class="rhythm-dot" style="background-color:#8C96A6;"></span>快反节律</button>
+              </div>
+              <div class="synaptic-kv-grid">
+                <div class="synaptic-kv"><div class="k">挥发 λ</div><div class="v" id="synValLambda">0.80</div></div>
+                <div class="synaptic-kv"><div class="k">异源 α</div><div class="v" id="synValAlphaCross">0.40</div></div>
+                <div class="synaptic-kv"><div class="k">同源 α'</div><div class="v" id="synValAlphaSame">0.26</div></div>
+                <div class="synaptic-kv"><div class="k">红牌 β</div><div class="v" id="synValBeta">0.60</div></div>
+              </div>
+              <div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10.5px;color:var(--text-soft);padding:6px 8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-card);word-break:break-all;" id="synFormulaExprBox">clamp(c * lam + alpha * confirm - beta * veto, 0.0, 1.0)</div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;">
+                <button class="ghost-btn" id="synapticFreezeBtn" type="button" style="font-size:11px;padding:4px 9px;">❄️ 冻结进化</button>
+                <button class="ghost-btn" id="synapticRollbackBtn" type="button" style="font-size:11px;padding:4px 9px;">⏪ 一键回滚</button>
+                <span style="font-size:10.5px;color:var(--text-muted);align-self:center;" id="synapticStatusHint">快环纯 Python 0-Token 分节律微调中</span>
+              </div>
+              <div style="border-top:1px solid var(--border);margin-top:6px;padding-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;justify-content:space-between;">
+                <span style="font-size:11px;color:var(--text-muted);">LoRA 沉淀：<strong id="dualConductorCount">0 条</strong> / <strong id="dualWorkerCount">0 条</strong></span>
+                <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                  <a class="ghost-btn" href="/api/evolution/dual/export/conductor" download style="font-size:10.5px;padding:3px 7px;text-decoration:none;">⬇️ 丘脑 LoRA</a>
+                  <a class="ghost-btn" href="/api/evolution/dual/export/worker" download style="font-size:10.5px;padding:3px 7px;text-decoration:none;">⬇️ 微蜂 LoRA</a>
+                </div>
+              </div>
             </div>
-            <div style="padding:10px;border-radius:10px;border:1px solid var(--border);background:var(--bg-pill);">
-              <div style="font-weight:600;font-size:12.5px;">🛠️ 轨 B：免费下手（Hands）</div>
-              <div style="font-size:11px;color:var(--text-muted);margin:4px 0;">由云端强模型自动蒸馏，专攻预处理/制卡/收口</div>
-              <div style="font-size:20px;font-weight:700;color:#38bdf8;margin:4px 0;" id="dualWorkerCount">0 条样本</div>
-              <a class="ghost-btn" href="/api/evolution/dual/export/worker" download style="display:inline-block;font-size:11px;padding:4px 8px;text-decoration:none;">⬇️ 导出 Hands LoRA (.jsonl)</a>
+
+            <!-- Right Card: Active Human Orders & Distilled Pitfall Rules -->
+            <div style="padding:12px;border-radius:12px;border:1px solid var(--border);background:var(--bg-pill);display:flex;flex-direction:column;gap:8px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <strong style="font-size:12.5px;">👑 生效人类医嘱（无感置顶 · 以新盖旧）</strong>
+                <span style="font-size:10.5px;color:var(--text-muted);" id="synapticOrderCount">0 条</span>
+              </div>
+              <div style="display:flex;gap:6px;">
+                <input class="text-input" id="synapticOrderQuickInput" style="flex:1;font-size:11.5px;padding:5px 8px;" placeholder="下达新医嘱（冲突自动覆盖旧规，立即置顶生效）…" />
+                <button class="ghost-btn primary" id="synapticOrderQuickAddBtn" type="button" style="font-size:11px;padding:4px 10px;white-space:nowrap;">立即生效</button>
+              </div>
+              <div id="synapticOrdersList" style="display:flex;flex-direction:column;gap:4px;max-height:110px;overflow:auto;font-size:11.5px;"></div>
+              <div style="border-top:1px solid var(--border);padding-top:6px;">
+                <div style="font-weight:600;font-size:11.5px;color:var(--text-soft);margin-bottom:4px;">📌 沉淀的文本避坑规则</div>
+                <div id="synapticPitfallsList" style="display:flex;flex-direction:column;gap:4px;max-height:100px;overflow:auto;font-size:11px;color:var(--text-muted);"></div>
+              </div>
             </div>
           </div>
         </div>
@@ -5235,6 +5645,38 @@
           `;
         }).join('');
       }
+    } else if (ev === 'synaptic_ecg') {
+      const lines = Array.isArray(data.lines) ? data.lines.slice(0, 5) : [];
+      state.synapticEcgLines = lines;
+      const rhythm = data.rhythm || {};
+      const poolLbl = rhythm.display_name || data.pool_label || data.pool || '工程节律';
+      const genNum = Number(data.generation || 1);
+      const poolEl = document.getElementById('ecgPoolBadge');
+      const genEl = document.getElementById('ecgGenBadge');
+      const listEl = document.getElementById('synapticEcgLines');
+      if (poolEl) poolEl.textContent = `节律: ${poolLbl}`;
+      if (genEl) genEl.textContent = `Gen ${genNum}`;
+      if (listEl) {
+        listEl.innerHTML = lines.length
+          ? lines.map(ln => `<div class="synaptic-ecg-line">${escapeHtml(ln)}</div>`).join('')
+          : `<div class="synaptic-ecg-line">⚡ 节律 [${escapeHtml(poolLbl)}] · Gen ${genNum} 收口完成</div>`;
+      }
+      if (typeof updateRhythmMicroCapsule === 'function') {
+        updateRhythmMicroCapsule({
+          rhythm_id: rhythm.rhythm_id || data.pool || 'engineering_build',
+          display_name: poolLbl,
+          color_hex: rhythm.color_hex || '',
+          is_cross_rhythm: !!rhythm.is_cross_rhythm,
+          reason: rhythm.reason || '',
+          prompt: prompt || '',
+        });
+      }
+      if (typeof refreshRhythmArchitectState === 'function') {
+        refreshRhythmArchitectState();
+      }
+      if (data.rolled_back) {
+        showToast(`⏪ 观察期痛觉抬头：已静默回滚至稳定版本 Gen ${genNum}`);
+      }
     } else if (ev === 'diagnostic') {
       const loadedTurns = Number(data.history_turns_loaded || 0);
       const wmLabel = data.working_memory_label || `已载入历史记忆：${loadedTurns} 轮`;
@@ -5568,8 +6010,21 @@
     showToast(res.message);
   };
 
-  // Multi-Lead ECG Modal
+  // Collapsible Synaptic ECG Panel (top status capsule click) + Multi-Lead ECG Modal
+  const synapticEcgPanel = document.getElementById('synapticEcgPanel');
   document.getElementById('vitalPill').onclick = () => {
+    if (synapticEcgPanel) {
+      synapticEcgPanel.classList.toggle('open');
+    } else {
+      renderMultiLeads();
+      document.getElementById('multiLeadModal').classList.add('open');
+    }
+  };
+  const closeSynapticEcgBtn = document.getElementById('closeSynapticEcgBtn');
+  if (closeSynapticEcgBtn) closeSynapticEcgBtn.onclick = () => synapticEcgPanel?.classList.remove('open');
+  const openMultiLeadFromEcgBtn = document.getElementById('openMultiLeadFromEcgBtn');
+  if (openMultiLeadFromEcgBtn) openMultiLeadFromEcgBtn.onclick = () => {
+    synapticEcgPanel?.classList.remove('open');
     renderMultiLeads();
     document.getElementById('multiLeadModal').classList.add('open');
   };
@@ -5804,6 +6259,9 @@
     state.extensions = await api('/api/extensions');
     renderSkillWorkshop();
     renderExtensions();
+    if (typeof refreshRhythmArchitectState === 'function') {
+      refreshRhythmArchitectState();
+    }
     document.getElementById('skillWorkshopModal').classList.add('open');
   };
   document.getElementById('openSkillWorkshopBtn').onclick = openWorkshop;
@@ -7157,40 +7615,383 @@
     };
   });
 
-  // Dynamic Brain Topology & Dual-Track Evolution controller
-  let _selectedBrainMode = 'auto';
+  // Synaptic Swarm Microkernel, Rhythms (节律) & Plasticity Sovereignty Controller
+  const RHYTHM_MORANDI_DEFAULT = {
+    clinical_rigor: { label: '严谨节律', color_hex: '#4A5D8F' },
+    engineering_build: { label: '工程节律', color_hex: '#3E8E7E' },
+    open_explore: { label: '探索节律', color_hex: '#C88A4B' },
+    quick_qa: { label: '快反节律', color_hex: '#8C96A6' },
+  };
+  let _selectedBrainMode = 'emergent';
+  let _selectedSlowPool = ['cf_opus', 'cf_astra', 'deepseek'];
+  let _viewedPoolKey = 'engineering_build';
+  let _synapticStateCache = null;
+  let _rhythmStateCache = null;
+  let _activeRhythmMeta = {
+    rhythm_id: 'engineering_build',
+    display_name: '工程节律',
+    color_hex: '#3E8E7E',
+    is_cross_rhythm: false,
+    reason: '',
+    prompt: '',
+  };
+  let _currentComposeProposal = null;
+
+  function resolveRhythmStyle(rhythmId, fallbackLabel, fallbackHex) {
+    const list = _rhythmStateCache?.available_rhythms || _synapticStateCache?.rhythms || [];
+    const found = list.find(r => r && r.id === rhythmId);
+    const def = RHYTHM_MORANDI_DEFAULT[rhythmId] || { label: rhythmId || '工程节律', color_hex: '#7B6B8D' };
+    return {
+      id: rhythmId || 'engineering_build',
+      label: fallbackLabel || found?.label || def.label,
+      color_hex: fallbackHex || found?.color_hex || def.color_hex,
+    };
+  }
+
+  function updateRhythmMicroCapsule(info) {
+    const meta = resolveRhythmStyle(info?.rhythm_id, info?.display_name, info?.color_hex);
+    _activeRhythmMeta = {
+      rhythm_id: meta.id,
+      display_name: meta.label,
+      color_hex: meta.color_hex,
+      is_cross_rhythm: !!info?.is_cross_rhythm,
+      reason: String(info?.reason || ''),
+      prompt: String(info?.prompt || _activeRhythmMeta.prompt || ''),
+    };
+    const cap = document.getElementById('rhythmMicroCapsule');
+    const dot = document.getElementById('rhythmCapsuleDot');
+    const lbl = document.getElementById('rhythmCapsuleLabel');
+    const hint = document.getElementById('rhythmCrossHint');
+    if (dot) {
+      dot.style.backgroundColor = meta.color_hex;
+      dot.style.boxShadow = `0 0 7px ${meta.color_hex}66`;
+    }
+    if (lbl) lbl.textContent = meta.label;
+    if (cap && hint) {
+      if (_activeRhythmMeta.is_cross_rhythm) {
+        hint.textContent = `· 临时切至 · ${meta.label}`;
+        cap.classList.add('is-cross');
+        cap.style.borderColor = `${meta.color_hex}66`;
+        cap.title = _activeRhythmMeta.reason
+          ? `${_activeRhythmMeta.reason}（点击可一键改选本轮节律）`
+          : `本轮临时切至「${meta.label}」（点击可一键改选）`;
+      } else {
+        hint.textContent = '';
+        cap.classList.remove('is-cross');
+        cap.style.borderColor = '';
+        cap.title = _activeRhythmMeta.reason
+          ? `${_activeRhythmMeta.reason}（点击可一键改选本轮节律）`
+          : `当前节律：${meta.label}（点击可一键改选）`;
+      }
+    }
+    renderRhythmOverrideDropdown();
+  }
+
+  function renderRhythmOverrideDropdown() {
+    const host = document.getElementById('rhythmOverrideList');
+    if (!host) return;
+    const list = _rhythmStateCache?.available_rhythms || _synapticStateCache?.rhythms || Object.entries(RHYTHM_MORANDI_DEFAULT).map(([id, v]) => ({ id, ...v }));
+    host.innerHTML = list.map(r => {
+      const isCur = r.id === _activeRhythmMeta.rhythm_id;
+      const hex = r.color_hex || '#7B6B8D';
+      return `
+        <button type="button" class="rhythm-menu-item${isCur ? ' active' : ''}" data-override-rhythm="${escapeHtml(r.id)}">
+          <span style="display:inline-flex;align-items:center;gap:8px;">
+            <span class="rhythm-dot" style="background-color:${escapeHtml(hex)};box-shadow:0 0 6px ${escapeHtml(hex)}55;"></span>
+            <span>${escapeHtml(r.label || r.id)}</span>
+          </span>
+          <span style="font-size:10.5px;color:var(--text-muted);">${isCur ? '当前' : ''}</span>
+        </button>
+      `;
+    }).join('');
+    host.querySelectorAll('[data-override-rhythm]').forEach(btn => {
+      btn.onclick = async () => {
+        const targetId = btn.getAttribute('data-override-rhythm');
+        if (!targetId) return;
+        const prevId = _activeRhythmMeta.rhythm_id;
+        const targetStyle = resolveRhythmStyle(targetId);
+        document.getElementById('rhythmOverrideMenu')?.classList.remove('open');
+        updateRhythmMicroCapsule({
+          rhythm_id: targetId,
+          display_name: targetStyle.label,
+          color_hex: targetStyle.color_hex,
+          is_cross_rhythm: targetId !== prevId,
+          reason: '已按你的手动选择切换本轮节律',
+          prompt: state.lastRun?.prompt || _activeRhythmMeta.prompt || '',
+        });
+        try {
+          await api('/api/plugins/rhythm_architect/override', {
+            method: 'POST',
+            body: JSON.stringify({
+              turn_id: state.lastRun?.run_id || '',
+              project_id: state.projectId || 'global',
+              prompt: state.lastRun?.prompt || _activeRhythmMeta.prompt || '',
+              from_rhythm: prevId,
+              to_rhythm: targetId,
+            }),
+          });
+          showToast(`已切至「${targetStyle.label}」，并记入同类任务节律偏好`);
+        } catch (err) {
+          console.warn('rhythm override skipped:', err);
+        }
+      };
+    });
+  }
+
+  function openRhythmComposeCard(proposal) {
+    const card = document.getElementById('rhythmComposeCard');
+    if (!card || !proposal) return;
+    _currentComposeProposal = proposal;
+    const insEl = document.getElementById('rhythmComposeInsight');
+    const dotEl = document.getElementById('rhythmComposeDot');
+    const inpEl = document.getElementById('rhythmComposeNameInput');
+    const hex = proposal.color_hex || '#7B6B8D';
+    if (insEl) insEl.textContent = proposal.insight_text || '最近这类任务似乎长出了独立脾气，要不要为它谱一段新节律？';
+    if (dotEl) {
+      dotEl.style.backgroundColor = hex;
+      dotEl.style.boxShadow = `0 0 8px ${hex}66`;
+    }
+    if (inpEl) inpEl.value = proposal.display_name || '自定义节律';
+    document.getElementById('rhythmOverrideMenu')?.classList.remove('open');
+    card.classList.add('open');
+  }
+
+  function renderRhythmWorkshopCard(rData) {
+    const tag = document.getElementById('rhythmArchitectStatusTag');
+    const toggleBtn = document.getElementById('toggleRhythmArchitectBtn');
+    const projHost = document.getElementById('rhythmProjectDefaultsList');
+    const capEl = document.getElementById('rhythmCapacityHint');
+    if (!rData) return;
+
+    const enabled = !!rData.enabled;
+    if (tag) {
+      tag.textContent = enabled
+        ? `已启用 · ${rData.total_rhythms || 4}/${rData.max_rhythms || 8} 套节律`
+        : '已停用 · 使用微内核默认节律';
+      tag.style.color = enabled ? 'var(--emerald)' : 'var(--text-muted)';
+    }
+    if (toggleBtn) toggleBtn.textContent = enabled ? '停用' : '启用';
+    if (capEl) {
+      if (rData.capacity_notice) {
+        capEl.textContent = rData.capacity_notice;
+        capEl.style.display = 'block';
+      } else {
+        capEl.style.display = 'none';
+      }
+    }
+
+    if (projHost) {
+      const projects = Array.isArray(state.projects) && state.projects.length
+        ? state.projects
+        : [
+            { id: 'proj-clinswarm-core', name: 'Kanade 学习与探索舱' },
+            { id: 'proj-medical-lit', name: '深度文献与笔记舱' },
+          ];
+      const rhythms = rData.available_rhythms || Object.entries(RHYTHM_MORANDI_DEFAULT).map(([id, v]) => ({ id, ...v }));
+      const defaults = rData.project_defaults || {};
+      projHost.innerHTML = projects.map(p => {
+        const curRid = defaults[p.id] || 'engineering_build';
+        const opts = rhythms.map(r =>
+          `<option value="${escapeHtml(r.id)}"${r.id === curRid ? ' selected' : ''}>${escapeHtml(r.label || r.id)}</option>`
+        ).join('');
+        return `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 8px;border-radius:9px;border:1px solid var(--border);background:var(--bg-card);">
+            <span style="font-size:11.5px;color:var(--text-soft);">${escapeHtml(p.name || p.id)}</span>
+            <select class="text-input" data-proj-rhythm="${escapeHtml(p.id)}" style="width:150px;font-size:11.5px;padding:3px 7px;">${opts}</select>
+          </div>
+        `;
+      }).join('');
+      projHost.querySelectorAll('[data-proj-rhythm]').forEach(sel => {
+        sel.onchange = async () => {
+          const pid = sel.getAttribute('data-proj-rhythm');
+          const rid = sel.value;
+          if (!pid || !rid) return;
+          try {
+            await api('/api/plugins/rhythm_architect/project-defaults', {
+              method: 'PUT',
+              body: JSON.stringify({ project_id: pid, preferred_rhythm: rid }),
+            });
+            const st = resolveRhythmStyle(rid);
+            showToast(`已将项目默认节律设为「${st.label}」`);
+            refreshRhythmArchitectState();
+          } catch (err) {
+            showToast('更新项目默认节律失败: ' + err.message);
+          }
+        };
+      });
+    }
+  }
+
+  async function refreshRhythmArchitectState() {
+    try {
+      const rData = await api('/api/plugins/rhythm_architect/status');
+      _rhythmStateCache = rData;
+      const pending = Array.isArray(rData.pending_proposals) ? rData.pending_proposals : [];
+      const hasPending = !!rData.enabled && pending.length > 0;
+      const glowBtn = document.getElementById('rhythmGlowBtn');
+      const panelComposeBtn = document.getElementById('panelRhythmComposeBtn');
+      const topoBtn = document.getElementById('brainTopoBtn');
+
+      if (glowBtn) {
+        glowBtn.style.display = hasPending ? 'inline-flex' : 'none';
+        glowBtn.classList.toggle('rhythm-amber-breath', hasPending);
+      }
+      if (panelComposeBtn) {
+        panelComposeBtn.style.display = hasPending ? 'inline-flex' : 'none';
+      }
+      if (topoBtn) {
+        topoBtn.classList.toggle('rhythm-amber-breath', hasPending);
+      }
+      if (!hasPending) {
+        document.getElementById('rhythmComposeCard')?.classList.remove('open');
+      }
+
+      // Reflect project's default rhythm quietly if no turn has run yet
+      if (!state.lastRun) {
+        const projDef = (rData.project_defaults || {})[state.projectId] || _activeRhythmMeta.rhythm_id;
+        const st = resolveRhythmStyle(projDef);
+        updateRhythmMicroCapsule({
+          rhythm_id: st.id,
+          display_name: st.label,
+          color_hex: st.color_hex,
+          is_cross_rhythm: false,
+          reason: '',
+        });
+      } else {
+        renderRhythmOverrideDropdown();
+      }
+      renderRhythmWorkshopCard(rData);
+    } catch (err) {
+      // Plugin absent or disabled: degrade quietly with zero errors
+      const glowBtn = document.getElementById('rhythmGlowBtn');
+      if (glowBtn) glowBtn.style.display = 'none';
+    }
+  }
+
+  function renderSynapticPoolInspector(poolKey) {
+    const syn = _synapticStateCache;
+    if (!syn) return;
+    const pools = syn.neuromodulator_pools || {};
+    const rhythms = Array.isArray(syn.rhythms) && syn.rhythms.length
+      ? syn.rhythms
+      : Object.keys(pools).map(id => {
+          const st = resolveRhythmStyle(id, pools[id]?.label, pools[id]?.color_hex);
+          return { id, label: st.label, color_hex: st.color_hex };
+        });
+    const key = pools[poolKey] ? poolKey : (syn.active_pool || 'engineering_build');
+    _viewedPoolKey = key;
+    const b = pools[key] || { lambda: 0.8, alpha_cross_vendor: 0.40, alpha_same_model: 0.26, beta: 0.6 };
+
+    const tabRow = document.getElementById('neuromodulatorPoolTabs');
+    if (tabRow) {
+      tabRow.innerHTML = rhythms.map(r => {
+        const hex = r.color_hex || RHYTHM_MORANDI_DEFAULT[r.id]?.color_hex || '#7B6B8D';
+        const isAct = r.id === key;
+        return `<button class="pool-tab-pill${isAct ? ' active' : ''}" type="button" data-pool="${escapeHtml(r.id)}" style="display:inline-flex;align-items:center;gap:5px;${isAct ? `border-color:${escapeHtml(hex)}99;` : ''}"><span class="rhythm-dot" style="background-color:${escapeHtml(hex)};"></span>${escapeHtml(r.label || r.id)}</button>`;
+      }).join('');
+      tabRow.querySelectorAll('[data-pool]').forEach(btn => {
+        btn.onclick = () => renderSynapticPoolInspector(btn.getAttribute('data-pool') || 'engineering_build');
+      });
+    }
+
+    const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+    setTxt('synValLambda', Number(b.lambda ?? 0.80).toFixed(2));
+    setTxt('synValAlphaCross', Number(b.alpha_cross_vendor ?? b.alpha ?? 0.40).toFixed(2));
+    setTxt('synValAlphaSame', Number(b.alpha_same_model ?? 0.26).toFixed(2));
+    setTxt('synValBeta', Number(b.beta ?? 0.60).toFixed(2));
+
+    const w = syn.weights || {};
+    const activePool = syn.active_pool || 'engineering_build';
+    const actStyle = resolveRhythmStyle(activePool, pools[activePool]?.label, pools[activePool]?.color_hex);
+    const actBadge = document.getElementById('activePoolBadge');
+    if (actBadge) {
+      actBadge.innerHTML = `<span class="rhythm-dot" style="background-color:${escapeHtml(actStyle.color_hex)};"></span><span>${escapeHtml(actStyle.label)}</span>`;
+    }
+    setTxt('synapticGenChip', `Gen ${Number(w.generation || 1)}${w.frozen ? ' · ❄️已冻结' : ''}`);
+    setTxt('synFormulaExprBox', String(w.formula_expr || 'clamp(c * lam + alpha * confirm - beta * veto, 0.0, 1.0)'));
+
+    const freezeBtn = document.getElementById('synapticFreezeBtn');
+    if (freezeBtn) {
+      freezeBtn.textContent = w.frozen ? '🔓 解冻进化' : '❄️ 冻结进化';
+      freezeBtn.classList.toggle('primary', !!w.frozen);
+    }
+    const hintEl = document.getElementById('synapticStatusHint');
+    if (hintEl) {
+      const obs = w.observation_window || {};
+      if (w.frozen) {
+        hintEl.textContent = '进化已冻结（参数与公式已锁定）';
+      } else if (obs.active && Number(obs.remaining_turns || 0) > 0) {
+        hintEl.textContent = `Gen ${w.generation} 观察期中（余 ${obs.remaining_turns} 轮，异常自动静默回滚）`;
+      } else {
+        hintEl.textContent = '快环纯 Python 0-Token 分节律微调中 · 信任下限 ≥0.30';
+      }
+    }
+  }
+
+  function renderSlowBrainPoolChips(cloudNodes) {
+    const host = document.getElementById('slowBrainPoolList');
+    if (!host) return;
+    const list = (cloudNodes || []).filter(n => n && n.id);
+    if (!list.length) {
+      host.innerHTML = '<span style="font-size:11px;color:var(--text-muted);">暂无已配置的云端外脑节点</span>';
+      return;
+    }
+    host.innerHTML = list.map(n => {
+      const sel = _selectedSlowPool.includes(n.id);
+      return `<button type="button" class="slow-pool-chip${sel ? ' selected' : ''}" data-slow-node="${escapeHtml(n.id)}" title="${escapeHtml(n.model_id || n.id)}">${sel ? '✓ ' : ''}${escapeHtml(n.display_name || n.id)}</button>`;
+    }).join('');
+    host.querySelectorAll('[data-slow-node]').forEach(chip => {
+      chip.onclick = () => {
+        const nid = chip.getAttribute('data-slow-node');
+        if (!nid) return;
+        if (_selectedSlowPool.includes(nid)) {
+          _selectedSlowPool = _selectedSlowPool.filter(x => x !== nid);
+        } else {
+          _selectedSlowPool.push(nid);
+        }
+        renderSlowBrainPoolChips(cloudNodes);
+      };
+    });
+  }
+
   async function refreshBrainTopoModal() {
     try {
-      const [topoData, dualData] = await Promise.all([
+      const [topoData, synData] = await Promise.all([
         api('/api/brain/topology'),
-        api('/api/evolution/dual'),
+        api(`/api/synaptic/state?project_id=${encodeURIComponent(state.projectId || 'global')}`),
       ]);
+      _synapticStateCache = synData;
       const cfg = topoData.config || {};
-      _selectedBrainMode = cfg.mode || 'auto';
+      const rawMode = cfg.mode || 'emergent';
+      _selectedBrainMode = (rawMode === 'reflex' || rawMode === 'local_offline') ? rawMode : 'emergent';
       const modeNames = {
-        auto: '动态大脑', reflex: '单核轻拍', hybrid_dual: '异构双脑', council: '协奏委员会', local_offline: '纯本地离线'
+        emergent: '突触蜂群',
+        auto: '突触蜂群',
+        hybrid_dual: '突触蜂群',
+        council: '突触蜂群',
+        reflex: '节能反射',
+        local_offline: '纯本地离线',
       };
       const badge = document.getElementById('brainModeBadge');
-      if (badge) badge.textContent = modeNames[_selectedBrainMode] || '动态大脑';
+      if (badge) badge.textContent = modeNames[_selectedBrainMode] || '突触蜂群';
 
       document.querySelectorAll('#brainModePills [data-bmode]').forEach(btn => {
         btn.classList.toggle('primary', btn.getAttribute('data-bmode') === _selectedBrainMode);
       });
 
       const localNodes = topoData.local_nodes || [{ id: 'local_mlx', display_name: 'local_mlx' }];
-      ['conductorNodeSelect', 'handsNodeSelect'].forEach(selId => {
-        const sel = document.getElementById(selId);
-        if (!sel) return;
-        sel.innerHTML = localNodes.map(n =>
+      const thSel = document.getElementById('thalamusNodeSelect');
+      if (thSel) {
+        thSel.innerHTML = localNodes.map(n =>
           `<option value="${escapeHtml(n.id)}">${escapeHtml(n.display_name || n.id)} (${escapeHtml(n.model_id || n.id)})</option>`
         ).join('');
-      });
-      if (document.getElementById('conductorNodeSelect') && cfg.conductor_node) {
-        document.getElementById('conductorNodeSelect').value = cfg.conductor_node;
+        thSel.value = cfg.thalamus_node || cfg.conductor_node || 'local_mlx';
       }
-      if (document.getElementById('handsNodeSelect') && cfg.hands_node) {
-        document.getElementById('handsNodeSelect').value = cfg.hands_node;
-      }
+
+      _selectedSlowPool = Array.isArray(cfg.slow_brain_pool) && cfg.slow_brain_pool.length
+        ? [...cfg.slow_brain_pool]
+        : ['cf_opus', 'cf_astra', 'deepseek'];
+      renderSlowBrainPoolChips(topoData.cloud_nodes || []);
 
       const health = topoData.health || {};
       const cooled = Object.entries(health).filter(([, v]) => v.in_cooldown);
@@ -7198,21 +7999,166 @@
       if (hEl) {
         hEl.textContent = cooled.length
           ? `⚠️ 冷静期接力中：${cooled.map(([k, v]) => `${k} (余${v.cooldown_remaining_sec}s)`).join(', ')}`
-          : '✅ 所有大脑节点健康就绪';
+          : '✅ 所有蜂群节点健康就绪';
       }
 
+      // Update Synaptic Plasticity & Sovereignty Left Card (unified Rhythm wording)
+      renderSynapticPoolInspector(synData.active_pool || _viewedPoolKey);
+      const dualData = synData.dual_evolution || {};
       const cEl = document.getElementById('dualConductorCount');
       const wEl = document.getElementById('dualWorkerCount');
-      if (cEl) cEl.textContent = `${dualData?.conductor?.count || 0} 条样本`;
-      if (wEl) wEl.textContent = `${dualData?.worker?.count || 0} 条样本`;
+      if (cEl) cEl.textContent = `${dualData?.conductor?.count || 0} 条`;
+      if (wEl) wEl.textContent = `${dualData?.worker?.count || 0} 条`;
+
+      // Update top ECG badges
+      const ecgPool = document.getElementById('ecgPoolBadge');
+      const ecgGen = document.getElementById('ecgGenBadge');
+      const actLbl = resolveRhythmStyle(synData.active_pool, (synData.pool_labels || {})[synData.active_pool]).label;
+      if (ecgPool) ecgPool.textContent = `节律: ${actLbl}`;
+      if (ecgGen) ecgGen.textContent = `Gen ${Number(synData.weights?.generation || 1)}`;
+
+      // Update Right Card: Active Human Orders + Pitfall Rules
+      const orders = synData.orders || [];
+      const orderCnt = document.getElementById('synapticOrderCount');
+      if (orderCnt) orderCnt.textContent = `${orders.length} 条生效`;
+      const ordersEl = document.getElementById('synapticOrdersList');
+      if (ordersEl) {
+        ordersEl.innerHTML = orders.length
+          ? orders.map(o => `
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;padding:5px 7px;border-radius:8px;border:1px solid var(--border);background:var(--bg-card);">
+                <span style="line-height:1.4;">👑 ${escapeHtml(o.content || '')}</span>
+                <button class="ghost-btn" type="button" data-stop-syn-order="${escapeHtml(o.id)}" style="font-size:10px;padding:1px 6px;flex-shrink:0;">停嘱</button>
+              </div>
+            `).join('')
+          : '<div style="font-size:11px;color:var(--text-muted);padding:4px 2px;">暂无生效医嘱，可直接输入下达</div>';
+        ordersEl.querySelectorAll('[data-stop-syn-order]').forEach(btn => {
+          btn.onclick = async () => {
+            const oid = btn.getAttribute('data-stop-syn-order');
+            if (!oid) return;
+            await api(`/api/orders/${encodeURIComponent(oid)}/stop`, { method: 'POST' });
+            showToast('已停嘱该规则');
+            refreshBrainTopoModal();
+          };
+        });
+      }
+
+      const pitEl = document.getElementById('synapticPitfallsList');
+      if (pitEl) {
+        const rules = [
+          ...(synData.playbook || []).map(p => p.strategy || p.pain_reason || ''),
+          ...(synData.pitfalls || []).map(e => e.root_cause || e.prompt || ''),
+        ].filter(Boolean).slice(0, 8);
+        pitEl.innerHTML = rules.length
+          ? rules.map(r => `<div style="padding:4px 7px;border-radius:7px;border:1px solid var(--border);background:var(--bg-card);line-height:1.4;">• ${escapeHtml(String(r).slice(0, 120))}</div>`).join('')
+          : '<div style="font-size:11px;color:var(--text-muted);padding:4px 2px;">暂无沉淀避坑规则（纠偏或负反馈后自动沉淀）</div>';
+      }
+      refreshRhythmArchitectState();
     } catch (err) {
       console.warn('refreshBrainTopoModal failed:', err);
     }
   }
 
+  // Micro-capsule click -> 1-click override menu
+  const rhythmMicroCapsule = document.getElementById('rhythmMicroCapsule');
+  if (rhythmMicroCapsule) {
+    rhythmMicroCapsule.onclick = e => {
+      e.stopPropagation();
+      renderRhythmOverrideDropdown();
+      document.getElementById('rhythmComposeCard')?.classList.remove('open');
+      document.getElementById('rhythmOverrideMenu')?.classList.toggle('open');
+    };
+  }
+  document.addEventListener('click', e => {
+    const menu = document.getElementById('rhythmOverrideMenu');
+    if (menu && menu.classList.contains('open') && !menu.contains(e.target) && !rhythmMicroCapsule?.contains(e.target)) {
+      menu.classList.remove('open');
+    }
+    const card = document.getElementById('rhythmComposeCard');
+    const glowBtn = document.getElementById('rhythmGlowBtn');
+    const panelBtn = document.getElementById('panelRhythmComposeBtn');
+    if (card && card.classList.contains('open') && !card.contains(e.target) && !glowBtn?.contains(e.target) && !panelBtn?.contains(e.target)) {
+      card.classList.remove('open');
+    }
+  });
+
+  // Glowing indicators -> slide-out Rhythm Compose Card
+  const triggerComposeCard = () => {
+    const pending = _rhythmStateCache?.pending_proposals || [];
+    if (pending.length) {
+      openRhythmComposeCard(pending[0]);
+    }
+  };
+  const rhythmGlowBtn = document.getElementById('rhythmGlowBtn');
+  if (rhythmGlowBtn) rhythmGlowBtn.onclick = e => { e.stopPropagation(); triggerComposeCard(); };
+  const panelRhythmComposeBtn = document.getElementById('panelRhythmComposeBtn');
+  if (panelRhythmComposeBtn) panelRhythmComposeBtn.onclick = e => {
+    e.stopPropagation();
+    document.getElementById('brainTopoModal')?.classList.remove('open');
+    triggerComposeCard();
+  };
+
+  // Compose Card Actions: Approve ("谱入新节律") / Dismiss ("先不用（安静 30 轮）")
+  const rhythmApproveBtn = document.getElementById('rhythmApproveBtn');
+  if (rhythmApproveBtn) {
+    rhythmApproveBtn.onclick = async () => {
+      if (!_currentComposeProposal) return;
+      const customName = (document.getElementById('rhythmComposeNameInput')?.value || '').trim() || _currentComposeProposal.display_name;
+      try {
+        const res = await api(`/api/plugins/rhythm_architect/proposals/${encodeURIComponent(_currentComposeProposal.proposal_id)}/approve`, {
+          method: 'POST',
+          body: JSON.stringify({
+            display_name: customName,
+            color_hex: _currentComposeProposal.color_hex,
+          }),
+        });
+        document.getElementById('rhythmComposeCard')?.classList.remove('open');
+        _currentComposeProposal = null;
+        showToast(`🎼 已谱入新节律「${res?.rhythm?.label || customName}」`);
+        await refreshBrainTopoModal();
+      } catch (err) {
+        showToast('谱入新节律失败: ' + err.message);
+      }
+    };
+  }
+  const rhythmDismissBtn = document.getElementById('rhythmDismissBtn');
+  if (rhythmDismissBtn) {
+    rhythmDismissBtn.onclick = async () => {
+      if (!_currentComposeProposal) return;
+      try {
+        await api(`/api/plugins/rhythm_architect/proposals/${encodeURIComponent(_currentComposeProposal.proposal_id)}/dismiss`, {
+          method: 'POST',
+        });
+        document.getElementById('rhythmComposeCard')?.classList.remove('open');
+        _currentComposeProposal = null;
+        showToast('已安静收纳，未来 30 轮不再打扰');
+        await refreshRhythmArchitectState();
+      } catch (err) {
+        showToast('操作失败: ' + err.message);
+      }
+    };
+  }
+
+  // Plugin Workshop: 1-Click Enable / Disable Rhythm Architect
+  const toggleRhythmArchitectBtn = document.getElementById('toggleRhythmArchitectBtn');
+  if (toggleRhythmArchitectBtn) {
+    toggleRhythmArchitectBtn.onclick = async () => {
+      const nextEnabled = !(_rhythmStateCache?.enabled);
+      try {
+        await api('/api/plugins/rhythm_architect/toggle', {
+          method: 'POST',
+          body: JSON.stringify({ enabled: nextEnabled }),
+        });
+        showToast(nextEnabled ? '🎼 节律调谐器已启用' : '⏸️ 节律调谐器已停用（已回退微内核默认节律）');
+        await refreshRhythmArchitectState();
+      } catch (err) {
+        showToast('切换插件状态失败: ' + err.message);
+      }
+    };
+  }
+
   document.querySelectorAll('#brainModePills [data-bmode]').forEach(btn => {
     btn.onclick = () => {
-      _selectedBrainMode = btn.getAttribute('data-bmode') || 'auto';
+      _selectedBrainMode = btn.getAttribute('data-bmode') || 'emergent';
       document.querySelectorAll('#brainModePills [data-bmode]').forEach(b => {
         b.classList.toggle('primary', b === btn);
       });
@@ -7230,22 +8176,75 @@
 
   const saveBrainTopoBtn = document.getElementById('saveBrainTopoBtn');
   if (saveBrainTopoBtn) saveBrainTopoBtn.onclick = async () => {
+    const thNode = document.getElementById('thalamusNodeSelect')?.value || 'local_mlx';
     await api('/api/brain/topology', {
       method: 'PUT',
       body: JSON.stringify({
         mode: _selectedBrainMode,
-        conductor_node: document.getElementById('conductorNodeSelect')?.value || 'local_mlx',
-        hands_node: document.getElementById('handsNodeSelect')?.value || 'local_mlx',
+        thalamus_node: thNode,
+        conductor_node: thNode,
+        hands_node: thNode,
+        slow_brain_pool: _selectedSlowPool,
       })
     });
-    showToast('🧠 动态大脑拓扑配置已保存生效！');
+    showToast('🧬 突触蜂群配置已保存生效！');
     refreshBrainTopoModal();
   };
+
   const resetBrainHealthBtn = document.getElementById('resetBrainHealthBtn');
   if (resetBrainHealthBtn) resetBrainHealthBtn.onclick = async () => {
     await api('/api/brain/topology/reset-health', { method: 'POST' });
     showToast('🔄 已清除节点超时冷静期');
     refreshBrainTopoModal();
+  };
+
+  const synapticFreezeBtn = document.getElementById('synapticFreezeBtn');
+  if (synapticFreezeBtn) synapticFreezeBtn.onclick = async () => {
+    const nextFrozen = !(_synapticStateCache?.weights?.frozen);
+    await api('/api/synaptic/freeze', {
+      method: 'POST',
+      body: JSON.stringify({ frozen: nextFrozen }),
+    });
+    showToast(nextFrozen ? '❄️ 突触进化已冻结' : '🔓 突触进化已解冻');
+    refreshBrainTopoModal();
+  };
+
+  const synapticRollbackBtn = document.getElementById('synapticRollbackBtn');
+  if (synapticRollbackBtn) synapticRollbackBtn.onclick = async () => {
+    try {
+      const res = await api('/api/synaptic/rollback', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      showToast(`⏪ 已一键回滚至稳定版本 Gen ${res?.weights?.generation || 1}`);
+      refreshBrainTopoModal();
+    } catch (err) {
+      showToast('回滚失败: ' + err.message);
+    }
+  };
+
+  const synapticOrderQuickAddBtn = document.getElementById('synapticOrderQuickAddBtn');
+  if (synapticOrderQuickAddBtn) synapticOrderQuickAddBtn.onclick = async () => {
+    const inp = document.getElementById('synapticOrderQuickInput');
+    const content = (inp?.value || '').trim();
+    if (!content) return;
+    try {
+      const res = await api('/api/orders', {
+        method: 'POST',
+        body: JSON.stringify({
+          content,
+          scope: 'standing',
+          project_id: state.projectId || 'global',
+          source: 'direct_order',
+        }),
+      });
+      if (inp) inp.value = '';
+      const supCnt = (res?.order?.superseded_ids || []).length;
+      showToast(supCnt > 0 ? `👑 新医嘱已立即置顶生效（已静默覆盖 ${supCnt} 条冲突旧规）` : '👑 新医嘱已立即置顶生效！');
+      refreshBrainTopoModal();
+    } catch (err) {
+      showToast('下达医嘱失败: ' + err.message);
+    }
   };
 
   // Close new modals on backdrop click
@@ -7258,6 +8257,7 @@
     .then(() => {
       refreshNotebookWorkspace();
       refreshBrainTopoModal();
+      refreshRhythmArchitectState();
     })
     .catch(err => showToast('初始化失败: ' + err.message));
 })();

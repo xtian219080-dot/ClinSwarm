@@ -53,12 +53,27 @@ from kernel.orchestrator import (
     sanitize_parallel_layer_nodes,
     should_bypass_local_post_processing,
 )
-from kernel.orders import build_local_ward_status_summary, merge_active_order_directives
+from kernel.orders import (
+    build_dual_layer_orders_injection,
+    build_local_ward_status_summary,
+    merge_active_order_directives,
+)
 from kernel.pacemaker_rl import maybe_apply_epsilon_exploration, record_pacemaker_episode
 from kernel.plugin_loader import PluginRegistry
 from kernel.registry import is_local_mlx_node, list_registry_nodes
 from kernel.sessions import SLIDING_WINDOW_TURNS, SessionMemoryStore
 from kernel.skill_plasmids import SkillPlasmid, SkillPlasmidWorkshop
+from kernel.synaptic_evolution import (
+    POOL_LABELS,
+    classify_neuromodulator_pool,
+    classify_task_signature,
+    detect_implicit_pain_signals,
+    get_pool_weights,
+    list_available_rhythms,
+    lookup_spinal_reflex,
+    run_fast_loop_tuning,
+)
+from kernel.synaptic_field import SynapticConcentrationDish
 
 
 class BudgetFuseTripped(RuntimeError):
@@ -410,10 +425,42 @@ class SwarmRouter:
             notebook_ctx.get("requires_local_only")
         )
 
-        # Physician Orders / Core Directives (loaded BEFORE brain topology & sensory planning!)
-        active_orders, order_directives, orders_block = merge_active_order_directives(
+        # Dual-Layer Human Orders: top-pin ALL orders to thalamus, and quality/format/redline orders to EVERY bee!
+        active_orders, order_directives, orders_block, bee_orders_block = build_dual_layer_orders_injection(
             project_id=project_id,
             session_id=persistent_session_id or None,
+        )
+        available_rhythms = list_available_rhythms()
+        default_rhythm = classify_neuromodulator_pool(prompt)
+        hook_rhythm = self.plugins.dispatch_before_rhythm_select(
+            project_id=project_id,
+            user_prompt=prompt,
+            default_rhythm=default_rhythm,
+            available_rhythms=available_rhythms,
+        )
+        active_pool = (
+            str(hook_rhythm.get("selected_rhythm") or default_rhythm)
+            if isinstance(hook_rhythm, dict)
+            else default_rhythm
+        )
+        pool_weights = get_pool_weights(active_pool)
+        rhythm_decision: Dict[str, Any] = {
+            "rhythm_id": active_pool,
+            "display_name": str(pool_weights.get("label") or POOL_LABELS.get(active_pool, active_pool)),
+            "color_hex": str(pool_weights.get("color_hex") or "#3E8E7E"),
+            "default_rhythm": default_rhythm,
+            "confidence": float(hook_rhythm.get("confidence", 0.85)) if isinstance(hook_rhythm, dict) else 0.85,
+            "reason": str(hook_rhythm.get("reason") or "") if isinstance(hook_rhythm, dict) else "",
+            "is_cross_rhythm": bool(hook_rhythm.get("is_cross_rhythm", False)) if isinstance(hook_rhythm, dict) else False,
+            "plugin_active": isinstance(hook_rhythm, dict),
+        }
+        turn_dish = SynapticConcentrationDish(
+            lam=float(pool_weights["lambda"]),
+            alpha=float(pool_weights["alpha"]),
+            alpha_cross_vendor=float(pool_weights["alpha_cross_vendor"]),
+            alpha_same_model=float(pool_weights["alpha_same_model"]),
+            beta=float(pool_weights["beta"]),
+            formula_expr=str(pool_weights["formula_expr"]),
         )
 
         # Re-evaluate Smart Mode (`auto`) with full awareness of Notebook sources, attachments, and active orders
@@ -873,9 +920,11 @@ class SwarmRouter:
         episodic_prompt_block = f"{safe_episodic_block}\n\n" if safe_episodic_block else ""
         mm_prompt_block = f"【多模态附件解析内容】\n{compressed_mm}\n\n" if compressed_mm else ""
         summary_block = f"\n【更早对话滚动摘要】\n{safe_rolling_summary}" if safe_rolling_summary else ""
+        bee_orders_prefix = f"{bee_orders_block}\n\n" if bee_orders_block else ""
         if effective_mode == "chat" or brain_topo.get("topology_mode") == "reflex":
             cloud_system = (
-                "你是 Kanade（奏），一位清澈、敏锐、善于陪伴学习与探索的智能伙伴。请用自然语言直接回复用户。"
+                bee_orders_prefix
+                + "你是 Kanade（奏），一位清澈、敏锐、善于陪伴学习与探索的智能伙伴。请用自然语言直接回复用户。"
                 "若提供了项目知识源或附件，请忠实依据来源作答并注明出处，不编造事实。"
                 + (f"\n{shared_ctx}" if shared_ctx else "")
                 + summary_block
@@ -883,20 +932,26 @@ class SwarmRouter:
             )
             cloud_prompt = f"{notebook_prompt_block}{episodic_prompt_block}{mm_prompt_block}{safe_user_prompt}"
             pf_reflex = list((brain_topo.get("regions") or {}).get("prefrontal", {}).get("nodes") or [])
+            spinal_hit = lookup_spinal_reflex(prompt, "reflex")
+            spinal_node = str((spinal_hit or {}).get("node_id") or "").strip()
             if order_directives.get("prefer_local_for_simple") and available_local_nodes and not brain_topo.get("local_in_cooldown"):
                 chat_target = [conductor_node_id]
                 chat_rationale = "遵循核心指令：轻量对话直连本地脑区（¥0）"
+            elif spinal_node and spinal_node in active_cloud_nodes and not local_only_locked:
+                chat_target = [spinal_node]
+                chat_rationale = f"脊髓快反射命中（连胜≥3次）· 直通 {spinal_node}"
             else:
                 chat_target = pf_reflex[:1] or active_cloud_nodes[:1] or available_local_nodes[:1]
-                chat_rationale = f"动态大脑 [{brain_topo['label']}] 单核直出"
+                chat_rationale = f"突触蜂群 [{brain_topo['label']}] 单核直出"
             formation_plan = {
-                "source": "chat_direct",
+                "source": "spinal_reflex" if (spinal_node and chat_target == [spinal_node]) else "chat_direct",
                 "rationale": chat_rationale,
                 "steps": [{"layer": 1, "primitive": "SOLO", "nodes": chat_target, "goal": "自然语言直接回复"}],
             }
         else:
             cloud_system = (
-                "你是 Kanade（奏）的专业协奏大脑。请给出准确、精炼、结构化的高质量解答；"
+                bee_orders_prefix
+                + "你是 Kanade（奏）的突触蜂群专业微蜂。请给出准确、精炼、结构化的高质量解答；"
                 "若存在证据缺口、混杂偏倚或反例，必须直白指出，切勿迎合。"
                 "若用户请求可视化/交互演示/小工具，可直接输出完整自包含的 ```html 代码块供右侧 Live Canvas 即时预览运行。"
                 + (f"\n{shared_ctx}" if shared_ctx else "")
@@ -1478,6 +1533,131 @@ class SwarmRouter:
                     }
                 )
 
+        # Synaptic Concentration Dish recording + 0-token pure-Python Fast-Loop tuning
+        ok_results = [r for r in cloud_results if r.ok and r.content.strip()]
+        primary_card = None
+        for idx_r, r in enumerate(ok_results):
+            excerpt_payload = _extract_substantive_excerpt(r.content, max_chars=260) or r.content.strip()[:260]
+            art_id = turn_dish.store_artifact(
+                r.content.strip(),
+                node_id=r.node_id,
+                bee_id=f"{r.node_id}#bee_{idx_r + 1}",
+                track="main",
+                stance="explore" if idx_r == 0 else "verify",
+                latency_ms=r.latency_ms,
+                cost_cny=r.cost_cny,
+            )
+            if idx_r == 0:
+                primary_card = turn_dish.emit_card(
+                    card_type="hypothesis",
+                    payload=excerpt_payload,
+                    concentration=0.48,
+                    artifact_id=art_id,
+                    bee_id=f"{r.node_id}#bee_1",
+                    model_id=r.node_id,
+                    track="main",
+                )
+            elif primary_card is not None:
+                turn_dish.update_field(
+                    primary_card["id"],
+                    "confirm",
+                    reason=f"{self.adapter.get_display_name(r.node_id)} 复核确认",
+                    actor_bee_id=f"{r.node_id}#bee_{idx_r + 1}",
+                    actor_model_id=r.node_id,
+                    actor_stance="verify",
+                )
+        if not ok_results and final_markdown.strip():
+            local_art_id = turn_dish.store_artifact(
+                final_markdown.strip(),
+                node_id="local_mlx",
+                bee_id="local_mlx#bee_1",
+                track="main",
+                stance="synthesize",
+            )
+            turn_dish.emit_card(
+                card_type="hypothesis",
+                payload=_extract_substantive_excerpt(final_markdown, max_chars=260) or final_markdown.strip()[:260],
+                concentration=0.45,
+                artifact_id=local_art_id,
+                bee_id="local_mlx#bee_1",
+                model_id="local_mlx",
+                track="main",
+            )
+        elif primary_card is not None and len(ok_results) >= 2:
+            turn_dish.apply_lateral_inhibition(primary_card["id"], reason="高置信主线胜出")
+
+        prev_user_prompt = str(recent_turns[-1].get("user_message") or "") if recent_turns else ""
+        had_node_error = any(not r.ok for r in cloud_results)
+        implicit_pain = detect_implicit_pain_signals(
+            prompt=prompt,
+            final_markdown=final_markdown,
+            had_node_error=had_node_error,
+            spent_cny=spent_cny,
+            budget_limit_cny=limit_cny,
+            previous_user_prompt=prev_user_prompt,
+        )
+        metabolic_mode_used = str(brain_topo.get("mode") or "emergent")
+        if metabolic_mode_used in ("auto", "hybrid_dual", "council"):
+            metabolic_mode_used = "emergent"
+        synaptic_tune = run_fast_loop_tuning(
+            prompt=prompt,
+            nodes_used=[r.node_id for r in ok_results] or [r.node_id for r in cloud_results],
+            metabolic_mode=metabolic_mode_used,
+            pool_name=active_pool,
+            explicit_rating=None,
+            implicit_signals=implicit_pain,
+            spent_cny=spent_cny,
+            total_ms=total_ms,
+            complete_delivery=bool(final_markdown.strip()) and ("implicit_code_truncation" not in implicit_pain),
+            card_events=[
+                {
+                    "type": c.get("type", "hypothesis"),
+                    "track": c.get("track", "main"),
+                    "concentration": float(c.get("concentration", 0.0)),
+                    "cross_confirmed": len(turn_dish._source_models.get(cid, set())) >= 2,
+                }
+                for cid, c in turn_dish.cards.items()
+            ],
+        )
+        # Standard Microkernel Hook 2: push read-only post-turn telemetry to enabled plugins
+        turn_pain_score = min(1.0, 0.35 * len(implicit_pain) + (0.25 if had_node_error else 0.0))
+        self.plugins.dispatch_after_turn_feedback(
+            {
+                "turn_id": run_id,
+                "rhythm_id": active_pool,
+                "project_id": project_id,
+                "routing_confidence": float(rhythm_decision.get("confidence", 0.85)),
+                "pain_score": round(turn_pain_score, 4),
+                "delta_beta": float(synaptic_tune.get("delta_beta", 0.0)),
+                "delta_lambda": float(synaptic_tune.get("delta_lambda", 0.0)),
+                "task_tags": [classify_task_signature(prompt)],
+            }
+        )
+
+        rhythm_display = rhythm_decision["display_name"]
+        synaptic_ecg_lines = [
+            str(entry.get("text") or "")
+            for entry in turn_dish.get_compact_ecg_lines(max_lines=5)
+            if isinstance(entry, dict) and entry.get("text")
+        ]
+        if not synaptic_ecg_lines:
+            synaptic_ecg_lines = [
+                f"⚡ 节律 [{rhythm_display}] · 节点 {ok_count}/{max(1, len(cloud_results))} 完成收口"
+            ]
+        synaptic_snapshot = {
+            "pool": active_pool,
+            "pool_label": rhythm_display,
+            "rhythm": rhythm_decision,
+            "generation": int(synaptic_tune.get("generation", pool_weights.get("generation", 1))),
+            "lambda": synaptic_tune.get("lambda", pool_weights["lambda"]),
+            "alpha": synaptic_tune.get("alpha", pool_weights["alpha"]),
+            "beta": synaptic_tune.get("beta", pool_weights["beta"]),
+            "implicit_pain": implicit_pain,
+            "rolled_back": bool((synaptic_tune.get("rollback_event") or {}).get("rolled_back")),
+            "lines": synaptic_ecg_lines,
+        }
+        yield {"event": "synaptic_ecg", "data": synaptic_snapshot}
+
         yield {
             "event": "diagnostic",
             "data": {
@@ -1503,6 +1683,10 @@ class SwarmRouter:
                 "working_memory_label": working_memory_label,
                 "formation_trace": formation_trace,
                 "brain_topology": brain_topo,
+                "synaptic_pool": active_pool,
+                "rhythm": rhythm_decision,
+                "synaptic_generation": synaptic_snapshot["generation"],
+                "synaptic_ecg": synaptic_ecg_lines,
                 "notebook_sources_used": notebook_sources_used,
                 "episodic_hits_count": len(episodic_hits),
                 "strengths": strengths,
@@ -1527,6 +1711,10 @@ class SwarmRouter:
                 "formation": formation_trace,
                 "formation_plan": formation_plan,
                 "brain_topology": brain_topo,
+                "synaptic_pool": active_pool,
+                "rhythm": rhythm_decision,
+                "synaptic_generation": synaptic_snapshot["generation"],
+                "synaptic_ecg": synaptic_ecg_lines,
                 "notebook_sources_used": notebook_sources_used,
                 "episodic_hits_count": len(episodic_hits),
                 "textual_gradient": textual_gradient,

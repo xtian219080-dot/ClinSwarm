@@ -123,6 +123,17 @@ from kernel.registry import (
 from kernel.router import SwarmRouter
 from kernel.sessions import SessionMemoryStore
 from kernel.skill_plasmids import SkillPlasmidWorkshop
+from kernel.synaptic_evolution import (
+    DEFAULT_NEUROMODULATOR_POOLS,
+    POOL_LABELS,
+    ensure_synaptic_files,
+    list_available_rhythms,
+    load_synaptic_weights,
+    rollback_synaptic_generation,
+    run_fast_loop_tuning,
+    run_slow_loop_formula_draft,
+    set_synaptic_evolution_frozen,
+)
 
 # Configure transparent file logging to ~/ClinSwarm/logs/studio.log (or HELIX_LUMA_LOG_FILE)
 _default_log_dir = Path(os.environ.get("HELIX_LUMA_USER_DIR", str(Path.home() / "ClinSwarm"))) / "logs"
@@ -198,6 +209,7 @@ async def lifespan(_app: FastAPI):
     ensure_registry_file()
     ensure_pacemaker_files()
     ensure_order_files()
+    ensure_synaptic_files()
     ensure_uploads_dir()
     ensure_billing_file()
     _ensure_projects()
@@ -688,10 +700,34 @@ async def api_feedback_positive(req: PositiveFeedbackRequest) -> Dict[str, Any]:
         note=req.note,
         project_id=req.project_id,
     )
+    topo_cfg = load_brain_topology_config()
+    metabolic = str(topo_cfg.get("mode") or "emergent")
+    if metabolic in ("auto", "hybrid_dual", "council"):
+        metabolic = "emergent"
+    syn_tune = run_fast_loop_tuning(
+        prompt=req.prompt,
+        nodes_used=[e.get("to") or e.get("from") for e in (req.edges or []) if isinstance(e, dict) and (e.get("to") or e.get("from"))],
+        metabolic_mode=metabolic,
+        explicit_rating="positive",
+        complete_delivery=True,
+    )
+    plugins.dispatch_after_turn_feedback(
+        {
+            "turn_id": req.episode_id or f"pos-{uuid.uuid4().hex[:8]}",
+            "rhythm_id": syn_tune.get("active_pool", "engineering_build"),
+            "project_id": req.project_id,
+            "routing_confidence": 0.9,
+            "pain_score": 0.0,
+            "delta_beta": float(syn_tune.get("delta_beta", 0.0)),
+            "delta_lambda": float(syn_tune.get("delta_lambda", 0.0)),
+            "task_tags": [str(syn_tune.get("task_sig") or "general")],
+        }
+    )
     return {
         "saved": True,
         "record": rec,
         "episode": ep,
+        "synaptic": syn_tune,
         "total": len(list_evolution_dataset(limit=500)),
     }
 
@@ -708,7 +744,35 @@ async def api_feedback_negative(req: NegativeFeedbackRequest) -> Dict[str, Any]:
     )
     if req.skill_ids:
         skills_workshop.record_outcome(req.skill_ids, "rejected")
-    return {"saved": True, "error_entry": entry, "total_errors": len(list_error_kb(limit=500))}
+    topo_cfg = load_brain_topology_config()
+    metabolic = str(topo_cfg.get("mode") or "emergent")
+    if metabolic in ("auto", "hybrid_dual", "council"):
+        metabolic = "emergent"
+    syn_tune = run_fast_loop_tuning(
+        prompt=req.prompt,
+        nodes_used=list(req.nodes_used or []),
+        metabolic_mode=metabolic,
+        explicit_rating="negative",
+        complete_delivery=False,
+    )
+    plugins.dispatch_after_turn_feedback(
+        {
+            "turn_id": f"neg-{uuid.uuid4().hex[:8]}",
+            "rhythm_id": syn_tune.get("active_pool", "engineering_build"),
+            "project_id": req.project_id,
+            "routing_confidence": 0.55,
+            "pain_score": 0.85,
+            "delta_beta": float(syn_tune.get("delta_beta", 0.0)),
+            "delta_lambda": float(syn_tune.get("delta_lambda", 0.0)),
+            "task_tags": [str(syn_tune.get("task_sig") or "general")],
+        }
+    )
+    return {
+        "saved": True,
+        "error_entry": entry,
+        "synaptic": syn_tune,
+        "total_errors": len(list_error_kb(limit=500)),
+    }
 
 
 @app.get("/api/evolution/errors")
@@ -1547,11 +1611,26 @@ class NotebookMemoryMdRequest(BaseModel):
 
 
 class BrainTopologyUpdateRequest(BaseModel):
-    mode: Optional[Literal["auto", "reflex", "hybrid_dual", "council", "local_offline"]] = None
+    mode: Optional[Literal["auto", "emergent", "reflex", "hybrid_dual", "council", "local_offline"]] = None
     conductor_node: Optional[str] = None
+    thalamus_node: Optional[str] = None
     hands_node: Optional[str] = None
+    slow_brain_pool: Optional[List[str]] = None
     auto_failover_on_timeout: Optional[bool] = None
     timeout_cooldown_sec: Optional[int] = None
+
+
+class SynapticFreezeRequest(BaseModel):
+    frozen: bool
+
+
+class SynapticRollbackRequest(BaseModel):
+    generation: Optional[int] = None
+
+
+class SynapticSlowLoopRequest(BaseModel):
+    task_sig: str = Field(default="general")
+    slow_brain_node: Optional[str] = None
 
 
 @app.get("/api/notebooks/{project_id}/sources")
@@ -1734,15 +1813,29 @@ async def api_search_episodic_memory(
 
 @app.get("/api/brain/topology")
 async def api_get_brain_topology() -> Dict[str, Any]:
+    all_nodes = list_registry_nodes()
     local_nodes = [
         {"id": n.id, "display_name": n.display_name, "model_id": n.model_id, "enabled": n.enabled}
-        for n in list_registry_nodes()
+        for n in all_nodes
         if n.provider_type == "mlx_local"
+    ]
+    cloud_nodes = [
+        {
+            "id": n.id,
+            "display_name": n.display_name,
+            "model_id": n.model_id,
+            "provider_type": n.provider_type,
+            "enabled": n.enabled,
+        }
+        for n in all_nodes
+        if n.provider_type != "mlx_local"
     ]
     return {
         "config": load_brain_topology_config(),
         "health": get_node_health_snapshot(),
         "local_nodes": local_nodes,
+        "cloud_nodes": cloud_nodes,
+        "synaptic": load_synaptic_weights(),
     }
 
 
@@ -1757,6 +1850,186 @@ async def api_update_brain_topology(req: BrainTopologyUpdateRequest) -> Dict[str
 async def api_reset_brain_health() -> Dict[str, Any]:
     reset_node_health()
     return {"reset": True, "health": get_node_health_snapshot()}
+
+
+# --- Synaptic Swarm Microkernel Plasticity & Sovereignty (`/api/synaptic/*`) ---
+
+@app.get("/api/synaptic/state")
+async def api_get_synaptic_state(project_id: Optional[str] = None) -> Dict[str, Any]:
+    weights = load_synaptic_weights()
+    active_orders = list_physician_orders(active_only=True, project_id=project_id)
+    pitfalls = list_error_kb(limit=12)
+    playbook = list_playbook(limit=12)
+    rhythms = list_available_rhythms(weights)
+    label_map = {r["id"]: r["label"] for r in rhythms}
+    return {
+        "weights": weights,
+        "active_pool": weights.get("active_pool", "engineering_build"),
+        "pool_labels": {**POOL_LABELS, **label_map},
+        "neuromodulator_pools": weights.get("neuromodulator_pools") or DEFAULT_NEUROMODULATOR_POOLS,
+        "rhythms": rhythms,
+        "orders": active_orders,
+        "pitfalls": pitfalls,
+        "playbook": playbook,
+        "dual_evolution": get_dual_evolution_summary(limit=8),
+    }
+
+
+@app.post("/api/synaptic/freeze")
+async def api_freeze_synaptic_evolution(req: SynapticFreezeRequest) -> Dict[str, Any]:
+    weights = set_synaptic_evolution_frozen(req.frozen)
+    return {"frozen": bool(weights.get("frozen")), "weights": weights}
+
+
+@app.post("/api/synaptic/rollback")
+async def api_rollback_synaptic_generation(req: SynapticRollbackRequest) -> Dict[str, Any]:
+    try:
+        weights = rollback_synaptic_generation(req.generation)
+        return {"rolled_back": True, "weights": weights}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/synaptic/slow-loop")
+async def api_trigger_synaptic_slow_loop(req: SynapticSlowLoopRequest) -> Dict[str, Any]:
+    settings = load_settings()
+    topo = load_brain_topology_config()
+    if topo.get("mode") == "local_offline":
+        return {"promoted": False, "reason": "当前处于纯本地离线模式，禁止唤醒云端慢思考"}
+    slow_pool = list(topo.get("slow_brain_pool") or ["cf_opus", "cf_astra", "deepseek"])
+    chosen = req.slow_brain_node or (slow_pool[0] if slow_pool else "cf_opus")
+    return await run_slow_loop_formula_draft(
+        adapter=adapter,
+        settings=settings,
+        slow_brain_node=chosen,
+        task_sig=req.task_sig,
+        local_only_locked=False,
+    )
+
+
+# --- Pluggable Plugin REST APIs: `rhythm_architect` (节律调谐器) ---
+
+class RhythmToggleRequest(BaseModel):
+    enabled: bool
+
+
+class RhythmApproveRequest(BaseModel):
+    display_name: Optional[str] = Field(default=None, max_length=40)
+    color_hex: Optional[str] = Field(default=None, max_length=16)
+    bind_to_project_id: Optional[str] = None
+
+
+class RhythmOverrideRequest(BaseModel):
+    turn_id: str = Field(default="")
+    project_id: str = Field(default="global")
+    prompt: str = Field(default="")
+    from_rhythm: str = Field(default="")
+    to_rhythm: str = Field(..., min_length=1)
+
+
+class RhythmProjectDefaultsRequest(BaseModel):
+    project_id: Optional[str] = None
+    preferred_rhythm: Optional[str] = None
+    defaults: Optional[Dict[str, str]] = None
+
+
+def _require_rhythm_architect_engine():
+    inst = plugins.get_instance("rhythm_architect")
+    eng = getattr(inst, "engine", None) if inst is not None else None
+    if eng is None:
+        raise HTTPException(status_code=404, detail="未装载 rhythm_architect 插件")
+    return eng
+
+
+@app.get("/api/plugins/rhythm_architect/status")
+async def api_rhythm_architect_status() -> Dict[str, Any]:
+    eng = _require_rhythm_architect_engine()
+    return eng.get_status_summary()
+
+
+@app.post("/api/plugins/rhythm_architect/toggle")
+async def api_rhythm_architect_toggle(req: RhythmToggleRequest) -> Dict[str, Any]:
+    eng = _require_rhythm_architect_engine()
+    enabled = eng.set_enabled(req.enabled)
+    return {"enabled": enabled, "status": eng.get_status_summary()}
+
+
+@app.get("/api/plugins/rhythm_architect/proposals")
+async def api_rhythm_architect_proposals(status: Optional[str] = "pending") -> Dict[str, Any]:
+    eng = _require_rhythm_architect_engine()
+    summary = eng.get_status_summary()
+    return {
+        "enabled": summary["enabled"],
+        "proposals": eng.list_proposals(status=status or None),
+        "capacity_notice": summary.get("capacity_notice"),
+        "total_rhythms": summary["total_rhythms"],
+        "max_rhythms": summary["max_rhythms"],
+    }
+
+
+@app.post("/api/plugins/rhythm_architect/proposals/{proposal_id}/approve")
+async def api_rhythm_architect_approve(proposal_id: str, req: RhythmApproveRequest) -> Dict[str, Any]:
+    eng = _require_rhythm_architect_engine()
+    try:
+        return eng.approve_proposal(
+            proposal_id,
+            display_name=req.display_name,
+            color_hex=req.color_hex,
+            bind_to_project_id=req.bind_to_project_id,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/plugins/rhythm_architect/proposals/{proposal_id}/dismiss")
+async def api_rhythm_architect_dismiss(proposal_id: str) -> Dict[str, Any]:
+    eng = _require_rhythm_architect_engine()
+    try:
+        return eng.dismiss_proposal(proposal_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/plugins/rhythm_architect/override")
+async def api_rhythm_architect_override(req: RhythmOverrideRequest) -> Dict[str, Any]:
+    eng = _require_rhythm_architect_engine()
+    try:
+        rec = eng.record_override(
+            turn_id=req.turn_id,
+            project_id=req.project_id,
+            prompt=req.prompt,
+            from_rhythm=req.from_rhythm,
+            to_rhythm=req.to_rhythm,
+        )
+        return {"saved": True, "override": rec}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/plugins/rhythm_architect/project-defaults")
+async def api_rhythm_architect_get_project_defaults() -> Dict[str, Any]:
+    eng = _require_rhythm_architect_engine()
+    return {
+        "defaults": eng.get_project_defaults(),
+        "available_rhythms": list_available_rhythms(),
+    }
+
+
+@app.put("/api/plugins/rhythm_architect/project-defaults")
+async def api_rhythm_architect_put_project_defaults(req: RhythmProjectDefaultsRequest) -> Dict[str, Any]:
+    eng = _require_rhythm_architect_engine()
+    try:
+        if req.defaults is not None:
+            updated = eng.update_project_defaults(req.defaults)
+        elif req.project_id and req.preferred_rhythm:
+            updated = eng.set_project_default(req.project_id, req.preferred_rhythm)
+        else:
+            raise HTTPException(status_code=400, detail="请提供 project_id + preferred_rhythm 或 defaults 映射")
+        return {"defaults": updated}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.get("/api/evolution/dual")

@@ -28,12 +28,15 @@ from kernel.config import DATA_DIR
 
 BRAIN_TOPOLOGY_CONFIG_PATH = DATA_DIR / "brain_topology.json"
 
-BrainMode = Literal["auto", "reflex", "hybrid_dual", "council", "local_offline"]
+BrainMode = Literal["auto", "emergent", "reflex", "hybrid_dual", "council", "local_offline"]
+VALID_BRAIN_MODES = frozenset({"auto", "emergent", "reflex", "hybrid_dual", "council", "local_offline"})
 
 DEFAULT_BRAIN_TOPOLOGY_CONFIG: Dict[str, Any] = {
-    "mode": "auto",
+    "mode": "emergent",
+    "thalamus_node": "local_mlx",
     "conductor_node": "local_mlx",
     "hands_node": "local_mlx",
+    "slow_brain_pool": ["cf_opus", "cf_astra", "deepseek"],
     "auto_failover_on_timeout": True,
     "timeout_cooldown_sec": 180,
 }
@@ -51,8 +54,14 @@ def load_brain_topology_config() -> Dict[str, Any]:
                 cfg.update({k: v for k, v in raw.items() if k in DEFAULT_BRAIN_TOPOLOGY_CONFIG})
         except Exception:
             pass
-    if cfg.get("mode") not in ("auto", "reflex", "hybrid_dual", "council", "local_offline"):
-        cfg["mode"] = "auto"
+    if cfg.get("mode") not in VALID_BRAIN_MODES:
+        cfg["mode"] = "emergent"
+    # Sync thalamus_node <-> conductor_node seamlessly
+    thalamus = str(cfg.get("thalamus_node") or cfg.get("conductor_node") or "local_mlx")
+    cfg["thalamus_node"] = thalamus
+    cfg["conductor_node"] = thalamus
+    if not isinstance(cfg.get("slow_brain_pool"), list):
+        cfg["slow_brain_pool"] = list(DEFAULT_BRAIN_TOPOLOGY_CONFIG["slow_brain_pool"])
     return cfg
 
 
@@ -61,8 +70,15 @@ def save_brain_topology_config(patch: Dict[str, Any]) -> Dict[str, Any]:
     for k in DEFAULT_BRAIN_TOPOLOGY_CONFIG:
         if k in patch and patch[k] is not None:
             cfg[k] = patch[k]
-    if cfg.get("mode") not in ("auto", "reflex", "hybrid_dual", "council", "local_offline"):
-        cfg["mode"] = "auto"
+    if "thalamus_node" in patch and patch["thalamus_node"]:
+        cfg["conductor_node"] = str(patch["thalamus_node"])
+        cfg["hands_node"] = str(patch["thalamus_node"])
+    elif "conductor_node" in patch and patch["conductor_node"]:
+        cfg["thalamus_node"] = str(patch["conductor_node"])
+    if cfg.get("mode") not in VALID_BRAIN_MODES:
+        cfg["mode"] = "emergent"
+    if isinstance(cfg.get("slow_brain_pool"), list):
+        cfg["slow_brain_pool"] = list(dict.fromkeys(str(x).strip() for x in cfg["slow_brain_pool"] if str(x).strip()))
     cfg["timeout_cooldown_sec"] = max(30, min(900, int(cfg.get("timeout_cooldown_sec") or 180)))
     BRAIN_TOPOLOGY_CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     BRAIN_TOPOLOGY_CONFIG_PATH.write_text(
@@ -419,13 +435,13 @@ def plan_brain_topology(
             has_notebook_sources=has_notebook_sources,
             effective_mode=effective_mode,
         )
-        if requested_brain_mode != "auto":
+        if requested_brain_mode not in ("auto", "emergent"):
             # Only explicit top-panel lock can enter `council` (or force `reflex` / `hybrid_dual`)
             topo_mode = requested_brain_mode
         elif complexity == "light":
             topo_mode = "reflex"
         else:
-            # Smart mode (`auto`) STRICTLY caps complex tasks to `hybrid_dual` (max 2 cloud nodes serial);
+            # Smart / Emergent mode (`auto` / `emergent`) STRICTLY caps complex tasks to `hybrid_dual`;
             # NEVER auto-triggers 4~8 node `council`.
             topo_mode = "hybrid_dual"
 
@@ -518,8 +534,10 @@ def plan_brain_topology(
         "failover_used": failover_used,
         "local_in_cooldown": local_cooldown,
         "cooldown_reason": cooldown_reason,
+        "thalamus_node": conductor_local,
         "conductor_node": conductor_local,
         "hands_node": hands_local,
+        "slow_brain_pool": list(cfg.get("slow_brain_pool") or []),
         "dual_cloud_chain": dual_cloud_chain[:2],
         "skip_local_contract_lock": skip_local_contract_lock,
         "skip_local_vlm": skip_local_vlm,
