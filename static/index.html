@@ -5773,14 +5773,18 @@
   }
 
   function _findNodeLastError(nid) {
-    const telErr = state.nodeTelemetry[nid]?.error;
-    if (telErr) return String(telErr);
+    const tel = state.nodeTelemetry[nid];
+    if (tel) {
+      if (tel.error) return String(tel.error);
+      if (tel.status === 'done' || tel.status === 'running') return '';
+    }
     const steps = (state.lastRun && Array.isArray(state.lastRun.formation)) ? state.lastRun.formation : [];
     for (let i = steps.length - 1; i >= 0; i--) {
       const nodes = Array.isArray(steps[i].nodes) ? steps[i].nodes : [];
       for (const item of nodes) {
-        if (item && typeof item === 'object' && item.node_id === nid && item.error) {
-          return String(item.error);
+        if (item && typeof item === 'object' && item.node_id === nid) {
+          if (item.error) return String(item.error);
+          if (item.ok) return '';
         }
       }
     }
