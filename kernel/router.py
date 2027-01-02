@@ -1468,21 +1468,67 @@ class SwarmRouter:
                             textual_gradient = " / ".join(lines[:2])[:180]
                         else:
                             textual_gradient = await propagate_backward_gradient(critic_res.content, self.adapter, settings)
-                    elif is_final_delivery_step and valid_prev:
-                        # Final-review node failed or returned empty/"None": NEVER overwrite valid upstream output!
-                        fallback_node = max(valid_prev, key=lambda r: (not is_local_mlx_node(r.node_id), len(r.content.strip())))
-                        final_refined_output = fallback_node.content.strip()
-                        final_delivery_node_id = fallback_node.node_id
+                    elif is_final_delivery_step:
+                        # One-shot automatic flagship failover (respects standing order `fallback_map`, e.g. cf_opus -> cf_astra/GPT)
                         err_reason = str(critic_res.error or "返回空/无效内容")[:140]
-                        turn_dish.ecg_trace.append(
-                            {
-                                "event": "fallback",
-                                "track": "main",
-                                "text": f"终审节点 {critic_res.node_id} 失败回退（{err_reason}）→ 已自动交付上游节点 {fallback_node.node_id} 的完整有效输出",
-                                "concentration": 0.65,
-                                "ts": round(time.time(), 2),
-                            }
-                        )
+                        fb_map = dict(order_directives.get("fallback_map") or {})
+                        alt_critic: Optional[str] = fb_map.get(critic_res.node_id)
+                        if not alt_critic:
+                            # Default flagship failover preference: cf_opus <-> cf_astra (GPT), then any other healthy cloud flagship
+                            preferred_alts = [
+                                n for n in (["cf_astra", "cf_opus", "vertex_gemini"] + active_cloud_nodes)
+                                if n != critic_res.node_id and n not in blocked_nodes and settings.get_node_mode(n, True) != "disabled"
+                            ]
+                            alt_critic = preferred_alts[0] if preferred_alts else None
+
+                        failover_succeeded = False
+                        if alt_critic and not local_only_locked:
+                            alt_res = await run_adversarial_critique(
+                                alt_critic,
+                                safe_user_prompt,
+                                candidate,
+                                self.adapter,
+                                settings,
+                                history_messages=cloud_history_messages or None,
+                                rolling_summary=safe_rolling_summary,
+                                is_final_delivery=True,
+                                images=mm_vision_images or None,
+                                documents=mm_pdf_docs or None,
+                                upstream_results=valid_prev,
+                            )
+                            step_results.append(alt_res)
+                            if alt_res.ok and is_valid_model_text(alt_res.content):
+                                final_refined_output = alt_res.content.strip()
+                                final_delivery_node_id = alt_res.node_id
+                                failover_succeeded = True
+                                if should_bypass_local_post_processing(alt_res.node_id, local_only_locked=local_only_locked):
+                                    discussion_synthesis = ""
+                                    distilled_output = ""
+                                    textual_gradient = ""
+                                turn_dish.ecg_trace.append(
+                                    {
+                                        "event": "failover",
+                                        "track": "main",
+                                        "text": f"终审节点 {critic_res.node_id} 失败（{err_reason}）→ 已自动切换 {alt_res.node_id} 完成终审交付",
+                                        "concentration": 0.82,
+                                        "ts": round(time.time(), 2),
+                                    }
+                                )
+
+                        if not failover_succeeded and valid_prev:
+                            # Final-review & failover both unavailable: NEVER overwrite valid upstream output!
+                            fallback_node = max(valid_prev, key=lambda r: (not is_local_mlx_node(r.node_id), len(r.content.strip())))
+                            final_refined_output = fallback_node.content.strip()
+                            final_delivery_node_id = fallback_node.node_id
+                            turn_dish.ecg_trace.append(
+                                {
+                                    "event": "fallback",
+                                    "track": "main",
+                                    "text": f"终审节点 {critic_res.node_id} 失败回退（{err_reason}）→ 已自动交付上游节点 {fallback_node.node_id} 的完整有效输出",
+                                    "concentration": 0.65,
+                                    "ts": round(time.time(), 2),
+                                }
+                            )
                 elif prim == "LOCAL_DISTILL":
                     hands_target = step_nodes[0] if step_nodes else str(brain_topo.get("hands_node") or "local_mlx")
                     distill_res = await run_local_distill(

@@ -189,6 +189,39 @@ def parse_order_directives(text: str) -> Dict[str, Any]:
                 if vid not in prefer_nodes:
                     prefer_nodes.append(vid)
 
+    # Parse conditional failover rules like "opus用不了就切换gpt" / "claude挂了换astra"
+    fallback_map: Dict[str, str] = {}
+    _alias_to_node = {
+        "opus": "cf_opus",
+        "cf_opus": "cf_opus",
+        "claude": "cf_opus",
+        "gpt": "cf_astra",
+        "astra": "cf_astra",
+        "cf_astra": "cf_astra",
+        "gemini": "vertex_gemini",
+        "vertex_gemini": "vertex_gemini",
+        "deepseek": "deepseek",
+        "kimi": "kimi",
+        "mistral": "mistral",
+        "minimax": "minimax",
+        "mimo": "mimo",
+    }
+    m_fb = re.search(
+        r"(cf_opus|cf_astra|vertex_gemini|opus|claude|gpt|astra|gemini|deepseek|kimi|mistral|minimax|mimo)"
+        r"[^。；\n]{0,18}(?:用不了|不可用|失败|报错|挂了|拦截|超时|不行)[^。；\n]{0,14}(?:切换|换成|换用|切到|改用|转用|用|兜底)"
+        r"[^a-zA-Z0-9_]{0,4}(cf_opus|cf_astra|vertex_gemini|opus|claude|gpt|astra|gemini|deepseek|kimi|mistral|minimax|mimo)",
+        low,
+    )
+    if m_fb:
+        src_n = _alias_to_node.get(m_fb.group(1), m_fb.group(1))
+        dst_n = _alias_to_node.get(m_fb.group(2), m_fb.group(2))
+        if src_n and dst_n and src_n != dst_n:
+            fallback_map[src_n] = dst_n
+            # Conditional failover is NOT a ban on the primary node; keep primary available!
+            avoid_nodes = [n for n in avoid_nodes if n != src_n]
+            if src_n not in prefer_nodes:
+                prefer_nodes.append(src_n)
+
     # Remove any node that was explicitly avoided from prefer_nodes
     prefer_nodes = [n for n in prefer_nodes if n not in avoid_nodes]
 
@@ -212,6 +245,7 @@ def parse_order_directives(text: str) -> Dict[str, Any]:
     return {
         "prefer_nodes": prefer_nodes,
         "avoid_nodes": avoid_nodes,
+        "fallback_map": fallback_map,
         "prefer_parallel_mode": prefer_parallel_mode,
         "prefer_discussion": prefer_parallel_mode == "discussion",
         "prefer_isolated": prefer_parallel_mode == "isolated",
@@ -411,6 +445,7 @@ def merge_active_order_directives(
     merged: Dict[str, Any] = {
         "prefer_nodes": [],
         "avoid_nodes": [],
+        "fallback_map": {},
         "prefer_parallel_mode": None,
         "prefer_discussion": False,
         "prefer_isolated": False,
@@ -429,6 +464,8 @@ def merge_active_order_directives(
         for nid in d.get("avoid_nodes") or []:
             if nid not in merged["avoid_nodes"]:
                 merged["avoid_nodes"].append(nid)
+        if isinstance(d.get("fallback_map"), dict):
+            merged["fallback_map"].update(d["fallback_map"])
         if d.get("prefer_parallel_mode"):
             merged["prefer_parallel_mode"] = d["prefer_parallel_mode"]
         for bkey in (

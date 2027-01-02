@@ -5492,22 +5492,61 @@
     const isLocal = _isLocalNodeId(nid);
     const tel = state.nodeTelemetry[nid] || {};
     const errText = _findNodeLastError(nid);
+    const curSeat = (state.settings?.node_modes || {})[nid]
+      || ((state.settings?.enabled_nodes || {})[nid] ? 'active' : 'disabled');
+
+    // Build dynamic list of candidate replacement cloud models (prioritize GPT/cf_astra first!)
+    const allNodesMap = state.nodesStatus?.nodes || {};
+    const swapCandidates = Object.keys(allNodesMap)
+      .filter(k => k !== nid && !_isLocalNodeId(k))
+      .sort((a, b) => (a === 'cf_astra' ? -1 : (b === 'cf_astra' ? 1 : a.localeCompare(b))));
+    if (!swapCandidates.includes('cf_astra') && nid !== 'cf_astra') swapCandidates.unshift('cf_astra');
+    const swapOptsHtml = swapCandidates.map(cid => {
+      const lbl = cid === 'cf_astra' ? 'GPT / Astra (cf_astra)' : `${_nodeDisplayLabel(cid)} (${cid})`;
+      return `<option value="${escapeHtml(cid)}">${escapeHtml(lbl)}</option>`;
+    }).join('');
+
     pop.innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
         <strong>${isLocal ? '🏠 本地节点' : '☁️ 云端节点'}：${escapeHtml(_nodeDisplayLabel(nid))} (${escapeHtml(nid)})</strong>
         <span style="color:var(--text-muted);">${tel.latency_ms ? tel.latency_ms + 'ms' : '待命'} · ¥${(tel.cost_cny || 0).toFixed(4)}</span>
       </div>
       ${errText ? `<div style="margin-bottom:8px;padding:6px 8px;border-radius:8px;background:var(--coral-dim);border:1px solid rgba(251,113,133,0.32);color:var(--coral);font-size:11px;font-family:monospace;white-space:pre-wrap;word-break:break-all;max-height:110px;overflow-y:auto;">⚠️ ${escapeHtml(errText)}</div>` : ''}
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
+        <span style="font-size:11px;color:var(--text-muted);">席位状态：</span>
+        <div class="seat-mode-seg" id="popSeatSeg">
+          <button type="button" class="seat-mode-btn${curSeat === 'active' ? ' active' : ''}" data-seat-mode="active">🟢 主力</button>
+          <button type="button" class="seat-mode-btn${curSeat === 'standby' ? ' active' : ''}" data-seat-mode="standby">🌙 替补</button>
+          <button type="button" class="seat-mode-btn${curSeat === 'disabled' ? ' active' : ''}" data-seat-mode="disabled">⛔ 停用</button>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
         ${nid !== 'local_mlx' ? `
           <button class="ghost-btn" id="popPruneBtn">${isPruned ? '恢复突触连线' : '修剪 / 降级节点'}</button>
-          ${!isLocal ? '<button class="ghost-btn" id="popSwapBtn">替换为 Mistral</button>' : ''}
+          ${!isLocal ? `
+            <div style="display:inline-flex;align-items:center;gap:4px;">
+              <select class="text-input" id="popSwapSelect" style="height:30px;padding:2px 8px;font-size:11.5px;border-radius:9px;width:auto;max-width:170px;">${swapOptsHtml}</select>
+              <button class="ghost-btn primary" id="popSwapBtn" style="height:30px;padding:0 10px;font-size:11.5px;">替换</button>
+            </div>
+          ` : ''}
         ` : '<span style="color:var(--text-muted);">本地主脑为 ¥0 编排/蒸馏核心，可参与并发与收口</span>'}
         <button class="ghost-btn" id="popCloseBtn">关闭</button>
       </div>
     `;
     pop.classList.add('show');
     document.getElementById('popCloseBtn').onclick = () => pop.classList.remove('show');
+    pop.querySelectorAll('[data-seat-mode]').forEach(btn => {
+      btn.onclick = async () => {
+        const mode = btn.getAttribute('data-seat-mode');
+        if (!mode || !window.KanadeV04) return;
+        try {
+          await window.KanadeV04.setNodeSeat(nid, mode);
+          pop.querySelectorAll('[data-seat-mode]').forEach(b => b.classList.toggle('active', b === btn));
+        } catch (err) {
+          showToast('切换席位失败: ' + err.message);
+        }
+      };
+    });
     const pruneBtn = document.getElementById('popPruneBtn');
     if (pruneBtn) {
       pruneBtn.onclick = async () => {
@@ -5522,10 +5561,13 @@
     const swapBtn = document.getElementById('popSwapBtn');
     if (swapBtn) {
       swapBtn.onclick = async () => {
+        const sel = document.getElementById('popSwapSelect');
+        const targetId = (sel && sel.value) ? sel.value : 'cf_astra';
+        const targetLabel = _nodeDisplayLabel(targetId);
         await createHumanProposal(
-          `将 ${nid} 替换为 Mistral`,
+          `将 ${nid} 替换为 ${targetLabel} (${targetId})`,
           `由人类在突触图谱中发起模型替换提案`,
-          { replace_node: { from: nid, to: 'mistral' } }
+          { replace_node: { from: nid, to: targetId } }
         );
         pop.classList.remove('show');
       };

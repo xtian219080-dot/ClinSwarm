@@ -477,3 +477,13 @@ def test_final_review_none_falls_back_to_upstream_deepseek():
     assert slide.strip() != "None"
     assert any("回退" in n and "deepseek" in n for n in ecg_notes)
 
+
+def test_failover_order_parsing():
+    from kernel.orders import parse_order_directives
+
+    d = parse_order_directives("平时优先用 claude，如果 opus 用不了就切换 gpt")
+    assert d["fallback_map"].get("cf_opus") == "cf_astra"
+    assert "cf_opus" not in d["avoid_nodes"]
+    assert "cf_opus" in d["prefer_nodes"]
+
+
