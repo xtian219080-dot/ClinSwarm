@@ -1474,9 +1474,9 @@ class SwarmRouter:
                         fb_map = dict(order_directives.get("fallback_map") or {})
                         alt_critic: Optional[str] = fb_map.get(critic_res.node_id)
                         if not alt_critic:
-                            # Default flagship failover preference: cf_opus <-> cf_astra (GPT), then any other healthy cloud flagship
+                            # Default L2 failover preference: mistral / kimi / cf_astra (GPT) / cf_opus, then any other healthy cloud node
                             preferred_alts = [
-                                n for n in (["cf_astra", "cf_opus", "vertex_gemini"] + active_cloud_nodes)
+                                n for n in (["mistral", "kimi", "cf_astra", "cf_opus", "vertex_gemini"] + active_cloud_nodes)
                                 if n != critic_res.node_id and n not in blocked_nodes and settings.get_node_mode(n, True) != "disabled"
                             ]
                             alt_critic = preferred_alts[0] if preferred_alts else None

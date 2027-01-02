@@ -1138,8 +1138,8 @@ def test_flagship_dual_brain_limits_and_bypass_local_post_processing(monkeypatch
             config_override={"mode": "auto"},
         )
         assert topo_h["topology_mode"] == "hybrid_dual", f"Expected hybrid_dual (not council!) for {complex_q}"
-        assert topo_h["dual_cloud_chain"] == ["cf_opus", "cf_astra"]
-        assert topo_h["regions"]["prefrontal"]["nodes"] == ["cf_opus", "cf_astra"]
+        assert topo_h["dual_cloud_chain"] == ["cf_opus", "mistral"]
+        assert topo_h["regions"]["prefrontal"]["nodes"] == ["cf_opus", "mistral"]
         assert "vertex_gemini" not in topo_h["regions"]["prefrontal"]["nodes"]
         assert "minimax" not in topo_h["regions"]["prefrontal"]["nodes"]
 

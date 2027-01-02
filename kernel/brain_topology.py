@@ -183,13 +183,13 @@ PRIMARY_GEN_PRIORITY: Tuple[str, ...] = (
 )
 
 L2_CRITIC_PRIORITY: Tuple[str, ...] = (
+    "mistral",
+    "kimi",
     "cf_astra",
     "cf_opus",
     "vertex_claude_opus",
     "vertex_claude_sonnet",
     "deepseek",
-    "kimi",
-    "mistral",
     "vertex_gemini",
     "mimo",
     "minimax",

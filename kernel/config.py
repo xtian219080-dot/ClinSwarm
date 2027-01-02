@@ -46,7 +46,7 @@ class KernelSettings(BaseModel):
     # 1. Physical Fuses
     budget_limit_cny: float = Field(default=5.0, ge=0.001, le=ABSOLUTE_MAX_BUDGET_CNY)
     max_rounds: int = Field(default=30, ge=1, le=200)
-    node_timeout_sec: float = Field(default=120.0, ge=2.0, le=300.0)
+    node_timeout_sec: float = Field(default=120.0, ge=2.0, le=1800.0)
 
     # 2. Blood-Brain Barrier (BBB)
     bbb_private_locked: bool = Field(default=True)
