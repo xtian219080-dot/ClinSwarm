@@ -164,3 +164,120 @@ class PluginRegistry:
                 hook(dict(snapshot))
             except Exception:
                 continue
+
+    def _ordered_enabled_plugins(self) -> List[tuple[str, Dict[str, Any]]]:
+        items = [(pid, entry) for pid, entry in self._plugins.items() if self.is_enabled(pid)]
+        items.sort(key=lambda kv: (int((kv[1].get("meta") or {}).get("hook_priority", 50)), kv[0]))
+        return items
+
+    async def dispatch_before_cloud_prompt(
+        self,
+        *,
+        prompt: str,
+        history_messages: List[Dict[str, Any]],
+        context: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Hook 3: Allow enabled plugins to enrich or sanitize prompt/history before cloud dispatch."""
+        cur_prompt = str(prompt or "")
+        cur_history = [dict(m) for m in (history_messages or []) if isinstance(m, dict)]
+        extra_blocks: List[str] = []
+        ecg_notes: List[str] = []
+        plugin_states: Dict[str, Any] = {}
+
+        for pid, entry in self._ordered_enabled_plugins():
+            inst = entry.get("instance")
+            hook = getattr(inst, "on_before_cloud_prompt", None)
+            if not callable(hook):
+                continue
+            try:
+                res = hook(
+                    prompt=cur_prompt,
+                    history_messages=cur_history,
+                    context=dict(context or {}),
+                )
+                if inspect.isawaitable(res):
+                    res = await res
+                if not isinstance(res, dict):
+                    continue
+                if isinstance(res.get("prompt"), str):
+                    cur_prompt = res["prompt"]
+                if isinstance(res.get("history_messages"), list):
+                    cur_history = res["history_messages"]
+                if isinstance(res.get("extra_context"), str) and res["extra_context"].strip():
+                    extra_blocks.append(res["extra_context"].strip())
+                for note in (res.get("ecg_notes") or []):
+                    if isinstance(note, str) and note.strip():
+                        ecg_notes.append(note.strip())
+                if "state" in res:
+                    plugin_states[pid] = res["state"]
+            except Exception:
+                continue
+
+        if extra_blocks:
+            cur_prompt = "\n\n".join(extra_blocks) + "\n\n" + cur_prompt
+        return {
+            "prompt": cur_prompt,
+            "history_messages": cur_history,
+            "ecg_notes": ecg_notes,
+            "plugin_states": plugin_states,
+        }
+
+    def dispatch_before_node_dispatch(
+        self,
+        *,
+        candidate_nodes: List[str],
+        available_cloud_nodes: List[str],
+        context: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Hook 4: Allow enabled plugins (e.g. budget metronome) to adjust candidate nodes before dispatch."""
+        cur_nodes = list(candidate_nodes or [])
+        ecg_notes: List[str] = []
+        for pid, entry in self._ordered_enabled_plugins():
+            inst = entry.get("instance")
+            hook = getattr(inst, "on_before_node_dispatch", None)
+            if not callable(hook):
+                continue
+            try:
+                res = hook(
+                    candidate_nodes=list(cur_nodes),
+                    available_cloud_nodes=list(available_cloud_nodes or []),
+                    context=dict(context or {}),
+                )
+                if not isinstance(res, dict):
+                    continue
+                if isinstance(res.get("nodes"), list) and res["nodes"]:
+                    cur_nodes = [str(n) for n in res["nodes"] if str(n).strip()]
+                for note in (res.get("ecg_notes") or []):
+                    if isinstance(note, str) and note.strip():
+                        ecg_notes.append(note.strip())
+            except Exception:
+                continue
+        return {"nodes": cur_nodes, "ecg_notes": ecg_notes}
+
+    def dispatch_after_final_response(
+        self,
+        *,
+        text: str,
+        context: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Hook 5: Allow enabled plugins to post-process final response (e.g. restore redacted PII, append citations)."""
+        cur_text = str(text or "")
+        ecg_notes: List[str] = []
+        for pid, entry in self._ordered_enabled_plugins():
+            inst = entry.get("instance")
+            hook = getattr(inst, "on_after_final_response", None)
+            if not callable(hook):
+                continue
+            try:
+                res = hook(text=cur_text, context=dict(context or {}))
+                if not isinstance(res, dict):
+                    continue
+                if isinstance(res.get("text"), str):
+                    cur_text = res["text"]
+                for note in (res.get("ecg_notes") or []):
+                    if isinstance(note, str) and note.strip():
+                        ecg_notes.append(note.strip())
+            except Exception:
+                continue
+        return {"text": cur_text, "ecg_notes": ecg_notes}
+

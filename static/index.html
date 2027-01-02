@@ -2428,6 +2428,163 @@
     background: rgba(114, 170, 236, 0.85);
     flex-shrink: 0;
   }
+
+  /* Kanade v0.5 Instrument Switcher Bay (Plugins #1, #5, #6, #7) */
+  .kp-bay {
+    margin-top: 14px;
+    padding: 14px;
+    border-radius: 16px;
+    border: 1px solid var(--border);
+    background: linear-gradient(155deg, rgba(114, 170, 236, 0.05), rgba(124, 111, 230, 0.03) 55%, rgba(62, 142, 126, 0.04));
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+  }
+  .kp-bay-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+  }
+  .kp-bay-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--text);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .kp-bay-sub {
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+  .kp-tabs {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  @media (max-width: 720px) {
+    .kp-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .kp-tab {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.03);
+    border-radius: 12px;
+    padding: 9px 10px;
+    text-align: left;
+    cursor: pointer;
+    transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    color: var(--text);
+  }
+  .kp-tab:hover {
+    transform: translateY(-1px);
+    border-color: rgba(114, 170, 236, 0.45);
+    background: rgba(114, 170, 236, 0.07);
+  }
+  .kp-tab.active {
+    border-color: var(--kp-accent, #4B8EC8);
+    background: color-mix(in srgb, var(--kp-accent, #4B8EC8) 12%, transparent);
+    box-shadow: 0 4px 16px -6px color-mix(in srgb, var(--kp-accent, #4B8EC8) 45%, transparent);
+  }
+  .kp-tab-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .kp-tab-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--kp-accent, #4B8EC8);
+    box-shadow: 0 0 8px var(--kp-accent, #4B8EC8);
+    flex-shrink: 0;
+  }
+  .kp-tab-dot.off {
+    background: var(--text-muted);
+    box-shadow: none;
+    opacity: 0.45;
+  }
+  .kp-tab-meta {
+    font-size: 10.5px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .kp-stage {
+    padding: 13px 14px;
+    border-radius: 13px;
+    border: 1px solid var(--border);
+    background: var(--surface, rgba(255, 255, 255, 0.025));
+  }
+  .kp-pane { display: none; animation: kpFadeIn 0.2s ease; }
+  .kp-pane.active { display: block; }
+  @keyframes kpFadeIn {
+    from { opacity: 0; transform: translateY(3px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .kp-pane-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 8px;
+  }
+  .kp-pane-desc {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    line-height: 1.5;
+    margin-bottom: 11px;
+  }
+  .kp-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 9px;
+  }
+  .kp-check-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: rgba(148, 163, 184, 0.07);
+    font-size: 11px;
+    color: var(--text-soft);
+    cursor: pointer;
+    user-select: none;
+  }
+  .kp-check-pill:hover {
+    border-color: rgba(114, 170, 236, 0.4);
+  }
+  .kp-progress-track {
+    height: 7px;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, 0.16);
+    overflow: hidden;
+    margin: 4px 0 11px;
+  }
+  .kp-preview-box {
+    display: none;
+    margin-top: 9px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: rgba(124, 111, 230, 0.07);
+    font-size: 11.5px;
+    line-height: 1.55;
+    max-height: 165px;
+    overflow-y: auto;
+  }
 </style>
 </head>
 <body>
@@ -3089,6 +3246,144 @@
         </div>
         <div id="rhythmProjectDefaultsList" style="display:flex;flex-direction:column;gap:6px;"></div>
         <div id="rhythmCapacityHint" style="display:none;font-size:11px;color:#C88A4B;margin-top:6px;"></div>
+      </div>
+
+      <!-- Kanade v0.5 Frosted-Glass Instrument Switcher Bay (#1, #5, #6, #7) -->
+      <div class="kp-bay" id="kanadePluginBay">
+        <div class="kp-bay-head">
+          <span class="kp-bay-title">✨ 核心扩展乐器舱</span>
+          <span class="kp-bay-sub">点击下方胶囊切换调校 · 全部实时生效</span>
+        </div>
+
+        <div class="kp-tabs" id="kpTabs">
+          <button type="button" class="kp-tab active" data-kp-tab="ev" style="--kp-accent:#4B8EC8;">
+            <div class="kp-tab-top"><span>🔎 文献核验</span><span class="kp-tab-dot" id="kpDotEv"></span></div>
+            <div class="kp-tab-meta" id="kpMetaEv">自动循证 · PubMed/arXiv</div>
+          </button>
+          <button type="button" class="kp-tab" data-kp-tab="bm" style="--kp-accent:#3E8E7E;">
+            <div class="kp-tab-top"><span>💰 预算节拍</span><span class="kp-tab-dot" id="kpDotBm"></span></div>
+            <div class="kp-tab-meta" id="kpMetaBm">今日 ¥0.00 / ¥10</div>
+          </button>
+          <button type="button" class="kp-tab" data-kp-tab="ps" style="--kp-accent:#7C6FE6;">
+            <div class="kp-tab-top"><span>🛡️ 隐私防火墙</span><span class="kp-tab-dot" id="kpDotPs"></span></div>
+            <div class="kp-tab-meta" id="kpMetaPs">本地零泄露护航</div>
+          </button>
+          <button type="button" class="kp-tab" data-kp-tab="mcp" style="--kp-accent:#D97757;">
+            <div class="kp-tab-top"><span>🔌 MCP 接口桥</span><span class="kp-tab-dot" id="kpDotMcp"></span></div>
+            <div class="kp-tab-meta" id="kpMetaMcp">0 服务 · 0 工具</div>
+          </button>
+        </div>
+
+        <div class="kp-stage">
+          <!-- Pane #1: Evidence Verifier -->
+          <div class="kp-pane active" id="kpPaneEv">
+            <div class="kp-pane-head">
+              <strong style="font-size:12.5px;">🔎 联网检索与文献核验 <code style="font-weight:400;opacity:.75;">web_pubmed_verifier</code></strong>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span id="evStatusTag" style="font-size:11px;color:var(--emerald);">已启用 · 自动循证</span>
+                <button class="ghost-btn" id="toggleEvBtn" type="button" style="font-size:11px;padding:3px 10px;">停用</button>
+              </div>
+            </div>
+            <div class="kp-pane-desc">自动检索 PubMed / arXiv / Crossref 与联网来源，向蜂群注入真实文献证据并附带可点击引用，严防临床与科研幻觉。</div>
+            <div class="kp-row">
+              <select class="text-input" id="evModeSelect" style="width:auto;font-size:11.5px;padding:5px 10px;border-radius:9px;">
+                <option value="auto">智能触发（临床 / 科研 / 最新问题）</option>
+                <option value="always">每轮始终检索</option>
+                <option value="off">仅手动检索</option>
+              </select>
+              <label class="kp-check-pill"><input type="checkbox" id="evFooterCheck" checked /> 文末附核验参考文献</label>
+              <button class="ghost-btn" id="saveEvCfgBtn" type="button" style="font-size:11px;padding:4px 11px;">保存配置</button>
+            </div>
+            <div style="display:flex;gap:7px;">
+              <input class="text-input" id="evTestQueryInput" placeholder="输入关键词即时核验（如：hyperkalemia calcium gluconate guideline）" style="flex:1;font-size:11.5px;" />
+              <button class="ghost-btn primary" id="evTestSearchBtn" type="button" style="font-size:11px;padding:5px 13px;">检索测试</button>
+            </div>
+            <div id="evTestResults" class="kp-preview-box" style="background:rgba(75,142,200,0.07);"></div>
+          </div>
+
+          <!-- Pane #5: Budget Metronome -->
+          <div class="kp-pane" id="kpPaneBm">
+            <div class="kp-pane-head">
+              <strong style="font-size:12.5px;">💰 账单与预算节拍器 <code style="font-weight:400;opacity:.75;">budget_metronome</code></strong>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span id="bmStatusTag" style="font-size:11px;color:var(--emerald);">今日 ¥0.00 / ¥10.00</span>
+                <button class="ghost-btn" id="toggleBmBtn" type="button" style="font-size:11px;padding:3px 10px;">停用</button>
+              </div>
+            </div>
+            <div class="kp-pane-desc">按日、按项目、按模型实时追踪 Token 与真实花销；触及预算上限时自动将高价旗舰平滑切至高性价比节点。</div>
+            <div class="kp-progress-track">
+              <div id="bmProgressBar" style="height:100%;width:0%;background:linear-gradient(90deg,#3E8E7E,#6EE7B7);transition:width .35s ease;"></div>
+            </div>
+            <div class="kp-row" style="font-size:11.5px;">
+              <label class="kp-check-pill">日预算 ¥ <input class="text-input" id="bmDailyCapInput" type="number" step="0.5" min="0.5" style="width:62px;padding:2px 6px;font-size:11.5px;" value="10" /></label>
+              <label class="kp-check-pill">单轮上限 ¥ <input class="text-input" id="bmTurnCapInput" type="number" step="0.2" min="0.1" style="width:58px;padding:2px 6px;font-size:11.5px;" value="2" /></label>
+              <label class="kp-check-pill"><input type="checkbox" id="bmAutoDowngradeCheck" checked /> 超线自动降级</label>
+              <button class="ghost-btn primary" id="saveBmCfgBtn" type="button" style="font-size:11px;padding:4px 11px;">保存</button>
+              <button class="ghost-btn" id="resetBmTodayBtn" type="button" style="font-size:11px;padding:4px 9px;">清零今日</button>
+            </div>
+            <div id="bmModelBreakdown" style="font-size:11px;color:var(--text-muted);display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;"></div>
+          </div>
+
+          <!-- Pane #6: Privacy Shield -->
+          <div class="kp-pane" id="kpPanePs">
+            <div class="kp-pane-head">
+              <strong style="font-size:12.5px;">🛡️ 临床与隐私脱敏防火墙 <code style="font-weight:400;opacity:.75;">privacy_shield</code></strong>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span id="psStatusTag" style="font-size:11px;color:var(--emerald);">已启用 · 本地零泄露</span>
+                <button class="ghost-btn" id="togglePsBtn" type="button" style="font-size:11px;padding:3px 10px;">停用</button>
+              </div>
+            </div>
+            <div class="kp-pane-desc">请求发往云端前在本地将敏感实体替换为占位符，云端全程不可见原文；回复返回后再于本地无感还原。</div>
+            <div class="kp-row">
+              <label class="kp-check-pill"><input type="checkbox" id="psAutoRestoreCheck" checked /> 回复自动还原</label>
+              <label class="kp-check-pill"><input type="checkbox" id="psRuleName" checked /> 患者姓名</label>
+              <label class="kp-check-pill"><input type="checkbox" id="psRuleMrn" checked /> 住院/病历号</label>
+              <label class="kp-check-pill"><input type="checkbox" id="psRulePhone" checked /> 手机号</label>
+              <label class="kp-check-pill"><input type="checkbox" id="psRuleIdCard" checked /> 身份证</label>
+              <label class="kp-check-pill"><input type="checkbox" id="psRuleApiKey" checked /> 密钥</label>
+            </div>
+            <div style="display:flex;gap:7px;margin-bottom:8px;">
+              <input class="text-input" id="psCustomTermsInput" placeholder="自定义敏感词（逗号分隔，如：协和医院, 张主任）" style="flex:1;font-size:11.5px;" />
+              <button class="ghost-btn" id="savePsCfgBtn" type="button" style="font-size:11px;padding:4px 11px;">保存规则</button>
+            </div>
+            <div style="display:flex;gap:7px;">
+              <input class="text-input" id="psPreviewInput" placeholder="粘贴测试句（如：患者张三，住院号ZY202601，手机13812345678）" style="flex:1;font-size:11.5px;" />
+              <button class="ghost-btn primary" id="psPreviewBtn" type="button" style="font-size:11px;padding:5px 13px;">试跑脱敏</button>
+            </div>
+            <div id="psPreviewOutput" class="kp-preview-box"></div>
+          </div>
+
+          <!-- Pane #7: MCP Bridge -->
+          <div class="kp-pane" id="kpPaneMcp">
+            <div class="kp-pane-head">
+              <strong style="font-size:12.5px;">🔌 MCP 万能接口桥 <code style="font-weight:400;opacity:.75;">mcp_bridge</code></strong>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span id="mcpStatusTag" style="font-size:11px;color:var(--emerald);">0 个服务 · 0 个工具</span>
+                <button class="ghost-btn" id="toggleMcpBtn" type="button" style="font-size:11px;padding:3px 10px;">停用</button>
+              </div>
+            </div>
+            <div class="kp-pane-desc">标准 MCP（HTTP / stdio）客户端桥接器，一键接入 Zotero、Obsidian、Notion、本地数据库等外部乐器，支持按策略人工审批。</div>
+            <div class="kp-row" style="font-size:11.5px;">
+              <span style="color:var(--text-muted);">调用审批策略：</span>
+              <select class="text-input" id="mcpPolicySelect" style="width:auto;font-size:11.5px;padding:5px 10px;border-radius:9px;">
+                <option value="require_approval">严格人工审批（推荐）</option>
+                <option value="auto_read_only">只读工具自动放行</option>
+                <option value="auto_all">全部自动放行</option>
+              </select>
+              <button class="ghost-btn" id="saveMcpPolicyBtn" type="button" style="font-size:11px;padding:4px 11px;">保存策略</button>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 84px 1.6fr auto;gap:6px;margin-bottom:9px;">
+              <input class="text-input" id="mcpNewName" placeholder="服务名（如 Zotero）" style="font-size:11.5px;" />
+              <select class="text-input" id="mcpNewTransport" style="font-size:11.5px;padding:4px 6px;">
+                <option value="http">HTTP</option>
+                <option value="stdio">stdio</option>
+              </select>
+              <input class="text-input" id="mcpNewTarget" placeholder="URL（http://...）或 stdio 命令（如 npx -y ...）" style="font-size:11.5px;" />
+              <button class="ghost-btn primary" id="mcpAddServerBtn" type="button" style="font-size:11px;padding:5px 12px;">＋ 挂载</button>
+            </div>
+            <div id="mcpServersList" style="display:flex;flex-direction:column;gap:6px;font-size:11.5px;"></div>
+          </div>
+        </div>
       </div>
 
       <!-- Unified Flat Loaded Plugins List (No Forced Category Tabs) -->
@@ -8984,6 +9279,358 @@
       }
     };
   }
+
+  // --- Kanade v0.5 Plugins Control Suite (#1, #5, #6, #7) ---
+  let _evState = null;
+  let _bmState = null;
+  let _psState = null;
+  let _mcpState = null;
+
+  async function refreshKanadePluginsSuite() {
+    // #1 Evidence Verifier
+    try {
+      const ev = await api('/api/plugins/web_pubmed_verifier/status');
+      _evState = ev;
+      const cfg = ev.config || {};
+      const tag = document.getElementById('evStatusTag');
+      const btn = document.getElementById('toggleEvBtn');
+      if (tag) {
+        tag.textContent = ev.enabled ? `已启用 · 模式 ${cfg.mode || 'auto'}` : '已停用';
+        tag.style.color = ev.enabled ? 'var(--emerald)' : 'var(--text-muted)';
+      }
+      if (btn) btn.textContent = ev.enabled ? '停用' : '启用';
+      const modeSel = document.getElementById('evModeSelect');
+      if (modeSel && cfg.mode) modeSel.value = cfg.mode;
+      const footerChk = document.getElementById('evFooterCheck');
+      if (footerChk) footerChk.checked = cfg.append_citations_footer !== false;
+    } catch (_) {}
+
+    // #5 Budget Metronome
+    try {
+      const bm = await api('/api/plugins/budget_metronome/dashboard');
+      _bmState = bm;
+      const cfg = bm.config || {};
+      const tag = document.getElementById('bmStatusTag');
+      const btn = document.getElementById('toggleBmBtn');
+      const pct = Math.min(100, Math.round((bm.usage_ratio || 0) * 100));
+      if (tag) {
+        tag.textContent = bm.enabled
+          ? `今日 ¥${Number(bm.today_cny || 0).toFixed(2)} (≈$${Number(bm.today_usd || 0).toFixed(2)}) / ¥${Number(bm.daily_budget_cny || 10).toFixed(2)}`
+          : '已停用';
+        tag.style.color = !bm.enabled
+          ? 'var(--text-muted)'
+          : (bm.budget_state === 'over_budget' ? '#E05263' : (bm.budget_state === 'warning' ? '#C88A4B' : 'var(--emerald)'));
+      }
+      if (btn) btn.textContent = bm.enabled ? '停用' : '启用';
+      const bar = document.getElementById('bmProgressBar');
+      if (bar) {
+        bar.style.width = `${pct}%`;
+        bar.style.background = bm.budget_state === 'over_budget'
+          ? 'linear-gradient(90deg,#E05263,#F43F5E)'
+          : (bm.budget_state === 'warning' ? 'linear-gradient(90deg,#C88A4B,#F59E0B)' : 'linear-gradient(90deg,#3E8E7E,#6EE7B7)');
+      }
+      const dIn = document.getElementById('bmDailyCapInput');
+      if (dIn) dIn.value = cfg.daily_budget_cny ?? 10;
+      const tIn = document.getElementById('bmTurnCapInput');
+      if (tIn) tIn.value = cfg.per_turn_budget_cny ?? 2;
+      const dgChk = document.getElementById('bmAutoDowngradeCheck');
+      if (dgChk) dgChk.checked = cfg.auto_downgrade_on_over_budget !== false;
+      const bd = document.getElementById('bmModelBreakdown');
+      if (bd) {
+        const models = Array.isArray(bm.by_model) ? bm.by_model.slice(0, 6) : [];
+        bd.innerHTML = models.length
+          ? models.map(m => `<span style="padding:2px 8px;border-radius:999px;background:rgba(148,163,184,0.12);">${escapeHtml(m.node_id)}: ¥${Number(m.cost_cny || 0).toFixed(3)} · ${m.calls}次 · ${m.avg_latency_ms}ms</span>`).join('')
+          : '<span>暂无消费记录（对话后自动记账）</span>';
+      }
+    } catch (_) {}
+
+    // #6 Privacy Shield
+    try {
+      const ps = await api('/api/plugins/privacy_shield/status');
+      _psState = ps;
+      const tag = document.getElementById('psStatusTag');
+      const btn = document.getElementById('togglePsBtn');
+      const st = ps.stats || {};
+      if (tag) {
+        tag.textContent = ps.enabled ? `已启用 · 累计脱敏 ${st.total_redactions || 0} 处` : '已停用';
+        tag.style.color = ps.enabled ? 'var(--emerald)' : 'var(--text-muted)';
+      }
+      if (btn) btn.textContent = ps.enabled ? '停用' : '启用';
+      const rules = ps.rules || {};
+      const setChk = (id, v) => { const el = document.getElementById(id); if (el) el.checked = v !== false; };
+      setChk('psAutoRestoreCheck', ps.auto_restore);
+      setChk('psRuleName', rules.patient_name);
+      setChk('psRuleMrn', rules.mrn);
+      setChk('psRulePhone', rules.phone);
+      setChk('psRuleIdCard', rules.id_card);
+      setChk('psRuleApiKey', rules.api_key);
+      const ctIn = document.getElementById('psCustomTermsInput');
+      if (ctIn) ctIn.value = (ps.custom_terms || []).join(', ');
+    } catch (_) {}
+
+    // #7 MCP Bridge
+    try {
+      const mcp = await api('/api/plugins/mcp_bridge/status');
+      _mcpState = mcp;
+      const tag = document.getElementById('mcpStatusTag');
+      const btn = document.getElementById('toggleMcpBtn');
+      if (tag) {
+        tag.textContent = mcp.enabled ? `${mcp.enabled_server_count || 0} 个服务 · ${mcp.total_tools || 0} 个工具` : '已停用';
+        tag.style.color = mcp.enabled ? 'var(--emerald)' : 'var(--text-muted)';
+      }
+      if (btn) btn.textContent = mcp.enabled ? '停用' : '启用';
+      const pSel = document.getElementById('mcpPolicySelect');
+      if (pSel && mcp.approval_policy) pSel.value = mcp.approval_policy;
+      const listEl = document.getElementById('mcpServersList');
+      if (listEl) {
+        const srvs = Array.isArray(mcp.servers) ? mcp.servers : [];
+        if (!srvs.length) {
+          listEl.innerHTML = '<div style="color:var(--text-muted);">暂未挂载 MCP 服务（可上方填入 HTTP URL 或 stdio 命令一键接入 Zotero / Obsidian / Notion 等）</div>';
+        } else {
+          listEl.innerHTML = srvs.map(s => {
+            const tools = Array.isArray(s.cached_tools) ? s.cached_tools : [];
+            const toolChips = tools.slice(0, 6).map(t => `<span style="padding:1px 6px;border-radius:6px;background:rgba(217,119,87,0.12);font-size:10.5px;">${escapeHtml(t.name)}</span>`).join(' ');
+            const target = s.transport === 'stdio' ? `${s.command} ${(s.args || []).join(' ')}` : s.url;
+            return `<div style="padding:7px 9px;border-radius:8px;border:1px solid var(--border);display:flex;flex-direction:column;gap:4px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                <div><strong>${escapeHtml(s.name)}</strong> <code style="font-size:10.5px;">[${escapeHtml(s.transport)}]</code> <span style="color:var(--text-muted);font-size:10.5px;">${escapeHtml(target).slice(0, 52)}</span></div>
+                <div style="display:flex;gap:4px;">
+                  <button class="ghost-btn" data-mcp-discover="${escapeHtml(s.id)}" style="font-size:10.5px;padding:2px 7px;">发现工具</button>
+                  <button class="ghost-btn" data-mcp-toggle="${escapeHtml(s.id)}" data-mcp-enabled="${s.enabled ? '1' : '0'}" style="font-size:10.5px;padding:2px 7px;">${s.enabled ? '停用' : '启用'}</button>
+                  <button class="ghost-btn" data-mcp-del="${escapeHtml(s.id)}" style="font-size:10.5px;padding:2px 7px;color:#E05263;">删除</button>
+                </div>
+              </div>
+              ${toolChips ? `<div style="display:flex;flex-wrap:wrap;gap:4px;">${toolChips}</div>` : (s.last_error ? `<div style="color:#E05263;font-size:10.5px;">${escapeHtml(s.last_error)}</div>` : '')}
+            </div>`;
+          }).join('');
+          listEl.querySelectorAll('[data-mcp-discover]').forEach(b => {
+            b.onclick = async () => {
+              const sid = b.getAttribute('data-mcp-discover');
+              b.textContent = '探测中…';
+              try {
+                const res = await api(`/api/plugins/mcp_bridge/servers/${encodeURIComponent(sid)}/discover`, { method: 'POST' });
+                showToast(res.ok ? `🔌 已发现 ${(res.tools || []).length} 个工具` : `探测失败: ${res.error}`);
+                await refreshKanadePluginsSuite();
+              } catch (err) {
+                showToast('探测失败: ' + err.message);
+                b.textContent = '发现工具';
+              }
+            };
+          });
+          listEl.querySelectorAll('[data-mcp-toggle]').forEach(b => {
+            b.onclick = async () => {
+              const sid = b.getAttribute('data-mcp-toggle');
+              const cur = b.getAttribute('data-mcp-enabled') === '1';
+              await api(`/api/plugins/mcp_bridge/servers/${encodeURIComponent(sid)}/toggle`, {
+                method: 'POST',
+                body: JSON.stringify({ enabled: !cur }),
+              });
+              await refreshKanadePluginsSuite();
+            };
+          });
+          listEl.querySelectorAll('[data-mcp-del]').forEach(b => {
+            b.onclick = async () => {
+              const sid = b.getAttribute('data-mcp-del');
+              await api(`/api/plugins/mcp_bridge/servers/${encodeURIComponent(sid)}`, { method: 'DELETE' });
+              showToast('已移除 MCP 服务');
+              await refreshKanadePluginsSuite();
+            };
+          });
+        }
+      }
+    } catch (_) {}
+  }
+
+  // Bind #1 Evidence Verifier controls
+  document.getElementById('toggleEvBtn')?.addEventListener('click', async () => {
+    const next = !(_evState?.enabled);
+    await api('/api/plugins/web_pubmed_verifier/config', { method: 'PUT', body: JSON.stringify({ enabled: next }) });
+    showToast(next ? '🔎 联网文献核验已启用' : '⏸️ 联网文献核验已停用');
+    await refreshKanadePluginsSuite();
+  });
+  document.getElementById('saveEvCfgBtn')?.addEventListener('click', async () => {
+    await api('/api/plugins/web_pubmed_verifier/config', {
+      method: 'PUT',
+      body: JSON.stringify({
+        mode: document.getElementById('evModeSelect')?.value || 'auto',
+        append_citations_footer: !!document.getElementById('evFooterCheck')?.checked,
+      }),
+    });
+    showToast('🔎 文献核验配置已保存');
+    await refreshKanadePluginsSuite();
+  });
+  document.getElementById('evTestSearchBtn')?.addEventListener('click', async () => {
+    const q = (document.getElementById('evTestQueryInput')?.value || '').trim();
+    if (!q) return showToast('请先输入检索词');
+    const out = document.getElementById('evTestResults');
+    if (out) { out.style.display = 'block'; out.textContent = '🔎 正在并发检索 PubMed / arXiv / Crossref / 联网…'; }
+    try {
+      const res = await api('/api/plugins/web_pubmed_verifier/search', { method: 'POST', body: JSON.stringify({ query: q }) });
+      const items = res.items || [];
+      if (out) {
+        out.innerHTML = items.length
+          ? items.slice(0, 6).map((it, i) => `<div style="margin-bottom:4px;"><strong>[${i + 1}]</strong> <a href="${escapeHtml(it.url || '#')}" target="_blank" style="color:var(--accent);">${escapeHtml(it.title)}</a> <span style="color:var(--text-muted);">(${escapeHtml(it.source)} ${escapeHtml(it.date || '')})</span></div>`).join('')
+          : '未检索到公开结果（可换英文关键词或检查网络）。';
+      }
+    } catch (err) {
+      if (out) out.textContent = '检索失败: ' + err.message;
+    }
+  });
+
+  // Bind #5 Budget Metronome controls
+  document.getElementById('toggleBmBtn')?.addEventListener('click', async () => {
+    const next = !(_bmState?.enabled);
+    await api('/api/plugins/budget_metronome/config', { method: 'PUT', body: JSON.stringify({ enabled: next }) });
+    showToast(next ? '💰 预算节拍器已启用' : '⏸️ 预算节拍器已停用');
+    await refreshKanadePluginsSuite();
+  });
+  document.getElementById('saveBmCfgBtn')?.addEventListener('click', async () => {
+    await api('/api/plugins/budget_metronome/config', {
+      method: 'PUT',
+      body: JSON.stringify({
+        daily_budget_cny: parseFloat(document.getElementById('bmDailyCapInput')?.value || '10') || 10,
+        per_turn_budget_cny: parseFloat(document.getElementById('bmTurnCapInput')?.value || '2') || 2,
+        auto_downgrade_on_over_budget: !!document.getElementById('bmAutoDowngradeCheck')?.checked,
+      }),
+    });
+    showToast('💰 预算配置已保存');
+    await refreshKanadePluginsSuite();
+  });
+  document.getElementById('resetBmTodayBtn')?.addEventListener('click', async () => {
+    await api('/api/plugins/budget_metronome/reset', { method: 'POST', body: JSON.stringify({ today_only: true }) });
+    showToast('已清零今日账单');
+    await refreshKanadePluginsSuite();
+  });
+
+  // Bind #6 Privacy Shield controls
+  document.getElementById('togglePsBtn')?.addEventListener('click', async () => {
+    const next = !(_psState?.enabled);
+    await api('/api/plugins/privacy_shield/config', { method: 'PUT', body: JSON.stringify({ enabled: next }) });
+    showToast(next ? '🛡️ 隐私脱敏防火墙已启用' : '⏸️ 隐私脱敏防火墙已停用');
+    await refreshKanadePluginsSuite();
+  });
+  document.getElementById('savePsCfgBtn')?.addEventListener('click', async () => {
+    const rawTerms = (document.getElementById('psCustomTermsInput')?.value || '').split(/[,，\n]/).map(s => s.trim()).filter(Boolean);
+    await api('/api/plugins/privacy_shield/config', {
+      method: 'PUT',
+      body: JSON.stringify({
+        auto_restore: !!document.getElementById('psAutoRestoreCheck')?.checked,
+        rules: {
+          patient_name: !!document.getElementById('psRuleName')?.checked,
+          mrn: !!document.getElementById('psRuleMrn')?.checked,
+          phone: !!document.getElementById('psRulePhone')?.checked,
+          id_card: !!document.getElementById('psRuleIdCard')?.checked,
+          api_key: !!document.getElementById('psRuleApiKey')?.checked,
+          email: true,
+        },
+        custom_terms: rawTerms,
+      }),
+    });
+    showToast('🛡️ 隐私脱敏规则已保存');
+    await refreshKanadePluginsSuite();
+  });
+  document.getElementById('psPreviewBtn')?.addEventListener('click', async () => {
+    const txt = (document.getElementById('psPreviewInput')?.value || '').trim();
+    if (!txt) return showToast('请输入测试文本');
+    const res = await api('/api/plugins/privacy_shield/preview', { method: 'POST', body: JSON.stringify({ text: txt }) });
+    const out = document.getElementById('psPreviewOutput');
+    if (out) {
+      out.style.display = 'block';
+      out.innerHTML = `<div><strong>☁️ 云端可见（脱敏后，拦截 ${res.total_redacted || 0} 处）：</strong><br>${escapeHtml(res.redacted || '')}</div>`
+        + `<div style="margin-top:6px;"><strong>🔓 本地自动还原后：</strong><br>${escapeHtml(res.restored || '')}</div>`;
+    }
+  });
+
+  // Bind #7 MCP Bridge controls
+  document.getElementById('toggleMcpBtn')?.addEventListener('click', async () => {
+    const next = !(_mcpState?.enabled);
+    await api('/api/plugins/mcp_bridge/config', { method: 'PUT', body: JSON.stringify({ enabled: next }) });
+    showToast(next ? '🔌 MCP 接口桥已启用' : '⏸️ MCP 接口桥已停用');
+    await refreshKanadePluginsSuite();
+  });
+  document.getElementById('saveMcpPolicyBtn')?.addEventListener('click', async () => {
+    await api('/api/plugins/mcp_bridge/config', {
+      method: 'PUT',
+      body: JSON.stringify({ approval_policy: document.getElementById('mcpPolicySelect')?.value || 'require_approval' }),
+    });
+    showToast('🔌 MCP 审批策略已更新');
+    await refreshKanadePluginsSuite();
+  });
+  document.getElementById('mcpAddServerBtn')?.addEventListener('click', async () => {
+    const name = (document.getElementById('mcpNewName')?.value || '').trim();
+    const transport = document.getElementById('mcpNewTransport')?.value || 'http';
+    const target = (document.getElementById('mcpNewTarget')?.value || '').trim();
+    if (!name || !target) return showToast('请填写服务名与 URL/命令');
+    const body = { name, transport };
+    if (transport === 'stdio') {
+      const parts = target.split(/\s+/).filter(Boolean);
+      body.command = parts[0];
+      body.args = parts.slice(1);
+    } else {
+      body.url = target;
+    }
+    try {
+      await api('/api/plugins/mcp_bridge/servers', { method: 'POST', body: JSON.stringify(body) });
+      document.getElementById('mcpNewName').value = '';
+      document.getElementById('mcpNewTarget').value = '';
+      showToast(`🔌 已挂载 MCP 服务：${name}`);
+      await refreshKanadePluginsSuite();
+    } catch (err) {
+      showToast('挂载失败: ' + err.message);
+    }
+  });
+
+  // Tab switcher for Kanade v0.5 Frosted-Glass Instrument Bay
+  const _kpPaneMap = { ev: 'kpPaneEv', bm: 'kpPaneBm', ps: 'kpPanePs', mcp: 'kpPaneMcp' };
+  document.querySelectorAll('#kpTabs [data-kp-tab]').forEach(tabBtn => {
+    tabBtn.addEventListener('click', () => {
+      const key = tabBtn.getAttribute('data-kp-tab');
+      document.querySelectorAll('#kpTabs [data-kp-tab]').forEach(b => b.classList.toggle('active', b === tabBtn));
+      Object.entries(_kpPaneMap).forEach(([k, pid]) => {
+        document.getElementById(pid)?.classList.toggle('active', k === key);
+      });
+    });
+  });
+
+  function syncKpTabBadges() {
+    if (_evState) {
+      document.getElementById('kpDotEv')?.classList.toggle('off', !_evState.enabled);
+      const m = document.getElementById('kpMetaEv');
+      if (m) m.textContent = _evState.enabled ? `模式 ${_evState.config?.mode || 'auto'} · 循证` : '已停用';
+    }
+    if (_bmState) {
+      document.getElementById('kpDotBm')?.classList.toggle('off', !_bmState.enabled);
+      const m = document.getElementById('kpMetaBm');
+      if (m) m.textContent = _bmState.enabled
+        ? `今日 ¥${Number(_bmState.today_cny || 0).toFixed(2)} / ¥${Number(_bmState.daily_budget_cny || 10).toFixed(0)}`
+        : '已停用';
+    }
+    if (_psState) {
+      document.getElementById('kpDotPs')?.classList.toggle('off', !_psState.enabled);
+      const m = document.getElementById('kpMetaPs');
+      if (m) m.textContent = _psState.enabled ? `已拦截 ${_psState.stats?.total_redactions || 0} 处` : '已停用';
+    }
+    if (_mcpState) {
+      document.getElementById('kpDotMcp')?.classList.toggle('off', !_mcpState.enabled);
+      const m = document.getElementById('kpMetaMcp');
+      if (m) m.textContent = _mcpState.enabled
+        ? `${_mcpState.enabled_server_count || 0} 服务 · ${_mcpState.total_tools || 0} 工具`
+        : '已停用';
+    }
+  }
+
+  const _origRefreshSuite = refreshKanadePluginsSuite;
+  refreshKanadePluginsSuite = async function() {
+    await _origRefreshSuite();
+    syncKpTabBadges();
+  };
+
+  // Auto-load 4-plugin suite on init & whenever Plugin Workshop opens
+  refreshKanadePluginsSuite();
+  document.getElementById('openSkillsWorkshopBtn')?.addEventListener('click', () => {
+    refreshKanadePluginsSuite();
+  });
+
 
   document.querySelectorAll('#brainModePills [data-bmode]').forEach(btn => {
     btn.onclick = () => {

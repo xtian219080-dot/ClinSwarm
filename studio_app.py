@@ -2490,7 +2490,158 @@ async def api_symphony_execute(symphony_id: str) -> Dict[str, Any]:
     return {"symphony": sym.to_dict(), "final_output": final_output}
 
 
+# ==============================================================================
+# Kanade v0.5 Kernel Plugins REST APIs:
+# #1 web_pubmed_verifier · #5 budget_metronome · #6 privacy_shield · #7 mcp_bridge
+# ==============================================================================
+
+def _require_plugin_engine(plugin_id: str):
+    inst = plugins.get_instance(plugin_id)
+    if inst is None or not hasattr(inst, "engine"):
+        raise HTTPException(status_code=404, detail=f"未装载插件: {plugin_id}")
+    return inst.engine
 
 
+class EvidenceSearchRequest(BaseModel):
+    query: str
+    sources: Optional[List[str]] = None
+    limit: Optional[int] = None
 
 
+class BudgetResetRequest(BaseModel):
+    today_only: bool = True
+
+
+class PrivacyPreviewRequest(BaseModel):
+    text: str
+
+
+class MCPToggleRequest(BaseModel):
+    enabled: bool
+
+
+class MCPToolCallRequest(BaseModel):
+    tool_name: str
+    arguments: Dict[str, Any] = Field(default_factory=dict)
+    approved: bool = False
+
+
+# --- #1 Web & PubMed/arXiv Evidence Verifier ---
+
+@app.get("/api/plugins/web_pubmed_verifier/status")
+async def api_evidence_verifier_status() -> Dict[str, Any]:
+    return _require_plugin_engine("web_pubmed_verifier").get_status()
+
+
+@app.put("/api/plugins/web_pubmed_verifier/config")
+async def api_evidence_verifier_config(payload: Dict[str, Any]) -> Dict[str, Any]:
+    eng = _require_plugin_engine("web_pubmed_verifier")
+    return {"config": eng.update_config(payload), "status": eng.get_status()}
+
+
+@app.post("/api/plugins/web_pubmed_verifier/search")
+async def api_evidence_verifier_search(req: EvidenceSearchRequest) -> Dict[str, Any]:
+    eng = _require_plugin_engine("web_pubmed_verifier")
+    return await eng.verify_and_retrieve(req.query, sources=req.sources, limit_per_source=req.limit)
+
+
+# --- #5 Budget Metronome ---
+
+@app.get("/api/plugins/budget_metronome/dashboard")
+async def api_budget_metronome_dashboard() -> Dict[str, Any]:
+    return _require_plugin_engine("budget_metronome").get_dashboard()
+
+
+@app.put("/api/plugins/budget_metronome/config")
+async def api_budget_metronome_config(payload: Dict[str, Any]) -> Dict[str, Any]:
+    eng = _require_plugin_engine("budget_metronome")
+    eng.update_config(payload)
+    return eng.get_dashboard()
+
+
+@app.post("/api/plugins/budget_metronome/reset")
+async def api_budget_metronome_reset(req: BudgetResetRequest) -> Dict[str, Any]:
+    eng = _require_plugin_engine("budget_metronome")
+    eng.clear_ledger(today_only=req.today_only)
+    return eng.get_dashboard()
+
+
+# --- #6 Privacy Shield ---
+
+@app.get("/api/plugins/privacy_shield/status")
+async def api_privacy_shield_status() -> Dict[str, Any]:
+    return _require_plugin_engine("privacy_shield").get_status()
+
+
+@app.put("/api/plugins/privacy_shield/config")
+async def api_privacy_shield_config(payload: Dict[str, Any]) -> Dict[str, Any]:
+    return _require_plugin_engine("privacy_shield").update_config(payload)
+
+
+@app.post("/api/plugins/privacy_shield/preview")
+async def api_privacy_shield_preview(req: PrivacyPreviewRequest) -> Dict[str, Any]:
+    return _require_plugin_engine("privacy_shield").preview(req.text)
+
+
+# --- #7 MCP Bridge ---
+
+@app.get("/api/plugins/mcp_bridge/status")
+async def api_mcp_bridge_status() -> Dict[str, Any]:
+    return _require_plugin_engine("mcp_bridge").get_status()
+
+
+@app.put("/api/plugins/mcp_bridge/config")
+async def api_mcp_bridge_config(payload: Dict[str, Any]) -> Dict[str, Any]:
+    return _require_plugin_engine("mcp_bridge").update_config(payload)
+
+
+@app.post("/api/plugins/mcp_bridge/servers")
+async def api_mcp_bridge_upsert_server(payload: Dict[str, Any]) -> Dict[str, Any]:
+    eng = _require_plugin_engine("mcp_bridge")
+    try:
+        srv = eng.upsert_server(payload)
+        return {"server": srv, "status": eng.get_status()}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/plugins/mcp_bridge/servers/{server_id}")
+async def api_mcp_bridge_delete_server(server_id: str) -> Dict[str, Any]:
+    eng = _require_plugin_engine("mcp_bridge")
+    deleted = eng.delete_server(server_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"未找到 MCP 服务: {server_id}")
+    return {"deleted": True, "status": eng.get_status()}
+
+
+@app.post("/api/plugins/mcp_bridge/servers/{server_id}/toggle")
+async def api_mcp_bridge_toggle_server(server_id: str, req: MCPToggleRequest) -> Dict[str, Any]:
+    eng = _require_plugin_engine("mcp_bridge")
+    try:
+        srv = eng.toggle_server(server_id, req.enabled)
+        return {"server": srv, "status": eng.get_status()}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/plugins/mcp_bridge/servers/{server_id}/discover")
+async def api_mcp_bridge_discover(server_id: str) -> Dict[str, Any]:
+    eng = _require_plugin_engine("mcp_bridge")
+    try:
+        return await eng.discover_tools(server_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/plugins/mcp_bridge/servers/{server_id}/call")
+async def api_mcp_bridge_call(server_id: str, req: MCPToolCallRequest) -> Dict[str, Any]:
+    eng = _require_plugin_engine("mcp_bridge")
+    try:
+        return await eng.call_tool(
+            server_id,
+            req.tool_name,
+            req.arguments,
+            approved=req.approved,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))

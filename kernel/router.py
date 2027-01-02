@@ -1303,6 +1303,34 @@ class SwarmRouter:
 
         yield {"event": "formation_plan", "data": formation_plan}
 
+        turn_plugin_states: Dict[str, Any] = {}
+        if not local_only_locked:
+            pre_hook = await self.plugins.dispatch_before_cloud_prompt(
+                prompt=cloud_prompt,
+                history_messages=cloud_history_messages,
+                context={
+                    "raw_user_prompt": prompt,
+                    "project_id": project_id,
+                    "session_id": persistent_session_id or "",
+                    "rhythm_id": active_pool,
+                    "mode": effective_mode,
+                    "local_only": local_only_locked,
+                },
+            )
+            cloud_prompt = str(pre_hook.get("prompt") or cloud_prompt)
+            cloud_history_messages = list(pre_hook.get("history_messages") or cloud_history_messages)
+            turn_plugin_states = dict(pre_hook.get("plugin_states") or {})
+            for note in (pre_hook.get("ecg_notes") or [])[:4]:
+                turn_dish.ecg_trace.append(
+                    {
+                        "event": "plugin_pre",
+                        "track": "main",
+                        "text": note,
+                        "concentration": 0.6,
+                        "ts": round(time.time(), 3),
+                    }
+                )
+
         final_refined_output = ""
         final_delivery_node_id = ""
         formation_steps = list(formation_plan.get("steps", [])[:4])
@@ -1325,6 +1353,29 @@ class SwarmRouter:
                     step_nodes = list(dict.fromkeys(step_nodes))[:1]
                 if not step_nodes:
                     step_nodes = [conductor_node_id]
+                if not local_only_locked and prim != "LOCAL_DISTILL":
+                    node_hook = self.plugins.dispatch_before_node_dispatch(
+                        candidate_nodes=step_nodes,
+                        available_cloud_nodes=active_cloud_nodes,
+                        context={
+                            "project_id": project_id,
+                            "rhythm_id": active_pool,
+                            "primitive": prim,
+                            "spent_cny": spent_cny,
+                        },
+                    )
+                    if node_hook.get("nodes"):
+                        step_nodes = list(node_hook["nodes"])
+                    for note in (node_hook.get("ecg_notes") or [])[:2]:
+                        turn_dish.ecg_trace.append(
+                            {
+                                "event": "plugin_dispatch",
+                                "track": "main",
+                                "text": note,
+                                "concentration": 0.55,
+                                "ts": round(time.time(), 3),
+                            }
+                        )
                 step_goal = str(step.get("goal") or prim)
                 step_t0 = time.perf_counter()
 
@@ -1756,6 +1807,27 @@ class SwarmRouter:
                     "ts": round(time.time(), 3),
                 }
             )
+        post_hook = self.plugins.dispatch_after_final_response(
+            text=final_markdown,
+            context={
+                "raw_user_prompt": prompt,
+                "project_id": project_id,
+                "rhythm_id": active_pool,
+                "turn_plugin_states": turn_plugin_states,
+            },
+        )
+        if isinstance(post_hook.get("text"), str) and post_hook["text"].strip():
+            final_markdown = post_hook["text"]
+        for note in (post_hook.get("ecg_notes") or [])[:3]:
+            turn_dish.ecg_trace.append(
+                {
+                    "event": "plugin_post",
+                    "track": "main",
+                    "text": note,
+                    "concentration": 0.55,
+                    "ts": round(time.time(), 3),
+                }
+            )
         delivery_label = (
             "本地闭环"
             if effective_mode == "local_only"
@@ -2035,6 +2107,19 @@ class SwarmRouter:
                 "delta_beta": float(synaptic_tune.get("delta_beta", 0.0)),
                 "delta_lambda": float(synaptic_tune.get("delta_lambda", 0.0)),
                 "task_tags": [classify_task_signature(prompt)],
+                "spent_cny": round(float(spent_cny), 6),
+                "total_ms": int(total_ms),
+                "node_metrics": [
+                    {
+                        "node_id": str(r.node_id),
+                        "model_used": str(r.model_used or r.node_id),
+                        "ok": bool(r.ok),
+                        "latency_ms": int(r.latency_ms or 0),
+                        "cost_cny": round(float(r.cost_cny or 0.0), 6),
+                        "tokens_est": int(r.tokens_est or 0),
+                    }
+                    for r in cloud_results
+                ],
             }
         )
 
